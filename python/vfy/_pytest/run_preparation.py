@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import pytest
@@ -14,6 +15,7 @@ from . import compact_collection, parallel
 from .collection_readiness import report_collection_readiness
 from .native_cache import _NativeCache
 from .native_state import (
+    _NATIVE_PLUGIN_MODULE,
     NativeParallelWorker,
     UnsupportedExtensionError,
     _session_warnings_key,
@@ -116,13 +118,35 @@ def _adopt_worker_collection(
         _prepare_native_run(session)
 
 
+@dataclass(frozen=True)
+class _XdistProtocolRoute:
+    plugins: tuple[object | None, ...]
+    execute_native: bool
+
+
+_xdist_protocol_key = pytest.StashKey[_XdistProtocolRoute]()
+
+
 def _native_xdist_protocol(config: Config) -> bool:
-    return (
-        compact_collection.native_mutation_controller(config) is None
-        and is_native_xdist(config)
-        and not is_serial_xdist(config)
-        and not is_xdist_controller(config)
+    if compact_collection.native_mutation_controller(config) is not None:
+        return False
+    manager = config.pluginmanager
+    plugins = tuple(
+        manager.getplugin(name)
+        for name in (_NATIVE_PLUGIN_MODULE, "xdist", "xdist.plugin", "dsession")
     )
+    previous = config.stash.get(_xdist_protocol_key, None)
+    if previous is not None and all(
+        current is verified for current, verified in zip(plugins, previous.plugins, strict=True)
+    ):
+        return previous.execute_native
+    # Registration retains origin validation. Recheck routing when a plugin is
+    # added, removed, or replaced without rediscovering distributions per item.
+    execute_native = (
+        is_native_xdist(config) and not is_serial_xdist(config) and not is_xdist_controller(config)
+    )
+    config.stash[_xdist_protocol_key] = _XdistProtocolRoute(plugins, execute_native)
+    return execute_native
 
 
 def _prepare_native_run(session: Session) -> bool:

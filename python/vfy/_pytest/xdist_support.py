@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 from types import FunctionType, ModuleType
 from typing import TYPE_CHECKING
@@ -114,24 +113,11 @@ def is_native_xdist(config: Config) -> bool:
     manager = config.pluginmanager
     if not manager.hasplugin("vfy._pytest.native_pytest"):
         return False
-    # The guard verifies xdist modules at registration. Until it is installed,
-    # earlier plug-ins may still be replaying through pytest_plugin_registered.
-    guarded = getattr(manager, "_native_registration_guard_installed", False)
-    for name in XDIST_PLUGIN_NAMES:
-        plugin = manager.getplugin(name)
-        if not isinstance(plugin, ModuleType) or plugin.__name__ != "xdist.plugin":
-            continue
-        origin = getattr(plugin, "__file__", None)
-        if (
-            guarded
-            and sys.modules.get("xdist.plugin") is plugin
-            and isinstance(origin, str)
-            and origin == getattr(getattr(plugin, "__spec__", None), "origin", None)
-        ):
-            return True
-        if trusted_xdist_plugin(plugin, name):
-            return True
-    return False
+    return any(
+        plugin is not None and trusted_xdist_plugin(plugin, name)
+        for name in XDIST_PLUGIN_NAMES
+        if (plugin := manager.getplugin(name)) is not None
+    )
 
 
 def is_serial_xdist(config: Config) -> bool:

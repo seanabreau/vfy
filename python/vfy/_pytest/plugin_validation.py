@@ -168,13 +168,7 @@ def _validate_conftest(
             "remove the declaration or run this workflow with pytest"
         )
     config = manager.getplugin("pytestconfig")
-    xdist_enabled = isinstance(config, Config) and is_native_xdist(config)
-    if declarations_pending and supported_declarations:
-        # Pytest registers a conftest before importing its pytest_plugins. The
-        # registration guard validates those imports before their hooks run.
-        xdist_enabled |= any(
-            name in XDIST_PLUGIN_NAMES and not manager.is_blocked(name) for name in declarations
-        )
+    xdist_enabled: bool | None = None
     for name, value in vars(module).items():
         # Match pluggy's hook discovery: module globals such as Werkzeug's
         # context-local proxies are callable but raise on attribute access.
@@ -187,9 +181,20 @@ def _validate_conftest(
         if not name.startswith("pytest_") and not isinstance(options, dict):
             continue
         hook_name = (options.get("specname") if isinstance(options, dict) else None) or name
+        if xdist_enabled is None and (
+            hook_name == "pytest_runtest_protocol" or hook_name in XDIST_CONFTEST_HOOKS
+        ):
+            xdist_enabled = isinstance(config, Config) and is_native_xdist(config)
+            if declarations_pending and supported_declarations:
+                # Pytest registers the conftest before its declared plug-ins.
+                xdist_enabled |= any(
+                    name in XDIST_PLUGIN_NAMES and not manager.is_blocked(name)
+                    for name in declarations
+                )
         _validate_protocol_execution_scope(
             hook_name,
-            native_xdist=xdist_enabled
+            native_xdist=hook_name == "pytest_runtest_protocol"
+            and bool(xdist_enabled)
             and not (isinstance(config, Config) and is_serial_xdist(config)),
             origin="project",
         )
@@ -353,9 +358,6 @@ def _validate_plugin_before_registration(
     mock_plugin = _validated_pytest_mock_plugin(plugin, plugin_name)
     randomly_plugin = _validated_randomly_plugin(plugin, plugin_name)
     config = manager.get_plugin("pytestconfig")
-    native_xdist = (
-        isinstance(config, Config) and is_native_xdist(config) and not is_serial_xdist(config)
-    )
 
     for attribute_name in dir(plugin):
         options = manager.parse_hookimpl_opts(plugin, attribute_name)
@@ -364,7 +366,12 @@ def _validate_plugin_before_registration(
         hook_name = options.get("specname") or attribute_name
         _validate_protocol_execution_scope(
             hook_name,
-            native_xdist=native_xdist,
+            native_xdist=(
+                hook_name == "pytest_runtest_protocol"
+                and isinstance(config, Config)
+                and not is_serial_xdist(config)
+                and is_native_xdist(config)
+            ),
             origin=f"third-party plugin {plugin_name!r}",
             execution_started=bool(getattr(manager, "_native_execution_started", False)),
         )
