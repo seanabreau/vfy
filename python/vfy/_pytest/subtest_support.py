@@ -16,7 +16,8 @@ class FixtureSubtestHook:
         self.record = record
 
     @pytest.hookimpl(wrapper=True, tryfirst=True)
-    def pytest_runtest_logreport(self, report: TestReport) -> Generator[None, None, None]:
-        yield
+    def pytest_runtest_logreport(self, report: TestReport) -> Generator[None, object, object]:
+        result = yield
         if isinstance(report, SubtestReport):
             self.record(report)
+        return result

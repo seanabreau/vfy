@@ -853,9 +853,8 @@ fn append_testcase(
     xml.push('>');
     append_properties(xml, properties);
     for phase in phases {
-        if !case.report_events().is_empty()
-            && !(phase.phase == ExecutionPhase::Teardown && phases.len() == 1)
-        {
+        let split_teardown = phase.phase == ExecutionPhase::Teardown && phases.len() == 1;
+        if !(case.report_events().is_empty() || split_teardown) {
             append_ordered_subtests(xml, case, phase.phase, options);
         }
         append_phase(xml, case, phase, options);

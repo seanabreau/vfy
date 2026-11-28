@@ -105,6 +105,9 @@ Native behavior and limits:
   can differ in collection-skip counts.
 - Independent fixture requests expose the collected item's live `path` in
   function, class, module, and package scopes. Session scope raises `AttributeError`.
+- With `--engine=pytest-native`, pytest's built-in `subtests` fixture contributes
+  child outcomes to the exit status, terminal summary, JUnit XML, and saved
+  results. `verbosity_subtests` controls terminal visibility.
 - Finalizers run in reverse registration order. With `--engine=pytest-native`, a
   first-time fixture request during teardown follows the installed pytest
   version's rules.

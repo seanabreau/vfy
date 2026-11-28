@@ -5,7 +5,7 @@ use super::capture::{
 };
 use super::compile::{case_item, prepare_case_callable};
 use super::fixture_lookup::refresh_xfail;
-use super::fixture_subtest::{ActiveFixtureSubtests, classify_parent, retain_phase_subtests};
+use super::fixture_subtest::{ActiveFixtureSubtests, retain_call_subtests, retain_phase_subtests};
 use super::model::{XfailPlan, asyncio_mode, test_async_loop_scope};
 use super::native_session::PytestReporter;
 use super::report::{
@@ -276,7 +276,7 @@ fn execute_test_call(py: Python<'_>, context: TestCallContext<'_, '_>) -> TestCa
     } = context;
     let call_started = PhaseClock::start();
     let mut subtests = CallSubtests {
-        legacy: Vec::new(),
+        legacy: vec![],
         fixture: fixture_subtests,
     };
     let completion = logging_service.with_phase(py, item, "call", || {
@@ -701,25 +701,12 @@ pub(super) fn run_test<'a>(
         },
     );
     let CallPhase {
-        phase: mut call_phase,
+        phase: call_phase,
         subtests,
         timing: call_timing,
         representation,
     } = call_result_phase(py, &plan, item.bind(py), call)?;
-    let fixture_reports = services
-        .fixture_subtests
-        .map_or_else(Vec::new, ActiveFixtureSubtests::take_reports);
-    if services
-        .fixture_subtests
-        .is_some_and(ActiveFixtureSubtests::classifies_parent)
-    {
-        classify_parent(
-            &mut call_phase,
-            case.subtests().iter().chain(&fixture_reports),
-        );
-    }
-    case.phases.push(call_phase);
-    retain_phase_subtests(&mut case, fixture_reports, subtests);
+    retain_call_subtests(&mut case, call_phase, services.fixture_subtests, subtests);
     case.duration_ms = started.elapsed().as_secs_f64() * 1_000.0;
     let stop_requested = publish_pytest_phase(
         py,

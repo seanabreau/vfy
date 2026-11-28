@@ -100,7 +100,7 @@ impl FixtureSubtestObserver {
         let nodeid: String = report.getattr("nodeid")?.extract()?;
         {
             let active = self.active();
-            if !active.as_ref().is_some_and(|state| state.nodeid == nodeid) {
+            if active.as_ref().is_none_or(|state| state.nodeid != nodeid) {
                 return Err(PyRuntimeError::new_err(format!(
                     "subtest report has no active pytest-native case: {nodeid}"
                 )));
@@ -129,10 +129,6 @@ impl ActiveFixtureSubtests<'_> {
             .active()
             .as_mut()
             .map_or_else(Vec::new, |state| std::mem::take(&mut state.reports))
-    }
-
-    pub(super) fn classifies_parent(&self) -> bool {
-        self.0.terminal
     }
 
     pub(super) fn legacy_depth(&self) -> Arc<AtomicUsize> {
@@ -278,10 +274,23 @@ pub(super) fn retain_phase_subtests(
     case.set_report_events(events.into_boxed_slice());
 }
 
-pub(super) fn classify_parent<'a>(
-    phase: &mut PhaseResult,
-    reports: impl Iterator<Item = &'a SubtestResult>,
+pub(super) fn retain_call_subtests(
+    case: &mut CaseResult,
+    mut phase: PhaseResult,
+    fixture: Option<&ActiveFixtureSubtests<'_>>,
+    legacy: Vec<SubtestResult>,
 ) {
+    let reports = fixture.map_or_else(Vec::new, ActiveFixtureSubtests::take_reports);
+    // Pytest reclassifies a passing parent when its terminal status hook sees
+    // failures already reported by the built-in fixture.
+    if fixture.is_some_and(|active| active.0.terminal) {
+        classify_parent(&mut phase, case.subtests().iter().chain(&reports));
+    }
+    case.phases.push(phase);
+    retain_phase_subtests(case, reports, legacy);
+}
+
+fn classify_parent<'a>(phase: &mut PhaseResult, reports: impl Iterator<Item = &'a SubtestResult>) {
     if phase.outcome == ExecutionOutcome::Passed {
         let failures = reports
             .filter(|report| report.outcome == ExecutionOutcome::Failed)
