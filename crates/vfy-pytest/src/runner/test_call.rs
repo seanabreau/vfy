@@ -237,7 +237,7 @@ struct TestCallContext<'a, 'py> {
     plan: &'a mut TestExecutionPlan,
     item: &'a Bound<'py, PyAny>,
     kwargs: Option<&'a Bound<'py, PyDict>>,
-    fixture_subtests: Option<&'a ActiveFixtureSubtests<'a>>,
+    subtests: CallSubtests<'a>,
 }
 
 struct TestCallResult {
@@ -272,13 +272,9 @@ fn execute_test_call(py: Python<'_>, context: TestCallContext<'_, '_>) -> TestCa
         plan,
         item,
         kwargs,
-        fixture_subtests,
+        mut subtests,
     } = context;
     let call_started = PhaseClock::start();
-    let mut subtests = CallSubtests {
-        legacy: vec![],
-        fixture: fixture_subtests,
-    };
     let completion = logging_service.with_phase(py, item, "call", || {
         let capture_state = start_capture(
             py,
@@ -697,7 +693,10 @@ pub(super) fn run_test<'a>(
             plan: &mut plan,
             item: item.bind(py),
             kwargs: kwargs.as_ref().map(|kwargs| kwargs.bind(py)),
-            fixture_subtests: services.fixture_subtests,
+            subtests: CallSubtests {
+                legacy: Vec::new(),
+                fixture: services.fixture_subtests,
+            },
         },
     );
     let CallPhase {
