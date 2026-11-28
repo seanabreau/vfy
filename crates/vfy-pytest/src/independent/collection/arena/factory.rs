@@ -7,6 +7,7 @@ use pyo3::exceptions::{PyAttributeError, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyList, PyString};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use vfy_core::test_plan::TestPlan;
 
 pub(in crate::independent) fn collector(
@@ -121,10 +122,9 @@ fn collector_object(
         marks,
     ))?;
     object.setattr("_vfy_arena", &arena)?;
-    let id =
-        arena
-            .borrow_mut()
-            .add_object(kind, parent, object.unbind(), path.to_path_buf(), false)?;
+    let id = arena
+        .borrow_mut()
+        .add_object(kind, parent, object.unbind(), path.into(), false)?;
     arena.borrow_mut().node_mut(id)?.unittest = unittest;
     Ok(id)
 }
@@ -150,9 +150,10 @@ pub(in crate::independent) fn custom(
         ));
     }
     let path = PathBuf::from(object.getattr("path")?.str()?.to_str()?);
-    let id = arena
-        .borrow_mut()
-        .add_object(kind, parent, object.clone().unbind(), path, false)?;
+    let id =
+        arena
+            .borrow_mut()
+            .add_object(kind, parent, object.clone().unbind(), path.into(), false)?;
     Ok(id)
 }
 
@@ -231,7 +232,7 @@ fn function_owners(
     py: Python<'_>,
     arena: &NativeCollectionArena,
     parent: CollectionNodeId,
-) -> PyResult<(Py<PyAny>, Py<PyAny>, PathBuf)> {
+) -> PyResult<(Py<PyAny>, Py<PyAny>, Arc<Path>)> {
     let parent_object = arena.object(py, parent)?;
     let mut owner = arena.node(parent)?;
     while owner.kind != CollectionNodeKind::Module {
@@ -242,7 +243,7 @@ fn function_owners(
         )?;
     }
     let module = owner.object.clone_ref(py);
-    Ok((parent_object, module, owner.path.clone()))
+    Ok((parent_object, module, Arc::clone(&owner.path)))
 }
 
 pub(in crate::independent) fn function(
