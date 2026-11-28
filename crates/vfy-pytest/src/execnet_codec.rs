@@ -234,19 +234,17 @@ impl NativeExecnetDecoder {
                         .into_any()
                 }
                 b'A' | b'M' | b'N' | b'S' => {
-                    let bytes = PyBytes::new(py, cursor.byte_string(self, py)?);
-                    let encoding = match opcode {
-                        b'M' if strconfig.0 => Some(c"latin-1"),
-                        b'N' if !strconfig.1 => Some(c"utf-8"),
-                        b'S' => Some(c"utf-8"),
-                        _ => None,
-                    };
-                    match encoding {
-                        Some(encoding) => {
-                            PyString::from_encoded_object(bytes.as_any(), Some(encoding), None)?
-                                .into_any()
-                        }
-                        None => bytes.into_any(),
+                    let data = cursor.byte_string(self, py)?;
+                    match opcode {
+                        b'N' if !strconfig.1 => PyString::from_bytes(py, data)?.into_any(),
+                        b'S' => PyString::from_bytes(py, data)?.into_any(),
+                        b'M' if strconfig.0 => PyString::from_encoded_object(
+                            PyBytes::new(py, data).as_any(),
+                            Some(c"latin-1"),
+                            None,
+                        )?
+                        .into_any(),
+                        _ => PyBytes::new(py, data).into_any(),
                     }
                 }
                 b'J' => PyDict::new(py).into_any(),
