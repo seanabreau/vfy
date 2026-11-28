@@ -16,6 +16,47 @@ from tests.support.platforms import requires_native_pytest
 pytestmark = requires_native_pytest
 
 
+def test_standalone_pytest_parser_matches_stock_namespace(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_standalone.py",
+        """
+import argparse
+import json
+from pathlib import Path
+
+import pytest
+
+
+def test_settings_options():
+    registrations = []
+    parser = pytest.Parser(
+        "settings [options]", lambda option: registrations.append(option.names()),
+        _ispytest=True, prog="settings",
+    )
+    with pytest.warns(pytest.PytestDeprecationWarning, match="A private pytest class"):
+        pytest.Parser()
+    parser.getgroup("settings").addoption("--pet", choices=("cat", "bird"), default="bird")
+    parser.addoption("--number", action="append", type=int)
+    namespace = argparse.Namespace(existing="preserved")
+    parsed = parser.parse(
+        [Path("before.py"), "--pet", "cat", "--number", "2", Path("after.py")],
+        namespace=namespace,
+    )
+    assert parsed is namespace
+    with pytest.raises(pytest.UsageError, match="settings: error: unrecognized arguments"):
+        parser.parse(["--unknown"])
+    Path("observed.json").write_text(json.dumps([vars(parsed), registrations]))
+""",
+    )
+    project.run_pytest("test_standalone.py", "-q").expect(0)
+    expected = json.loads((tmp_path / "observed.json").read_text())
+    (tmp_path / "observed.json").unlink()
+
+    project.run_vfy("test", "--engine=native", "--no-cov", "test_standalone.py", "-q").expect(0)
+    assert json.loads((tmp_path / "observed.json").read_text()) == expected
+
+
 def test_global_color_abbreviation_reaches_the_independent_session(tmp_path: Path) -> None:
     project = VfyProject(tmp_path)
     project.write(

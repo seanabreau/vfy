@@ -58,6 +58,10 @@ imports, and assertion rewriting on this route. Rust runs tests and fixtures.
 See [execution engines](pytest.md#select-an-execution-engine) for the default
 selection rule.
 
+The independent engine supports building a standalone `pytest.Parser`,
+registering options with `addoption` or `getgroup`, and parsing into an
+`argparse.Namespace`.
+
 Independent affected-test selection supports unfiltered `safe` coverage runs
 using a passing local baseline. Selection binds after project collection hooks;
 a changed collected inventory runs the full requested scope. Selected tests
