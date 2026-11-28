@@ -87,3 +87,25 @@ def test_nested_registration_rechecks_xdist_after_a_failed_notification(tmp_path
         "inner",
         "outer",
     ]
+
+
+def test_registered_xdist_without_an_import_spec_keeps_running(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_app.py",
+        dedent("""\
+            def test_remove_spec(request):
+                plugin = request.config.pluginmanager.get_plugin('xdist.plugin')
+                del plugin.__spec__
+
+            def test_worker_fixture(worker_id):
+                assert worker_id == 'master'
+            """),
+    )
+
+    completed = project.run_vfy(
+        "test", "--engine=pytest-native", "--no-cov", "--numprocesses=0", "-q"
+    )
+
+    completed.expect(0)
+    assert "2 passed" in completed.stdout
