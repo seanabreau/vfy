@@ -126,7 +126,7 @@ def is_native_xdist(config: Config) -> bool:
             guarded
             and sys.modules.get("xdist.plugin") is plugin
             and isinstance(origin, str)
-            and origin == getattr(plugin.__spec__, "origin", None)
+            and origin == getattr(getattr(plugin, "__spec__", None), "origin", None)
         ):
             return True
         if trusted_xdist_plugin(plugin, name):
