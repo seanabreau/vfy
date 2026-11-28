@@ -523,6 +523,7 @@ def test_children(request, resource):
     with children.test('first', value=1):
         pass
     with children.test('second', value=2):
+        print('failed subtest output')
         assert False, 'child failure'
     with children.test('third', value=3):
         print('child captured output')
@@ -543,7 +544,8 @@ def test_children(request, resource):
     for engine in ("stock", "pytest-native"):
         project = VfyProject(tmp_path / engine)
         project.write("test_a_children.py", source)
-        project.write("test_b_other.py", "def test_other(): pass\n")
+        other_case = "assert False, 'ordinary failure'" if mode == "verbose" else "pass"
+        project.write("test_b_other.py", f"def test_other(): {other_case}\n")
         if mode == "teardown-error":
             project.write("teardown-error", "")
         report = project.root / "report.xml"
@@ -608,6 +610,17 @@ def test_children(request, resource):
                     )
                     == 1
                 ), invocation.stdout
+        if mode == "verbose":
+            lines = invocation.stdout.splitlines()
+            assert sum(line.strip("= ") == "FAILURES" for line in lines) == 1
+            assert sum(line.strip("= ") == "short test summary info" for line in lines) == 1
+            for entry in (
+                "SUBFAILED[second] (value=2) test_a_children.py::test_children",
+                "FAILED test_a_children.py::test_children - contains 1 failed subtest",
+                "FAILED test_b_other.py::test_other - AssertionError: ordinary failure",
+            ):
+                assert sum(line.startswith(entry) for line in lines) == 1, invocation.stdout
+            assert lines.count("failed subtest output") == 1
         if mode == "quiet":
             assert "subtests passed" not in invocation.stdout
             assert "1 xfailed" not in invocation.stdout
