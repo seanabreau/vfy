@@ -110,9 +110,10 @@ def pytest_plugin_registered(
             raise pytest.UsageError(_asyncio_plugin_conflict(name))
     if plugin is sys.modules[__name__]:
         # Register alongside the adapter so later plug-in fixtures can override it.
+        builtin = sys.modules.get("vfy._pytest.asyncio_builtin")
         fixtures = (
             _BUILTIN_POLICY_FIXTURES
-            if manager.hasplugin("vfy._pytest.asyncio_builtin")
+            if builtin is not None and manager.is_registered(builtin)
             else _COMPAT_POLICY_FIXTURES
         )
         if not manager.is_registered(fixtures):
