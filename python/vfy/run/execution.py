@@ -108,6 +108,7 @@ def _configure_native_bridge_environment(
     if native_scheduling is not None and route in {"pytest-native", "native"}:
         environment["VFY_NATIVE_SCHEDULING"] = native_scheduling
     if route == "pytest-native":
+        # Only the explicit pytest bridge needs plug-in admission.
         from vfy._pytest.plugin_support import disable_plugin_autoload  # noqa: PLC0415
 
         environment["VFY_NATIVE_COVERAGE_BRIDGE"] = "1"
