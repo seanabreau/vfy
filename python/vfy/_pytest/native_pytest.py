@@ -240,7 +240,8 @@ def pytest_plugin_registered(
     config = manager.get_plugin("pytestconfig")
     if plugin_name == "funcmanage" and isinstance(config, Config) and lazy_function.enabled(config):
         lazy_function.install_sorter(config, manager, plugin)
-    _validate_plugin_before_registration(plugin, plugin_name, manager)
+    if getattr(manager, "_native_guarded_registration", None) is not plugin:
+        _validate_plugin_before_registration(plugin, plugin_name, manager)
 
 
 @pytest.hookimpl(optionalhook=True)
@@ -256,20 +257,19 @@ def pytest_configure_node(node: WorkerController) -> None:
 @pytest.hookimpl(tryfirst=True)
 def pytest_configure(config: Config) -> None:
     compatibility_policy(config)
-    if is_native_xdist(config):
+    xdist = is_native_xdist(config)
+    if xdist:
         # Early registrations can precede parsing of pytest-xdist options.
         for name, plugin in config.pluginmanager.list_name_plugin():
             if plugin is not None:
                 _validate_plugin_before_registration(plugin, name, config.pluginmanager)
-    if is_native_xdist(config) and parallel.is_parallel():
+    if xdist and parallel.is_parallel():
         raise UnsupportedExtensionError(
             "native pytest cannot combine vfy's --workers/-j/-n with pytest-xdist; "
             "remove pytest-xdist options or plug-in requests"
         )
     parallel.prepare_worker(config)
-    config.stash[_native_collection_key] = not parallel.is_parallel() and not is_native_xdist(
-        config
-    )
+    config.stash[_native_collection_key] = not parallel.is_parallel() and not xdist
     compact_collection.native_mutation_controller(config)
     _validate_timeout_configuration(config)
     if not config.stash[_native_collection_key]:
@@ -328,7 +328,7 @@ def pytest_configure(config: Config) -> None:
         _NativeCacheCollectionReporter(cache),
         "_vfy_native_cache_collection_reporter",
     )
-    if is_native_xdist(config):
+    if xdist:
         config.pluginmanager.register(XdistCacheReporter(cache), "_vfy_native_xdist_cache_reporter")
     if config.option.xmlpath:
         collection_reports: list[tuple[str, str, str, str, int | None]] = []
@@ -431,18 +431,17 @@ def pytest_pycollect_makeitem(collector: object, name: str, obj: object) -> None
         compact_collection.bind(collector)
 
 
-@pytest.hookimpl(trylast=True)
-def pytest_sessionstart(session: Session) -> None:
-    parallel.silence_worker_terminal(session.config)
-    if parallel.is_worker():
-        disable_worker_benchmarks(session.config)
+def _validate_loaded_distributions(config: Config) -> None:
+    plugins = config.pluginmanager.list_plugin_distinfo()
+    if not plugins:
+        return
+    internal = {"pytest", "vfy"} if _vfy_bridge_plugin_enabled(config) else {"pytest"}
     admitted = native_compatible_entry_points()
     external = sorted(
         {
             distribution.metadata["Name"]
-            for plugin, distribution in session.config.pluginmanager.list_plugin_distinfo()
-            if distribution.metadata["Name"].lower()
-            not in ({"pytest", "vfy"} if _vfy_bridge_plugin_enabled(session.config) else {"pytest"})
+            for plugin, distribution in plugins
+            if distribution.metadata["Name"].lower() not in internal
             and not (
                 distribution.metadata["Name"].lower() == "pytest-mock"
                 and isinstance(plugin, ModuleType)
@@ -476,7 +475,15 @@ def pytest_sessionstart(session: Session) -> None:
             f"native pytest does not execute third-party pytest plugins: {names}; "
             "remove those plugins or run this workflow with pytest"
         )
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionstart(session: Session) -> None:
     config = session.config
+    parallel.silence_worker_terminal(config)
+    if parallel.is_worker():
+        disable_worker_benchmarks(config)
+    _validate_loaded_distributions(config)
     if is_xdist_worker(config):
         from .xdist_codec import install_encoder  # noqa: PLC0415 - optional execnet dependency
 
