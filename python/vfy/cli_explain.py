@@ -1,4 +1,4 @@
-"""Implementations of the explain and config commands."""
+"""Implementation of the explain command."""
 
 from __future__ import annotations
 
@@ -9,9 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict
 
 from .errors import VfyError
-from .native import (
-    plan_test_selection,
-)
+from .native import plan_test_selection
 from .run.plan import SelectionPlan, _selection_message
 from .store_loader import _load_store
 
@@ -101,26 +99,4 @@ def _explain(args: argparse.Namespace, _config: Config) -> int:
     # Missing reachability data must not hide those witnesses.
     if not result["tests"] and not evidence:
         raise VfyError(f"no historical test reaches {location}")
-    return 0
-
-
-def _config_command(args: argparse.Namespace, config: Config) -> int:
-    source = args.config_source
-    if args.config_command == "validate":
-        if args.config_discovery == "isolated":
-            print("Configuration files are ignored; defaults are valid.")
-        elif source is None:
-            print("No configuration found; defaults are valid.")
-        else:
-            print(f"Configuration is valid: {source}")
-        return 0
-    payload = {
-        "source": str(source) if source is not None else None,
-        "settings": config,
-        "provenance": {
-            "configuration": str(source) if source is not None else "defaults",
-            "discovery": args.config_discovery,
-        },
-    }
-    print(json.dumps(payload, indent=2, sort_keys=True))
     return 0

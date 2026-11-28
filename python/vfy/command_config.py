@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
-import copy
 import json
 import math
 import os
@@ -13,6 +11,8 @@ from .errors import ConfigError, VfyError
 from .native import resolve_cli_config_record, validate_vfy_options_json
 
 if TYPE_CHECKING:
+    import argparse
+
     from .config_types import Config, ReportConfig
 
 
@@ -34,7 +34,6 @@ def apply_config(
 
 
 def _validate_command_settings(args: argparse.Namespace) -> None:
-
     fields = {
         "test": ("workers",),
         "mutate": ("workers", "timeout"),
@@ -47,6 +46,8 @@ def _validate_command_settings(args: argparse.Namespace) -> None:
         for name in fields[args.command]
         if getattr(args, name) is not None
     }
+    if not values:
+        return
     if "workers" in values:
         values["workers"] = str(values["workers"])
     # JSON has no non-finite numbers; let Rust reject their string form with
@@ -83,9 +84,12 @@ def _validate_ci_options(args: argparse.Namespace) -> None:
 
 
 def prepare_command(args: argparse.Namespace) -> tuple[argparse.Namespace, ReportConfig, Config]:
-    watch_seed = (
-        {
-            name: copy.deepcopy(getattr(args, name))
+    watch_seed: dict[str, object] = {}
+    if getattr(args, "watch", False):
+        from copy import deepcopy  # noqa: PLC0415 - only watch retains arguments between runs
+
+        watch_seed = {
+            name: deepcopy(getattr(args, name))
             for name in (
                 "data_file",
                 "history",
@@ -97,9 +101,6 @@ def prepare_command(args: argparse.Namespace) -> tuple[argparse.Namespace, Repor
             )
             if hasattr(args, name)
         }
-        if getattr(args, "watch", False)
-        else {}
-    )
     diagnostics_config_error: str | None = None
     try:
         args, report_config, config = apply_config(args)
@@ -113,7 +114,9 @@ def prepare_command(args: argparse.Namespace) -> tuple[argparse.Namespace, Repor
             # Resolve defaults through the ordinary path so the watcher can start
             # and observe a correcting save. Each run retries the original config.
             recovery = "watch recovery"
-        fallback = copy.copy(args)
+        from copy import copy  # noqa: PLC0415 - only recovery needs a separate namespace
+
+        fallback = copy(args)
         fallback.isolated = True
         fallback, report_config, config = apply_config(fallback)
         fallback.isolated = args.isolated
@@ -143,3 +146,27 @@ def prepare_command(args: argparse.Namespace) -> tuple[argparse.Namespace, Repor
             raise VfyError("--watch cannot be combined with a test location or node id")
         args._watch_seed = watch_seed
     return args, report_config, config
+
+
+def config_command(args: argparse.Namespace, config: Config) -> int:
+    """Write validation or the effective configuration to stdout."""
+    source = args.config_source
+    if args.config_command == "validate":
+        if args.config_discovery == "isolated":
+            message = "Configuration files are ignored; defaults are valid."
+        elif source is None:
+            message = "No configuration found; defaults are valid."
+        else:
+            message = f"Configuration is valid: {source}"
+        print(message)  # noqa: T201 - requested configuration output
+        return 0
+    payload = {
+        "source": str(source) if source is not None else None,
+        "settings": config,
+        "provenance": {
+            "configuration": str(source) if source is not None else "defaults",
+            "discovery": args.config_discovery,
+        },
+    }
+    print(json.dumps(payload, indent=2, sort_keys=True))  # noqa: T201 - requested configuration output
+    return 0
