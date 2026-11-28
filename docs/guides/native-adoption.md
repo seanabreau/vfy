@@ -98,6 +98,14 @@ plug-in that implements a hook the engine does not run stops the session with a
 usage error that names the hook and the plug-in; block it with `-p no:NAME` or
 keep pytest as the runner, as shown above.
 
+pytest-enabler 3.4.0 can append options during native startup and reparse the
+known arguments. Put coverage source options on the command line or in
+pytest's `addopts`. An enabler option appended after vfy starts coverage can
+select a report, but the active collector keeps its original source filter.
+With `--no-cov`, pytest-enabler can still call the installed pytest-cov
+startup hook directly. That hook can emit its coverage-disabled warning, and
+measurement stays off.
+
 With `--engine=pytest-native`, vfy disables general plug-in autoloading and
 loads its supported adapters. It also loads an installed plug-in when a static
 scan of its module finds only fixtures and hooks that native execution runs
