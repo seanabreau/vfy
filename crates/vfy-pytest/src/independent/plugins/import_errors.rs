@@ -3,13 +3,15 @@
 use super::{PluginOrigin, installed_distribution};
 use pyo3::exceptions::PyModuleNotFoundError;
 use pyo3::prelude::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const SUGAR_DISTRIBUTION: &str = "pytest-sugar";
 const SUGAR_ENTRY_POINT: &str = "sugar";
 const SUGAR_MODULE: &str = "pytest_sugar";
 const SUGAR_FILE: &str = "pytest_sugar.py";
 const MISSING_SHIM: &str = "_pytest.main";
+const REMOVE_REQUEST: &str =
+    "Remove the explicit pytest-sugar request and its reporter options, then use `-p no:sugar`.";
 
 pub(super) fn for_entry(
     error: PyErr,
@@ -88,10 +90,10 @@ fn sugar_diagnostic(
         if file.str()?.to_str()? != SUGAR_FILE {
             continue;
         }
-        let owned_path = distribution
+        let owned_path: PathBuf = distribution
             .call_method1("locate_file", (file,))?
             .extract()?;
-        if !failed_in_sugar(distribution.py(), error, owned_path)? {
+        if !failed_in_sugar(distribution.py(), error, &owned_path)? {
             return Ok(None);
         }
         let version: String = distribution.getattr("version")?.extract()?;
@@ -117,10 +119,7 @@ fn sugar_diagnostic(
     Ok(None)
 }
 
-const REMOVE_REQUEST: &str =
-    "Remove the explicit pytest-sugar request and its reporter options, then use `-p no:sugar`.";
-
-fn failed_in_sugar(py: Python<'_>, error: &PyErr, owned_path: PathBuf) -> PyResult<bool> {
+fn failed_in_sugar(py: Python<'_>, error: &PyErr, owned_path: &Path) -> PyResult<bool> {
     let Some(traceback) = error.traceback(py) else {
         return Ok(false);
     };
