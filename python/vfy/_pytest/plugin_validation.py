@@ -273,13 +273,7 @@ def _validated_platformdirs_plugin(
     return True
 
 
-def _validated_randomly_phase_hook(
-    plugin: object,
-    plugin_name: str,
-    hook_name: str,
-    options: Mapping[str, object],
-    manager: PytestPluginManager,
-) -> bool:
+def _validated_randomly_plugin(plugin: object, plugin_name: str) -> bool:
     if plugin_name not in PYTEST_RANDOMLY_PLUGIN_NAMES:
         return False
     if not trusted_native_randomly_plugin(plugin, plugin_name):
@@ -288,7 +282,14 @@ def _validated_randomly_phase_hook(
             "from a final 5.x release. Use --engine=pytest for other versions "
             "or project-local plug-ins"
         )
-    if hook_name not in PYTEST_RANDOMLY_PHASE_HOOKS:
+
+    return True
+
+
+def _validate_randomly_phase_hook(
+    is_randomly: bool, hook_name: str, options: Mapping[str, object], manager: PytestPluginManager
+) -> bool:
+    if not is_randomly or hook_name not in PYTEST_RANDOMLY_PHASE_HOOKS:
         return False
     if (
         options.get("wrapper")
@@ -350,6 +351,7 @@ def _validate_plugin_before_registration(
         return
 
     mock_plugin = _validated_pytest_mock_plugin(plugin, plugin_name)
+    randomly_plugin = _validated_randomly_plugin(plugin, plugin_name)
     config = manager.get_plugin("pytestconfig")
     native_xdist = (
         isinstance(config, Config) and is_native_xdist(config) and not is_serial_xdist(config)
@@ -367,7 +369,7 @@ def _validate_plugin_before_registration(
             execution_started=bool(getattr(manager, "_native_execution_started", False)),
         )
         if (
-            _validated_randomly_phase_hook(plugin, plugin_name, hook_name, options, manager)
+            _validate_randomly_phase_hook(randomly_plugin, hook_name, options, manager)
             or (mock_plugin and hook_name == "pytest_configure")
             or (
                 hook_name == "pytest_configure_node"
@@ -482,7 +484,18 @@ def _guard_plugin_registration(manager: PytestPluginManager) -> None:
             # Let Pluggy preserve its existing duplicate and blocked-name behavior.
             return original_register(current_manager, plugin, name)
         _validate_plugin_before_registration(plugin, plugin_name, current_manager)
-        return original_register(current_manager, plugin, name)
+        # Pytest announces this same registration synchronously. Only that
+        # notification can reuse the validation, including in nested registration.
+        state = current_manager.__dict__
+        previous = state.get("_native_guarded_registration")
+        state["_native_guarded_registration"] = plugin
+        try:
+            return original_register(current_manager, plugin, name)
+        finally:
+            if previous is None:
+                state.pop("_native_guarded_registration", None)
+            else:
+                state["_native_guarded_registration"] = previous
 
     manager.__dict__["_native_registration_guard_installed"] = True
     manager.__dict__["register"] = register
