@@ -178,6 +178,7 @@ def test_parallel_testpaths_fallback_reports_one_config_warning(tmp_path: Path) 
         "-q",
         "-j",
         "2",
+        "--native-scheduling=file",
         "--native-result-json=result.json",
         env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "VFY_WORKER_START": "exec"},
     )
