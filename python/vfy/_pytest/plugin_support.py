@@ -9,7 +9,7 @@ import os
 import site
 import sys
 import sysconfig
-from collections.abc import MutableMapping
+from collections.abc import MutableMapping, Sequence
 from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, cast
@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, cast
 from vfy.native import native_pytest_plugin_module_supported, pytest_plugin_version_supported
 
 if TYPE_CHECKING:
-    from importlib.metadata import Distribution
+    from importlib.metadata import Distribution, EntryPoint
 
     from _pytest.config import Config as PytestConfig
 
@@ -91,22 +91,21 @@ def restore_user_plugin_autoload() -> None:
 
 
 def _installed_distribution_roots() -> list[str]:
-    configured = {
-        Path(path).resolve()
-        for path in (
-            sysconfig.get_path("purelib"),
-            sysconfig.get_path("platlib"),
-            *site.getsitepackages(),
-        )
-        if path is not None
-    }
+    scheme = sysconfig.get_paths()
+    locations = {scheme["purelib"], scheme["platlib"], *site.getsitepackages()}
     if site.ENABLE_USER_SITE:
-        configured.add(Path(site.getusersitepackages()).resolve())
+        locations.add(site.getusersitepackages())
+    configured = {str(Path(location).resolve()) for location in locations}
+    if len(configured) == 1:
+        (root,) = configured
+        if root in sys.path:
+            # Aliases cannot change the order of a single active installation.
+            return [root]
     return list(
         dict.fromkeys(
-            str(root)
+            root
             for entry in sys.path
-            if entry and (root := Path(entry).resolve()) in configured
+            if entry and (root := str(Path(entry).resolve())) in configured
         )
     )
 
@@ -123,19 +122,27 @@ def installed_plugin_distribution(name: str) -> Distribution | None:
     return next(iter(Distribution.discover(name=name, path=_installed_distribution_roots())), None)
 
 
-def installed_pytest_entry_points() -> list[tuple[str, str, str, str]]:
-    """Inspect installed pytest entry points without importing third-party code."""
-    # Only installed plug-in inspection needs distribution metadata.
-    from importlib.metadata import Distribution  # noqa: PLC0415
+def installed_pytest_plugins() -> list[tuple[Distribution, list[EntryPoint]]]:
+    """Read pytest11 declarations once from the active installation roots."""
+    from importlib.metadata import Distribution  # noqa: PLC0415 - plug-in discovery
 
-    return sorted(
-        {
-            (entry.name, entry.value, distribution.metadata["Name"], distribution.version)
-            for distribution in Distribution.discover(path=_installed_distribution_roots())
-            for entry in distribution.entry_points
-            if entry.group == "pytest11"
-        }
-    )
+    return [
+        (distribution, entries)
+        for distribution in Distribution.discover(path=_installed_distribution_roots())
+        if (entries := list(distribution.entry_points.select(group="pytest11")))
+    ]
+
+
+def installed_pytest_entry_points(
+    plugins: Sequence[tuple[Distribution, list[EntryPoint]]],
+) -> list[tuple[str, str, str, str]]:
+    """Describe the distributions used for this invocation's admission decisions."""
+    records = set()
+    for distribution, entries in plugins:
+        name = distribution.metadata["Name"]
+        version = distribution.version
+        records.update((entry.name, entry.value, name, version) for entry in entries)
+    return sorted(records)
 
 
 # Entry points handled by native adapters, reporting, or coverage conflict policy.
@@ -236,7 +243,9 @@ def trusted_native_seed_xdist_plugin(plugin: object) -> bool:
     )
 
 
-def native_compatible_entry_points() -> frozenset[tuple[str, str]]:
+def native_compatible_entry_points(
+    plugins: Sequence[tuple[Distribution, list[EntryPoint]]] | None = None,
+) -> frozenset[tuple[str, str]]:
     """Return installed ``(entry point, module)`` plug-ins that native execution loads.
 
     Rust inspects ordinary modules without importing them. Reviewed adapters
@@ -247,17 +256,12 @@ def native_compatible_entry_points() -> frozenset[tuple[str, str]]:
     sees plug-ins installed or removed between runs. Callers scan once per
     operation and pass the result to the helpers below.
     """
-    # Only installed plug-in inspection needs distribution metadata.
-    from importlib.metadata import Distribution  # noqa: PLC0415
-
     admitted = set()
-    for distribution in Distribution.discover(path=_installed_distribution_roots()):
+    for distribution, declared in installed_pytest_plugins() if plugins is None else plugins:
         entries = [
             entry
-            for entry in distribution.entry_points
-            if entry.group == "pytest11"
-            and entry.name not in _NATIVE_POLICY_ENTRY_POINTS
-            and ":" not in entry.value
+            for entry in declared
+            if entry.name not in _NATIVE_POLICY_ENTRY_POINTS and ":" not in entry.value
         ]
         if not entries:
             continue

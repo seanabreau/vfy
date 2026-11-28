@@ -33,12 +33,11 @@ from .engine import (
     TestEngine,
     _configured_pytest_cov_override,
     _explicit_numprocesses,
-    _native_xdist_plugin_args,
     _pytest_plugin_names,
     _report_native_plugin_omissions,
     _select_test_engine,
     _without_pytest_cov_loads,
-    native_adapter_plugin_args,
+    native_plugin_plan,
 )
 from .plan import SelectionPlan, _selection_message
 from .replay import _TestInvocation
@@ -145,11 +144,15 @@ def _execution_plugin_arguments(
         )
     plugins.extend(("-p", "vfy.pytest_plugin", "-p", "vfy.pytest_reporting"))
     if native_pytest:
-        _report_native_plugin_omissions(args, configuration)
+        adapter_args, inventory = native_plugin_plan(
+            configuration,
+            plugin_names,
+            describe=not getattr(args, "_plugin_omissions_reported", False),
+        )
+        _report_native_plugin_omissions(args, inventory)
         # Block the stock cache provider before registering the owning engine.
         plugins.extend(("-p", "no:cacheprovider", "-p", "vfy._pytest.native_pytest"))
-        plugins.extend(_native_xdist_plugin_args(configuration, plugin_names))
-        plugins.extend(native_adapter_plugin_args(configuration, plugin_names))
+        plugins.extend(adapter_args)
     elif "no:vfy._pytest.native_pytest" not in plugin_names:
         # Keep implicit plug-in discovery on the selected stock route.
         plugins.extend(("-p", "no:vfy._pytest.native_pytest"))
