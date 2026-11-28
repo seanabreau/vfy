@@ -129,7 +129,7 @@ def installed_pytest_plugins() -> list[tuple[Distribution, list[EntryPoint]]]:
     return [
         (distribution, entries)
         for distribution in Distribution.discover(path=_installed_distribution_roots())
-        if (entries := list(distribution.entry_points.select(group="pytest11")))
+        if (entries := [entry for entry in distribution.entry_points if entry.group == "pytest11"])
     ]
 
 
