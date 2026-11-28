@@ -23,6 +23,171 @@ def test_second(request):
         output.write(request.node.nodeid + '\\n')
 """
 
+_MISSING_TESTPATHS_MESSAGE = (
+    "No files were found in testpaths; consider removing or adjusting your testpaths "
+    "configuration. Searching recursively from the current directory instead."
+)
+_WHEEL_WARNING_FILTERS = "filterwarnings =\n    error\n    ignore::Warning:_pytest.*\n"
+_CONFIG_WARNING_PLUGIN = """import json
+from pathlib import Path
+
+import pytest
+
+def record(event, **details):
+    with Path('events.jsonl').open('a', encoding='utf-8') as output:
+        output.write(json.dumps(dict(event=event, **details)) + '\\n')
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_cmdline_main(config):
+    record('command')
+
+def pytest_configure(config):
+    record('configure')
+
+def pytest_sessionstart(session):
+    record('sessionstart')
+
+def pytest_warning_recorded(warning_message, when, nodeid, location):
+    record(
+        'warning',
+        message=str(warning_message.message),
+        category=warning_message.category is pytest.PytestConfigWarning,
+        when=when,
+        nodeid=nodeid,
+        filename=warning_message.filename,
+        lineno=warning_message.lineno,
+        location=location,
+    )
+"""
+
+
+@pytest.mark.parametrize(
+    ("testpaths", "filters", "options", "status", "visible"),
+    [
+        pytest.param("missing", "", (), 0, True, id="visible"),
+        pytest.param("missing", _WHEEL_WARNING_FILTERS, (), 0, False, id="wheel-filters"),
+        pytest.param("missing", "filterwarnings = error\n", (), 1, False, id="error"),
+        pytest.param(
+            "missing",
+            _WHEEL_WARNING_FILTERS,
+            ("-W", "error:No files were found in testpaths"),
+            1,
+            False,
+            id="cli-precedence",
+        ),
+        pytest.param(
+            "missing", "filterwarnings = error\n", ("-p", "no:warnings"), 0, False, id="blocked"
+        ),
+        pytest.param(
+            "missing", "filterwarnings = error\n", ("tests",), 0, False, id="explicit-target"
+        ),
+        pytest.param(
+            "missing",
+            "filterwarnings = error\n",
+            ("missing_explicit.py",),
+            4,
+            False,
+            id="missing-explicit-target",
+        ),
+        pytest.param("tests", "filterwarnings = error\n", (), 0, False, id="matched-testpaths"),
+    ],
+)
+def test_testpaths_fallback_warns_before_session_with_pytest_filters(
+    tmp_path: Path,
+    testpaths: str,
+    filters: str,
+    options: tuple[str, ...],
+    status: int,
+    visible: bool,
+) -> None:
+    for engine in ("stock", "native"):
+        project = VfyProject(tmp_path / engine)
+        project.write("pytest.ini", f"[pytest]\ntestpaths = {testpaths}\n{filters}")
+        project.write("warning_observer.py", _CONFIG_WARNING_PLUGIN)
+        project.write("tests/test_smoke.py", "def test_literal(): pass\n")
+        result = project.run_engine(
+            engine,
+            "-p",
+            "warning_observer",
+            "--strict-config",
+            "--collect-only",
+            "-q",
+            *options,
+            env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
+        )
+        result.expect(status)
+        transcript = result.stdout + result.stderr
+        events_path = project.root / "events.jsonl"
+        events = (
+            [json.loads(line) for line in events_path.read_text().splitlines()]
+            if events_path.exists()
+            else []
+        )
+        assert "INTERNALERROR" not in transcript
+        assert (_MISSING_TESTPATHS_MESSAGE in transcript) == (visible or status == 1)
+        assert ("tests/test_smoke.py::test_literal" in result.stdout.splitlines()) == (status == 0)
+        assert [event["event"] for event in events] == (
+            [] if status == 1 else ["warning"] * visible + ["command", "configure", "sessionstart"]
+        )
+        if status == 4:
+            assert "missing_explicit.py" in transcript
+        if visible:
+            warning = events[0]
+            assert warning["message"] == _MISSING_TESTPATHS_MESSAGE
+            assert warning["category"]
+            assert (warning["when"], warning["nodeid"]) == ("config", "")
+            filename, lineno, function = warning["location"]
+            assert (filename, lineno) == (warning["filename"], warning["lineno"])
+            assert lineno > 0
+            origin = (
+                ("_pytest/config/__init__.py", "parse")
+                if engine == "stock"
+                else ("independent/configuration.rs", "missing_testpaths")
+            )
+            assert Path(filename).as_posix().endswith(origin[0])
+            assert function == origin[1]
+
+
+def test_config_module_warning_filter_preserves_user_warning_attribution(tmp_path: Path) -> None:
+    for engine in ("stock", "native"):
+        project = VfyProject(tmp_path / engine)
+        project.write("pytest.ini", f"[pytest]\ntestpaths = missing\n{_WHEEL_WARNING_FILTERS}")
+        project.write(
+            "tests/test_user_warning.py",
+            f"""import warnings
+import pytest
+
+def test_user_warning():
+    warnings.warn({_MISSING_TESTPATHS_MESSAGE!r}, pytest.PytestConfigWarning)
+""",
+        )
+        result = project.run_engine(engine, "-q", env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"})
+        result.expect(1)
+        assert "1 failed" in result.stdout
+        assert "tests/test_user_warning.py" in result.stdout
+        assert _MISSING_TESTPATHS_MESSAGE in result.stdout
+
+
+def test_parallel_testpaths_fallback_reports_one_config_warning(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write("pytest.ini", "[pytest]\ntestpaths = missing\n")
+    project.write("tests/test_a.py", "def test_a(): pass\n")
+    project.write("tests/test_b.py", "def test_b(): pass\n")
+    result = project.run_engine(
+        "native",
+        "-q",
+        "-j",
+        "2",
+        "--native-result-json=result.json",
+        env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "VFY_WORKER_START": "exec"},
+    )
+    result.expect(0)
+    record = json.loads((tmp_path / "result.json").read_text())
+    assert record["execution_topology"]["active_workers"] == 2
+    assert record["counts"]["passed"] == 2
+    assert [warning["nodeid"] for warning in record["warnings"]] == [""]
+    assert result.stdout.count(_MISSING_TESTPATHS_MESSAGE) == 1
+
 
 def _assert_execution_matches_pytest(
     project: VfyProject,
