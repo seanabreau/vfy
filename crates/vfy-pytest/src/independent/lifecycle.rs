@@ -92,9 +92,9 @@ impl Context {
             }
         };
         let projection = configuration.call_method0("projection")?;
-        let (cli_args, _) = configuration
+        let (cli_args, _, _, _) = configuration
             .call_method0("plugin_preparse_args")?
-            .extract::<(Vec<String>, Vec<String>)>()?;
+            .extract::<(Vec<String>, Vec<String>, usize, usize)>()?;
         if let Err(error) = super::plugins::exclude_cli_plugins(&manager, &cli_args) {
             record_preparation_usage(py, &invocation, &error);
             return Err(error);

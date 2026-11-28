@@ -3,21 +3,35 @@ use super::Collector;
 use pyo3::prelude::*;
 
 mod arguments;
-use arguments::{PluginDirective, plugin_arguments, raw_provider_excluded};
+use arguments::{
+    PluginDirective, indexed_plugin_arguments, plugin_arguments, raw_provider_excluded,
+};
+mod import_errors;
 
 pub(super) struct PluginInputs {
-    pub(super) configured: Vec<String>,
+    pub(super) configured: Vec<(String, PluginOrigin)>,
     pub(super) raw: Vec<String>,
 }
 
 type EntryPoint = (String, Py<PyAny>, Py<PyAny>);
 
 enum PluginSource {
-    Explicit,
+    Explicit(PluginOrigin),
     Autoload {
         entry: Py<PyAny>,
         distribution: Py<PyAny>,
     },
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum PluginOrigin {
+    Autoload,
+    CommandLine,
+    ConfigAddopts,
+    EnvironmentAddopts,
+    EnvironmentPlugins,
+    Declaration,
+    Internal,
 }
 
 const COVERAGE_PLUGIN: &str = "vfy.independent.coverage_support";
@@ -304,14 +318,23 @@ impl<'py> Collector<'py> {
                 "plugin arguments require a configured collector",
             )
         })?;
-        let (_, arguments) = context
+        let (_, arguments, config_len, addopts_len) = context
             .config
             .bind(self.py)
             .getattr("_configuration")?
             .call_method0("plugin_preparse_args")?
-            .extract::<(Vec<String>, Vec<String>)>()?;
-        let configured = plugin_arguments(&arguments)
-            .map(str::to_owned)
+            .extract::<(Vec<String>, Vec<String>, usize, usize)>()?;
+        let configured = indexed_plugin_arguments(&arguments)
+            .map(|(index, argument)| {
+                let origin = if index < config_len {
+                    PluginOrigin::ConfigAddopts
+                } else if index < addopts_len {
+                    PluginOrigin::EnvironmentAddopts
+                } else {
+                    PluginOrigin::CommandLine
+                };
+                (argument.to_owned(), origin)
+            })
             .collect::<Vec<_>>();
         // Reuse the actual parser merge's raw-input suffix. Iterating the caller's
         // original object again would repeat public iterable callbacks.
@@ -342,7 +365,11 @@ impl<'py> Collector<'py> {
         Ok(())
     }
 
-    pub(super) fn configure_plugin(&mut self, argument: &str) -> PyResult<()> {
+    pub(super) fn configure_plugin(
+        &mut self,
+        argument: &str,
+        origin: PluginOrigin,
+    ) -> PyResult<()> {
         let context = self.context.as_ref().expect("initialized plugin context");
         let manager = context.config.bind(self.py).getattr("pluginmanager")?;
         install_aliases(&manager)?;
@@ -352,13 +379,13 @@ impl<'py> Collector<'py> {
                 each_spelling(name, |spelling| {
                     manager.call_method1("unblock", (spelling,)).map(drop)
                 })?;
-                self.load_plugin(name)
+                self.load_plugin(name, origin)
             }
         }
     }
 
-    pub(super) fn load_plugin(&mut self, requested: &str) -> PyResult<()> {
-        self.load_plugin_from(requested, PluginSource::Explicit)
+    pub(super) fn load_plugin(&mut self, requested: &str, origin: PluginOrigin) -> PyResult<()> {
+        self.load_plugin_from(requested, PluginSource::Explicit(origin))
     }
 
     fn load_plugin_from(&mut self, requested: &str, source: PluginSource) -> PyResult<()> {
@@ -464,6 +491,10 @@ impl<'py> Collector<'py> {
         source: PluginSource,
     ) -> PyResult<(Bound<'py, PyAny>, Option<Py<PyAny>>)> {
         let name = canonical_name(requested);
+        let origin = match &source {
+            PluginSource::Explicit(origin) => *origin,
+            PluginSource::Autoload { .. } => PluginOrigin::Autoload,
+        };
         let owned_reporting = requested == REPORTING_ADAPTER;
         // vfy-owned modules cannot be replaced by same-named entry points.
         let owned_plugin = matches!(requested, COVERAGE_PLUGIN | CONTROLLER_EVIDENCE_PLUGIN)
@@ -479,9 +510,11 @@ impl<'py> Collector<'py> {
                         entry,
                         distribution,
                     } if requested == name => Some((name.to_owned(), entry, distribution)),
-                    PluginSource::Explicit | PluginSource::Autoload { .. } => entrypoints(self.py)?
-                        .into_iter()
-                        .find(|(entry_name, _, _)| entry_name == name),
+                    PluginSource::Explicit(_) | PluginSource::Autoload { .. } => {
+                        entrypoints(self.py)?
+                            .into_iter()
+                            .find(|(entry_name, _, _)| entry_name == name)
+                    }
                 }
             };
         let (plugin, distribution) = if owned_reporting {
@@ -530,10 +563,10 @@ impl<'py> Collector<'py> {
             self.py
                 .import("vfy.independent.imports")?
                 .call_method1("register_assert_rewrite", (module,))?;
-            (
-                entry.bind(self.py).call_method0("load")?,
-                Some(distribution),
-            )
+            let plugin = entry.bind(self.py).call_method0("load").map_err(|error| {
+                import_errors::for_entry(error, self.py, name, &entry, &distribution, origin)
+            })?;
+            (plugin, Some(distribution))
         } else {
             // With no admitted CodSpeed distribution, preserve the explicit
             // module spelling so the import failure names the missing package.
@@ -545,7 +578,11 @@ impl<'py> Collector<'py> {
             self.py
                 .import("vfy.independent.imports")?
                 .call_method1("register_assert_rewrite", (import_name,))?;
-            (self.py.import(import_name)?.into_any(), None)
+            let plugin = self
+                .py
+                .import(import_name)
+                .map_err(|error| import_errors::for_module(error, self.py, import_name, origin))?;
+            (plugin.into_any(), None)
         };
         Ok((plugin, distribution))
     }
@@ -561,7 +598,7 @@ impl<'py> Collector<'py> {
             && !specifications.is_empty()
         {
             for name in specifications.split(',') {
-                self.load_plugin(name)?;
+                self.load_plugin(name, PluginOrigin::EnvironmentPlugins)?;
             }
         }
         Ok(())
@@ -637,7 +674,7 @@ impl<'py> Collector<'py> {
             {
                 continue;
             }
-            self.load_plugin(replacement.module)?;
+            self.load_plugin(replacement.module, PluginOrigin::Internal)?;
             for alias in replacement.aliases {
                 let modules = self.py.import("sys")?.getattr("modules")?;
                 if !modules.contains(*alias)?
@@ -679,7 +716,7 @@ impl<'py> Collector<'py> {
         // adapter identify its owned child. Installed entry points retain their
         // real activation order; an explicit loaded or blocked coverage provider
         // keeps its user-directed priority through the ordinary loader.
-        self.load_plugin(COVERAGE_PLUGIN)
+        self.load_plugin(COVERAGE_PLUGIN, PluginOrigin::Internal)
     }
 }
 

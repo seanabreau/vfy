@@ -188,7 +188,7 @@ impl NativePytestConfiguration {
     }
 
     /// Plugin bootstrap scans original tokens, independently of argparse expansion.
-    fn plugin_preparse_args(&self) -> (Vec<String>, Vec<String>) {
+    fn plugin_preparse_args(&self) -> (Vec<String>, Vec<String>, usize, usize) {
         let configured = self
             .projection
             .configured_args
@@ -196,7 +196,12 @@ impl NativePytestConfiguration {
             .chain(&self.plugin_cli_args)
             .cloned()
             .collect();
-        (self.plugin_cli_args.clone(), configured)
+        (
+            self.plugin_cli_args.clone(),
+            configured,
+            self.projection.config_addopts_len,
+            self.projection.configured_args.len(),
+        )
     }
 
     #[expect(

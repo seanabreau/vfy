@@ -379,7 +379,7 @@ impl<'py> Collector<'py> {
             plugins.extract::<Vec<String>>()?
         };
         for name in names {
-            self.load_plugin(&name)?;
+            self.load_plugin(&name, plugins::PluginOrigin::Declaration)?;
         }
         Ok(())
     }
@@ -414,8 +414,13 @@ impl<'py> Collector<'py> {
                 .set(lifecycle::state::LifecycleStage::PluginLoading);
         }
         self.initialize_asyncio_imports()?;
-        for plugin in plugins.configured.into_iter().chain(plugins.raw) {
-            self.configure_plugin(&plugin)?;
+        for (plugin, origin) in plugins.configured.into_iter().chain(
+            plugins
+                .raw
+                .into_iter()
+                .map(|plugin| (plugin, plugins::PluginOrigin::Internal)),
+        ) {
+            self.configure_plugin(&plugin, origin)?;
         }
         self.autoload_plugins()?;
         self.load_environment_plugins()?;
