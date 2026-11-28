@@ -11,6 +11,7 @@ import functools
 import importlib
 import inspect
 import socket
+import sys
 import warnings
 from collections.abc import (
     AsyncIterator,
@@ -22,7 +23,7 @@ from collections.abc import (
     Sequence,
 )
 from dataclasses import dataclass
-from types import FunctionType, MethodType
+from types import FunctionType, MethodType, ModuleType
 from typing import TYPE_CHECKING, Any, Literal, cast, override
 
 import pluggy
@@ -47,6 +48,8 @@ from .asyncio_runtime import (
 
 if TYPE_CHECKING:
     import asyncio
+
+    from _pytest.fixtures import FixtureFunctionDefinition
 
 _ScopeName = Literal["function", "class", "module", "package", "session"]
 _CallableKind = Literal["coroutine", "asyncgen", "sync"]
@@ -105,6 +108,15 @@ def pytest_plugin_registered(
     for name in (plugin_name, getattr(plugin, "__name__", "")):
         if name and name.removeprefix("pytest-") in _UPSTREAM_NAMES:
             raise pytest.UsageError(_asyncio_plugin_conflict(name))
+    if plugin is sys.modules[__name__]:
+        # Register alongside the adapter so later plug-in fixtures can override it.
+        fixtures = (
+            _BUILTIN_POLICY_FIXTURES
+            if manager.hasplugin("vfy._pytest.asyncio_builtin")
+            else _COMPAT_POLICY_FIXTURES
+        )
+        if not manager.is_registered(fixtures):
+            manager.register(fixtures, str(id(fixtures)))
 
 
 @pytest.hookimpl(trylast=True)
@@ -579,10 +591,28 @@ def _asyncio_loop_factory(request: pytest.FixtureRequest) -> LoopFactory | None:
     return cast("LoopFactory | None", getattr(request, "param", None))
 
 
-@pytest.fixture(scope="session", autouse=True)
-def event_loop_policy() -> asyncio.AbstractEventLoopPolicy:
-    """Policy used by scoped runners, overridable for compatibility."""
+def _default_event_loop_policy() -> asyncio.AbstractEventLoopPolicy:
     return _policy()
+
+
+class _EventLoopPolicyFixtures(ModuleType):
+    def __init__(self, *, autouse: bool) -> None:
+        super().__init__("_vfy_event_loop_policy")
+        self.event_loop_policy = pytest.fixture(
+            scope="session", autouse=autouse, name="event_loop_policy"
+        )(_default_event_loop_policy)
+
+
+_BUILTIN_POLICY_FIXTURES = _EventLoopPolicyFixtures(autouse=False)
+_COMPAT_POLICY_FIXTURES = _EventLoopPolicyFixtures(autouse=True)
+
+
+def __getattr__(name: str) -> FixtureFunctionDefinition:
+    # Keep direct fixture imports available without registering the autouse
+    # declaration when pytest scans this module for fixtures.
+    if name == "event_loop_policy":
+        return _COMPAT_POLICY_FIXTURES.event_loop_policy
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class _PortAllocator:
