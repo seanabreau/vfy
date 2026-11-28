@@ -12,6 +12,64 @@ from tests.support.platforms import requires_native_pytest
 from tests.support.vfy_project import VfyProject
 
 
+@requires_native_pytest
+def test_port_fixtures_match_upstream_in_workers(tmp_path: Path) -> None:
+    suite = dedent("""\
+        import socket
+        from contextlib import ExitStack
+        from pathlib import Path
+
+        import pytest
+
+        @pytest.fixture(scope="session")
+        def session_ports(unused_tcp_port_factory, unused_udp_port_factory):
+            with ExitStack() as sockets:
+                yield sockets, unused_tcp_port_factory, unused_udp_port_factory, set(), set()
+
+        @pytest.mark.parametrize("case", range(8))
+        async def test_ports(case, session_ports, worker_id, unused_tcp_port,
+                             unused_udp_port, unused_tcp_port_factory, unused_udp_port_factory):
+            sockets, tcp_factory, udp_factory, tcp_seen, udp_seen = session_ports
+            assert tcp_factory is unused_tcp_port_factory
+            assert udp_factory is unused_udp_port_factory
+
+            for transport, port, factory, seen in (
+                (socket.SOCK_STREAM, unused_tcp_port, tcp_factory, tcp_seen),
+                (socket.SOCK_DGRAM, unused_udp_port, udp_factory, udp_seen),
+            ):
+                # Keep the individual port bound so a cached value fails in the next test.
+                connection = sockets.enter_context(socket.socket(socket.AF_INET, transport))
+                connection.bind(("127.0.0.1", port))
+                allocated = factory()
+                assert allocated not in seen
+                seen.add(allocated)
+                with socket.socket(socket.AF_INET, transport) as candidate:
+                    candidate.bind(("127.0.0.1", allocated))
+
+            Path(worker_id).touch()
+        """)
+    for engine in ("stock", "native"):
+        project = VfyProject(tmp_path / engine)
+        project.write("test_ports.py", suite)
+        project.write(
+            "pytest.ini",
+            "[pytest]\nasyncio_mode = auto\nasyncio_default_fixture_loop_scope = function\n",
+        )
+        result = project.run_engine(
+            engine,
+            "-p",
+            "xdist.plugin",
+            "-n",
+            "2",
+            "-q",
+            stock=("-p", "pytest_asyncio.plugin", "--dist=load"),
+            independent=("-p", "asyncio"),
+        )
+        result.expect(0)
+        assert "8 passed" in result.stdout
+        assert {path.name for path in project.root.glob("gw*")} == {"gw0", "gw1"}
+
+
 def test_skipped_parameter_does_not_add_a_runner_to_other_parameters(tmp_path: Path) -> None:
     results = []
     for plugin in ("pytest_asyncio.plugin", "vfy.asyncio_plugin"):
