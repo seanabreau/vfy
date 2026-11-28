@@ -113,6 +113,10 @@ Native behavior and limits:
 - `--capture=fd`, `--capture=sys`, and `--capture=no` work. `--capture=tee-sys` is
   unsupported. Sys capture leaves direct file descriptor writes uncaptured.
   Disabling capture leaves output uncaptured.
+- The native engine exposes `_pytest.capture.CaptureFixture` as an alias of
+  `pytest.CaptureFixture`, the type of its text and binary capture fixtures.
+  Use the public spelling in new annotations. Use `--engine=pytest` for tools
+  that depend on pytest's private capture manager.
 - Short summaries keep test IDs and outcome reasons. Native skip summaries list each
   test ID, not a source location.
 - Independent execution requires runtime test reports to retain the active item’s
