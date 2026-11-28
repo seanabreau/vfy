@@ -99,7 +99,7 @@ pub(crate) use invocation::NativeIndependentInvocation;
 mod imports;
 mod plugin_fixtures;
 mod plugins;
-use imports::ImportMode;
+use imports::ImportOptions;
 use plugin_fixtures::FixtureOrigin;
 mod builtin_providers;
 pub(crate) use builtin_providers::register_temporary_paths;
@@ -218,7 +218,7 @@ struct Collector<'py> {
     collected_order: Vec<collection::arena::CollectionNodeId>,
     specification: Option<CollectionSpecification>,
     root: PathBuf,
-    import_mode: ImportMode,
+    import_options: ImportOptions,
     /// The selected run's collection scope, read at the first collected file.
     collection_scope: selection::CollectionScopeState,
 }
@@ -364,7 +364,7 @@ impl<'py> Collector<'py> {
             collected_order: Vec::new(),
             specification: None,
             root: PathBuf::new(),
-            import_mode: ImportMode::Prepend,
+            import_options: ImportOptions::default(),
             collection_scope: selection::CollectionScopeState::Unread,
         })
     }
@@ -407,7 +407,7 @@ impl<'py> Collector<'py> {
         self.install_unraisable_provider(&plugins.raw)?;
         self.install_runtime_providers(&plugins.raw)?;
         self.install_warning_provider(&plugins.raw)?;
-        self.refresh_import_mode()?;
+        self.refresh_import_options()?;
         if let Some(context) = &self.context {
             context
                 .stage
@@ -444,13 +444,13 @@ impl<'py> Collector<'py> {
         if let Some(module) = self.modules.get(path) {
             return Ok(module.clone_ref(self.py));
         }
-        self.refresh_import_mode()?;
+        self.refresh_import_options()?;
         let purpose = if path.file_name().is_some_and(|name| name == "conftest.py") {
             imports::ImportPurpose::Conftest
         } else {
             imports::ImportPurpose::TestModule
         };
-        let loaded = imports::load_module(self.py, path, &self.root, self.import_mode, purpose);
+        let loaded = imports::load_module(self.py, path, &self.root, self.import_options, purpose);
         let module = match loaded {
             Ok(module) => module,
             Err(error) => {
