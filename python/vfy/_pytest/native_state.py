@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
 
 from vfy.native import _pytest, native_pytest_supported_conftest_hooks
 
 from . import PytestCompatibilityPolicy
+
+if TYPE_CHECKING:
+    from .native_xdist import _WorkerExecution
 
 CachePathError = _pytest.CachePathError
 CacheWriteError = _pytest.CacheWriteError
@@ -23,6 +28,7 @@ run_native_suite = _pytest.run_native_suite
 _result_key = pytest.StashKey[NativeRunResult]()
 _interrupted_result_key = pytest.StashKey[NativeRunResult]()
 _session_cleanup_error_key = pytest.StashKey[BaseException]()
+_xdist_execution_key: pytest.StashKey[_WorkerExecution] = pytest.StashKey()
 _parallel_worker_key = pytest.StashKey[NativeParallelWorker]()
 _parallel_exit_key = pytest.StashKey[str]()
 _worker_collection_reports_key = pytest.StashKey[list[str]]()

@@ -63,6 +63,7 @@ from .native_state import (
     _worker_benchmark_fixture_key,
     _worker_benchmarks_note_key,
     _worker_collection_reports_key,
+    _xdist_execution_key,
     run_native_suite,
 )
 from .native_warnings import _NativeSessionWarningRecorder, _publish_native_warnings
@@ -118,6 +119,7 @@ from .xdist_cache import XdistCacheReporter
 from .xdist_junit import atomic_junit_report
 from .xdist_support import (
     is_native_xdist,
+    is_serial_xdist,
     is_xdist_controller,
     is_xdist_worker,
     trusted_xdist_plugin,
@@ -366,9 +368,10 @@ def pytest_sessionfinish(session: Session) -> Generator[None, None, None]:
         is_native_xdist(session.config)
         and compact_collection.native_mutation_controller(session.config) is None
     ):
-        from .native_xdist import finish_session  # noqa: PLC0415 - optional worker adapter
+        if _xdist_execution_key in session.config.stash or is_xdist_worker(session.config):
+            from .native_xdist import finish_session  # noqa: PLC0415 - worker cleanup
 
-        finish_session(session)
+            finish_session(session)
         with atomic_junit_report(session.config):
             yield
         if not is_xdist_worker(session.config) and not is_xdist_controller(session.config):
@@ -507,6 +510,17 @@ def pytest_sessionstart(session: Session) -> None:
             )
 
 
+def _xdist_runtestloop(session: Session) -> bool | None:
+    config = session.config
+    if is_serial_xdist(config):
+        from .native_xdist import _run_serial  # noqa: PLC0415 - -n0 executes tests locally
+
+        return _run_serial(session)
+    if is_xdist_controller(config) and _vfy_bridge_plugin_enabled(config):
+        _accept_native_child_results(session)
+    return None
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtestloop(session: Session) -> bool | None:
     """Compile and execute native cases while honoring pytest's maxfail threshold."""
@@ -520,9 +534,7 @@ def _native_runtestloop(
         is_native_xdist(session.config)
         and compact_collection.native_mutation_controller(session.config) is None
     ):
-        from .native_xdist import run_loop  # noqa: PLC0415 - optional worker adapter
-
-        return run_loop(session)
+        return _xdist_runtestloop(session)
     if _prepare_native_run(session):
         return True
     config = session.config

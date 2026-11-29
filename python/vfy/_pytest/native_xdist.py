@@ -19,8 +19,13 @@ from _pytest.reports import TestReport
 from vfy.native import _pytest
 
 from . import native_pytest
+from .native_state import _xdist_execution_key as _execution_key
 from .plugin_support import restore_user_plugin_autoload
-from .xdist_support import is_serial_xdist, is_xdist_controller, is_xdist_worker
+from .xdist_support import (
+    is_serial_xdist,
+    is_xdist_controller as is_xdist_controller,
+    is_xdist_worker,
+)
 
 if TYPE_CHECKING:
     from warnings import WarningMessage
@@ -38,9 +43,6 @@ class _WorkerExecution:
 class _HtmlCase(TypedDict):
     nodeid: str
     extras: list[dict[str, str]]
-
-
-_execution_key = pytest.StashKey[_WorkerExecution]()
 
 
 def _execution(session: pytest.Session) -> _WorkerExecution:
@@ -182,13 +184,7 @@ def run_protocol(item: pytest.Item, nextitem: pytest.Item | None) -> bool:
 
 def run_loop(session: pytest.Session) -> bool | None:
     """Keep the zero-worker suite local and leave distribution to upstream xdist."""
-    if is_serial_xdist(session.config):
-        return _run_serial(session)
-    if is_xdist_controller(session.config) and native_pytest._vfy_bridge_plugin_enabled(
-        session.config
-    ):
-        native_pytest._accept_native_child_results(session)
-    return None
+    return native_pytest._xdist_runtestloop(session)
 
 
 def _run_serial(session: pytest.Session) -> bool:
