@@ -68,7 +68,7 @@ def pytest_load_initial_conftests(early_config: Config, args: Sequence[str]) -> 
         # Private mutation baselines are measured even when public coverage is off.
         from vfy.process_startup import active_coverage  # noqa: PLC0415
 
-        from .coverage_session import CoverageContexts  # noqa: PLC0415
+        from .coverage_session import CoverageContexts  # noqa: PLC0415 - mutation baseline only
 
         coverage = active_coverage()
         if coverage is None:
