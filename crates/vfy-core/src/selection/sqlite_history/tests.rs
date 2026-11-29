@@ -438,6 +438,37 @@ fn canonical_document_limit_rejects_oversized_history() {
 }
 
 #[test]
+fn document_budget_error_precedes_observation_schema_error() {
+    let directory = tempfile::tempdir().expect("history directory");
+    let path = directory.path().join("history.sqlite3");
+    record_test_run(
+        &path,
+        &run(vec![report("a", 1.0)]),
+        "run",
+        TestAttempt::Primary,
+    )
+    .expect("history with an observation");
+    Connection::open(&path)
+        .expect("database")
+        .execute_batch("DROP TABLE observations;")
+        .expect("damage the observation schema");
+
+    // The budget fits the test and duration but not its observation field.
+    assert!(
+        super::read_document(&path, 40)
+            .expect_err("observation field exceeds the budget")
+            .to_string()
+            .contains("artifact limit")
+    );
+    assert!(
+        super::read_document(&path, u64::MAX)
+            .expect_err("observation table is missing")
+            .to_string()
+            .contains("no such table: observations")
+    );
+}
+
+#[test]
 fn new_duplicate_test_observations_remain_bounded_in_one_run() {
     let directory = tempfile::tempdir().expect("history directory");
     let json_path = directory.path().join("history.json");

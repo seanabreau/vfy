@@ -212,6 +212,17 @@ struct BaselineBundle {
     coverage_digest: String,
 }
 
+impl BaselineBundle {
+    fn validate_coverage_size(&self, max_bytes: u64) -> Result<(), CoreError> {
+        // Even compact JSON needs a digit per byte, commas, and brackets.
+        let bytes = u64::try_from(self.coverage.len()).unwrap_or(u64::MAX);
+        if bytes.saturating_mul(2).saturating_add(1) > max_bytes {
+            return Err(invalid("artifact exceeds 128 MiB"));
+        }
+        Ok(())
+    }
+}
+
 fn read_coverage(bytes: &[u8]) -> Result<CoverageData, CoreError> {
     if bytes.len() as u64 > MAX_ARTIFACT_BYTES {
         return Err(invalid("coverage exceeds artifact limit"));
@@ -222,9 +233,10 @@ fn read_coverage(bytes: &[u8]) -> Result<CoverageData, CoreError> {
     CoverageData::read_path(temporary.path()).map_err(invalid)
 }
 
-fn coverage_bytes(data: &CoverageData) -> Result<Vec<u8>, CoreError> {
+fn coverage_bytes(data: CoverageData) -> Result<Vec<u8>, CoreError> {
     let temporary = NamedTempFile::new().map_err(invalid)?.into_temp_path();
     data.write_path(&temporary).map_err(invalid)?;
+    drop(data);
     std::fs::read(&temporary).map_err(invalid)
 }
 
@@ -325,9 +337,9 @@ pub fn export_baseline(request: BaselineExport<'_>) -> Result<(), CoreError> {
         mapping.insert(path, relative);
     }
     for context in data
-        .line_measurements()
-        .map(|(context, _, _)| context)
-        .chain(data.arc_measurements().map(|(context, _, _)| context))
+        .line_evidence()
+        .map(|(_, context, _)| context)
+        .chain(data.arc_evidence().map(|(_, context, _)| context))
     {
         if !context.is_empty() && test_context(context).is_none_or(|test| !inventory.contains(test))
         {
@@ -344,7 +356,7 @@ pub fn export_baseline(request: BaselineExport<'_>) -> Result<(), CoreError> {
         }
     }
     portable.set_metadata("vfy_replay_commit", &state.head);
-    let coverage = coverage_bytes(&portable)?;
+    let coverage = coverage_bytes(portable)?;
     let coverage_digest = bytes_digest(&coverage);
     let source_roots = request
         .source_roots
@@ -378,6 +390,7 @@ pub fn export_baseline(request: BaselineExport<'_>) -> Result<(), CoreError> {
         &state.head,
         request.ignored,
     )?;
+    bundle.validate_coverage_size(MAX_ARTIFACT_BYTES)?;
     write_json(request.destination, &bundle)
 }
 
@@ -467,33 +480,37 @@ fn validate_bundle(bundle: &BaselineBundle) -> Result<CoverageData, CoreError> {
         }
     }
     for context in data
-        .line_measurements()
-        .map(|(context, _, _)| context)
-        .chain(data.arc_measurements().map(|(context, _, _)| context))
+        .line_evidence()
+        .map(|(_, context, _)| context)
+        .chain(data.arc_evidence().map(|(_, context, _)| context))
     {
         if !context.is_empty() && test_context(context).is_none_or(|test| !inventory.contains(test))
         {
             return Err(invalid("coverage refers to an unknown test"));
         }
     }
-    let Some(tests) = bundle
-        .history
-        .get("tests")
-        .and_then(serde_json::Value::as_object)
-    else {
+    validate_timing_history(&bundle.history)?;
+    Ok(data)
+}
+
+fn validate_timing_history(history: &serde_json::Value) -> Result<(), CoreError> {
+    let Some(tests) = history.get("tests").and_then(serde_json::Value::as_object) else {
         return Err(invalid("invalid baseline history"));
     };
+    // A setup skip can record an observation without running the call phase.
     if tests.len() > MAX_RECORDS
         || tests.values().any(|value| {
-            value
-                .get("duration_ms")
-                .and_then(serde_json::Value::as_f64)
-                .is_none_or(|duration| !duration.is_finite() || duration < 0.0)
+            !value.is_object()
+                || value.get("duration_ms").is_some_and(|value| {
+                    value
+                        .as_f64()
+                        .is_none_or(|duration| !duration.is_finite() || duration < 0.0)
+                })
         })
     {
         return Err(invalid("invalid baseline timing history"));
     }
-    Ok(data)
+    Ok(())
 }
 
 /// Edited inputs with the index they were compared from.
@@ -726,7 +743,8 @@ pub fn import_baseline(
         .into_iter()
         .flatten()
         .filter_map(|(test, value)| {
-            value["duration_ms"]
+            value
+                .get("duration_ms")?
                 .as_f64()
                 .map(|duration| (test.clone(), duration))
         })
