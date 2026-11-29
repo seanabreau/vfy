@@ -8,7 +8,7 @@ use super::runtime::{Runtime, SharedRuntime};
 use super::teardown::teardown_all;
 use crate::UnsupportedFeatureError;
 use crate::lifecycle::LifecycleService;
-use crate::logging::LoggingService;
+use crate::logging::{LoggingAnnouncements, LoggingService};
 use crate::parallel::NativeParallelWorker;
 use crate::results::{
     CaptureSummary, NativeRunResult, ReportLocation, native_run_result, partial_native_result,
@@ -397,6 +397,7 @@ impl NativeExecutionSession {
             ExecutionRequest {
                 schedule: ExecutionSchedule::Protocols,
                 output: ExecutionOutput::PhaseWarnings,
+                logging: LoggingAnnouncements::Native,
             },
             maxfail,
             initial_failures,
@@ -405,7 +406,7 @@ impl NativeExecutionSession {
         Ok(state.warning_service.take_messages())
     }
 
-    #[pyo3(signature = (index, next_index, *, maxfail = 0, initial_failures = 0))]
+    #[pyo3(signature = (index, next_index, *, maxfail = 0, initial_failures = 0, logging_announcements = "native"))]
     fn execute_protocol(
         &mut self,
         py: Python<'_>,
@@ -413,7 +414,17 @@ impl NativeExecutionSession {
         next_index: Option<usize>,
         maxfail: usize,
         initial_failures: usize,
+        logging_announcements: &str,
     ) -> PyResult<Vec<(String, Py<PyAny>)>> {
+        let logging = match logging_announcements {
+            "native" => LoggingAnnouncements::Native,
+            "pytest_hooks" => LoggingAnnouncements::PytestHooks,
+            _ => {
+                return Err(PyValueError::new_err(
+                    "native logging announcements must be 'native' or 'pytest_hooks'",
+                ));
+            }
+        };
         let state = self.protocol_state(index, next_index)?;
         execute_native_session_output(
             py,
@@ -424,6 +435,7 @@ impl NativeExecutionSession {
                     next: next_index,
                 },
                 output: ExecutionOutput::PhaseWarnings,
+                logging,
             },
             maxfail,
             initial_failures,
@@ -778,6 +790,7 @@ pub(super) enum ExecutionOutput {
 pub(super) struct ExecutionRequest {
     pub(super) schedule: ExecutionSchedule,
     pub(super) output: ExecutionOutput,
+    pub(super) logging: LoggingAnnouncements,
 }
 
 fn execute_native_session(
@@ -794,6 +807,7 @@ fn execute_native_session(
         ExecutionRequest {
             schedule,
             output: ExecutionOutput::Snapshot,
+            logging: LoggingAnnouncements::Native,
         },
         maxfail,
         initial_failures,

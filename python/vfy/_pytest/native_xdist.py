@@ -171,6 +171,8 @@ def run_protocol(item: pytest.Item, nextitem: pytest.Item | None) -> bool:
             next_index,
             maxfail=native_pytest._native_maxfail(item.config.option.maxfail),
             initial_failures=item.session.testsfailed,
+            # The published start, phase, and finish hooks announce logging.
+            logging_announcements="pytest_hooks",
         )
     except _pytest.UnsupportedFeatureError as error:
         raise native_pytest.UnsupportedExtensionError(f"native pytest: {error}") from error
