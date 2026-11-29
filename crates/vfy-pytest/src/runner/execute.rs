@@ -66,6 +66,7 @@ pub(super) fn execute_native_session_output(
         vfy_results,
         pytest_reporter,
         pytest_protocol_reporter,
+        worker_setup_state,
         runtime,
         owner_nodes_buffer,
         warning_service,
@@ -127,7 +128,11 @@ pub(super) fn execute_native_session_output(
     };
     let collect_html_attachments = retain_html_extras || html_reporter.is_some();
     let mut published_html_cases = 0;
-    let mut setup_state = SetupStateGuard::install(py, runtime)?;
+    let mut setup_state = if worker_setup_state.is_some() {
+        None
+    } else {
+        SetupStateGuard::install(py, runtime)?
+    };
     let fixture_subtest_dispatch = FixtureSubtestDispatch::enter(items)?;
     let mut progress = if matches!(schedule, ExecutionSchedule::Suite) && pytest_reporter.is_none()
     {

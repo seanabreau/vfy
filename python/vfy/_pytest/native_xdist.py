@@ -71,6 +71,11 @@ def _execution(session: pytest.Session) -> _WorkerExecution:
         pytest_protocol_reporter=publisher.publish_protocol if is_serial_xdist(config) else None,
         warning_filter_ownership="native" if is_serial_xdist(config) else "pytest_protocol",
     )
+    if is_xdist_worker(config):
+        # Upstream calls logstart and logfinish outside Rust's per-item dispatch.
+        executor.install_worker_setup_state()
+        # Configuration cleanup also runs when a sessionfinish wrapper exits early.
+        config.add_cleanup(executor.restore_worker_setup_state)
     execution = _WorkerExecution(
         executor, {item: index for index, item in enumerate(session.items)}, publisher
     )
