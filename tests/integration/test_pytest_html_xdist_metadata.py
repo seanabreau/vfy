@@ -58,7 +58,8 @@ def _environment(document: str, route: str) -> dict[str, object]:
 @pytest.mark.parametrize(
     "route", ["reference", "direct", pytest.param("pytest-native", marks=requires_native_pytest)]
 )
-def test_xdist_html_merges_worker_metadata(tmp_path: Path, route: str) -> None:
+@pytest.mark.parametrize("streaming", [False, True])
+def test_xdist_html_merges_worker_metadata(tmp_path: Path, route: str, streaming: bool) -> None:
     project = VfyProject(tmp_path)
     metadata_module = "pytest_metadata.plugin" if route == "reference" else "vfy.pytest_metadata"
     html_module = "pytest_html" if route == "reference" else "vfy.pytest_html"
@@ -113,7 +114,8 @@ def test_xdist_html_merges_worker_metadata(tmp_path: Path, route: str) -> None:
             """),
     )
 
-    _run_html(project, route, "--metadata", "TOKEN", "configured-token-value").expect(0)
+    options = ("-o", "generate_report_on_test=true") if streaming else ()
+    _run_html(project, route, "--metadata", "TOKEN", "configured-token-value", *options).expect(0)
     order = (tmp_path / "worker-order").read_text(encoding="utf-8").splitlines()
     assert sorted(order) == ["gw0", "gw1"]
     document = (tmp_path / "report.html").read_text(encoding="utf-8")

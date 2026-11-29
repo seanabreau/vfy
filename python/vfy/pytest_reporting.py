@@ -66,6 +66,7 @@ class _VfyHtmlReporter:
         ] = {}
         self._native_results: NativeRunResult | None = None
         self._awaiting_independent_result = _independent_runner()
+        self._received_xdist_metadata = False
         self.writer = PytestHtmlReport(str(config.option.htmlpath))
 
     def _native_complete(self, result: NativeRunResult) -> None:
@@ -109,6 +110,7 @@ class _VfyHtmlReporter:
         worker_metadata = getattr(node, "workeroutput", {}).get(_XDIST_HTML_METADATA)
         if worker_metadata is not None:
             self.config.stash[metadata_key].update(worker_metadata)
+            self._received_xdist_metadata = True
 
     def _result(
         self, nodeid: str, phases: dict[str, pytest.TestReport | pytest.CollectReport]
@@ -200,10 +202,12 @@ class _VfyHtmlReporter:
         # Delay peer plug-in imports until pytest has registered explicit loads.
         from .pytest_plugin import _native_coverage_bridge_enabled  # noqa: PLC0415
 
+        # xdist streaming can publish all rows before the worker metadata arrives.
         if (
             _native_coverage_bridge_enabled(self.config)
             and self._native_results is None
             and not self.reports
+            and not self._received_xdist_metadata
         ):
             return
         self._write()
