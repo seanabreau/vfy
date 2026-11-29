@@ -20,6 +20,102 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+@pytest.mark.parametrize("capture", ["fd", "no"])
+@pytest.mark.parametrize("workers", [0, 2])
+def test_teardown_report_preserves_capture_and_request_cleanup(
+    tmp_path: Path, capture: str, workers: int
+) -> None:
+    by_route = {}
+    for route in ("upstream", "native"):
+        project = VfyProject(tmp_path / route)
+        project.write(
+            "conftest.py",
+            dedent("""\
+                import json
+                from pathlib import Path
+
+                import pytest
+
+                items = {}
+                events = {}
+
+                @pytest.fixture(autouse=True)
+                def resource(request):
+                    item = request.node
+                    events[item.nodeid] = []
+                    print('setup')
+                    request.addfinalizer(lambda: events[item.nodeid].append('finalizer'))
+                    yield
+                    print('teardown')
+                    if item.name == 'test_teardown_error':
+                        raise RuntimeError('teardown failure')
+
+                def pytest_collection_finish(session):
+                    items.update((item.nodeid, item) for item in session.items)
+
+                def pytest_runtest_logreport(report):
+                    if hasattr(report, 'node'):
+                        return
+                    item = items[report.nodeid]
+                    if report.when == 'teardown' and hasattr(item.config, 'workerinput'):
+                        assert item._request is not False
+                        assert 'resource' in item.funcargs
+                    events[report.nodeid].append(
+                        [report.when, report.outcome, report.capstdout]
+                    )
+
+                def pytest_runtest_logfinish(nodeid):
+                    item = items.get(nodeid)
+                    if item is not None:
+                        assert item._request is False
+                        assert item.funcargs is None
+                        events[nodeid].append('logfinish')
+
+                def pytest_sessionfinish(session):
+                    if events:
+                        role = getattr(session.config, 'workerinput', {}).get('workerid', 'main')
+                        Path(f'phases-{role}.json').write_text(json.dumps(events))
+                """),
+        )
+        source = dedent("""\
+            def test_pass():
+                print('call')
+
+            def test_teardown_error():
+                print('call')
+            """)
+        for name in ("test_first.py", "test_second.py"):
+            project.write(name, source)
+        options = (f"--numprocesses={workers}", "--dist=loadfile", f"--capture={capture}", "-q")
+        if route == "upstream":
+            result = project.run_pytest("-p", "xdist.plugin", *options, load_xdist=False)
+        else:
+            result = project.run_vfy(
+                "test", "--engine=pytest-native", "--no-cov", "--no-replay", *options
+            )
+        result.expect(1)
+        roles = ("gw0", "gw1") if workers else ("main",)
+        reports = {}
+        for role in roles:
+            trace = json.loads((project.root / f"phases-{role}.json").read_text())
+            assert len(trace) == 4 // len(roles)
+            reports.update(trace)
+        for nodeid, events in reports.items():
+            assert events == [
+                ["setup", "passed", "setup\n" if capture == "fd" else ""],
+                ["call", "passed", "setup\ncall\n" if capture == "fd" else ""],
+                "finalizer",
+                [
+                    "teardown",
+                    "failed" if nodeid.endswith("test_teardown_error") else "passed",
+                    "setup\ncall\nteardown\n" if capture == "fd" else "",
+                ],
+                "logfinish",
+            ]
+        by_route[route] = reports
+    assert by_route["native"] == by_route["upstream"]
+
+
 def test_phase_reports_preserve_pytest_diagnostics(tmp_path: Path) -> None:
     observed_by_route = {}
     for route in ("upstream", "native"):

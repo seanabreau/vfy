@@ -623,16 +623,14 @@ pub(super) fn execute_native_session_output(
                     let head_line = item_head_line(teardown_item.bind(py))?;
                     cases[case_index].set_head_line(Some(head_line));
                 }
-                with_uncaptured_output(py, capture_buffers.as_ref(), || {
-                    if let Some(progress) = progress.as_mut() {
-                        progress.case(py, &cases[case_index])?;
-                    }
-                    if schedule.enters_protocols() {
+                if schedule.enters_protocols() {
+                    with_uncaptured_output(py, capture_buffers.as_ref(), || {
+                        if let Some(progress) = progress.as_mut() {
+                            progress.case(py, &cases[case_index])?;
+                        }
                         request_cleanup.finish(py)
-                    } else {
-                        Ok(())
-                    }
-                })?;
+                    })?;
+                }
                 let mut state = runtime.lock();
                 if !state.retained_request_counts.contains_key(&test_index) {
                     state.resolved_fixture_keys.remove(&test_index);
