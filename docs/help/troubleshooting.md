@@ -50,6 +50,27 @@ that need pytest internals stay on pytest with vfy coverage. Narrowing vfy's
 scope with `--ignore` omits those tests from the run and disables affected-test
 selection for that invocation; it does not validate the whole suite.
 
+### xdist rejects its terminal reporter after an environment copy
+
+If a distributed `vfy test --engine=pytest-native -p xdist` run rejects
+`pytest_testnodedown` from `terminaldistreporter` after you copy or move a
+virtual environment, pytest's rewritten xdist bytecode may still record its
+original absolute source path. vfy checks the reporter's recorded source path
+against the installed pytest-xdist package.
+
+Recreate the virtual environment from your project's dependencies, or rerun
+the same command with a fresh bytecode cache. The following POSIX shell example
+creates an empty cache for one invocation.
+
+```sh
+xdist_bytecode_dir=$(mktemp -d)
+PYTHONPYCACHEPREFIX="$xdist_bytecode_dir" uv run vfy test --engine=pytest-native \
+    -p xdist --numprocesses=2 --dist=load --no-cov
+```
+
+The fresh cache lets pytest rewrite xdist with its current source path while
+vfy applies its normal plug-in origin checks.
+
 ## vfy ran the whole suite when I expected a few tests
 
 Independent selection needs an unfiltered `safe` coverage run and a passing
