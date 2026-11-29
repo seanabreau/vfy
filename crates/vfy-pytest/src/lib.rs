@@ -72,6 +72,8 @@ mod runner;
 mod test_gc;
 mod warnings;
 
+use execnet_codec::execnet_decoder_transport_matches;
+
 /// Register the native runner in the owning Python extension.
 ///
 /// # Errors
@@ -157,6 +159,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<runner::NativeRequest>()?;
     module.add_class::<runner::NativeExecutionSession>()?;
     module.add_class::<execnet_codec::NativeExecnetDecoder>()?;
+    module.add_function(wrap_pyfunction!(execnet_decoder_transport_matches, module)?)?;
     module.add_class::<execnet_encode::NativeExecnetEncoder>()?;
     module.add_class::<results::NativeRunResult>()?;
     module.add_function(wrap_pyfunction!(

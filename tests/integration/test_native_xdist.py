@@ -10,13 +10,15 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 from collections.abc import Mapping
 from html import unescape
+from importlib.metadata import version
 from pathlib import Path
 from textwrap import dedent
-from typing import Literal
+from typing import Literal, override
 
 import pytest
 
 from tests.support.vfy_project import CommandResult, VfyProject
+from vfy.native import _pytest
 
 pytestmark = pytest.mark.skipif(
     not sys.platform.startswith(("linux", "darwin")) or importlib.util.find_spec("xdist") is None,
@@ -1520,3 +1522,110 @@ def test_native_xdist_phase_reports_and_junit_match_upstream_with_report_hooks(
         junit[route] = _junit_cases(project)
     assert reports["native"] == reports["upstream"]
     assert junit["native"] == junit["upstream"]
+
+
+def test_native_xdist_decode_observes_handler_mutation_and_restores_channel(tmp_path: Path) -> None:
+    pytest.importorskip("execnet")
+
+    if version("execnet") != "2.1.2":
+        pytest.skip("the native execnet codec is installed for execnet 2.1.2")
+
+    conftest = _PROBE_CONFTEST + dedent("""\
+        import sys
+        from execnet import gateway_base
+
+        # Snapshot the transport before the native configure hook installs its local decoder.
+        @pytest.hookimpl(tryfirst=True)
+        def pytest_configure_node(node):
+            factory = node.gateway._channelfactory
+            original = factory.__dict__.get('_local_receive')
+
+            def check_restoration():
+                restored = factory.__dict__.get('_local_receive') is original
+                record(node.config, {'event': 'restore', 'worker': node.gateway.id,
+                                     'restored': restored})
+
+            node.workerinput['proof'] = 'controller-input'
+            node.config.add_cleanup(check_restoration)
+
+        def decoded_none(self):
+            # execnet runs this code with gateway_base's global namespace.
+            with open('decoded-none.txt', 'a') as stream:
+                stream.write('decoded\\n')
+            self.stack.append(None)
+
+        def audit(event, args):
+            if (event == 'object.__getattr__'
+                and args[0] is gateway_base.Unserializer.load_none
+                and args[1] == '__code__'):
+                with open('audited-code.txt', 'a') as stream:
+                    stream.write('code\\n')
+
+        def pytest_xdist_node_collection_finished(node, ids):
+            record(node.config, {'event': 'inventory', 'worker': node.gateway.id, 'ids': ids})
+            if not Path('handler-changed').exists():
+                handler = gateway_base.Unserializer.load_none
+                original = handler.__code__
+                node.config.add_cleanup(lambda: setattr(handler, '__code__', original))
+                sys.addaudithook(audit)
+                handler.__code__ = decoded_none.__code__
+                Path('handler-changed').touch()
+        """)
+    test_source = dedent("""\
+        import pytest
+
+        @pytest.mark.parametrize('case', range(4))
+        def test_case(case):
+            assert case < 4
+        """)
+    expected_ids = [f"test_codec.py::test_case[{case}]" for case in range(4)]
+    expected_reports = sorted(
+        (nodeid, phase, "passed")
+        for nodeid in expected_ids
+        for phase in ("setup", "call", "teardown")
+    )
+    for route in ("upstream", "native"):
+        project = VfyProject(tmp_path / route)
+        project.write("conftest.py", conftest)
+        project.write("test_codec.py", test_source)
+        _run(project, route, "--numprocesses=2", "--dist=load", "-q").expect(0)
+        events = _events(project)
+        inventories = {
+            event["worker"]: event["ids"] for event in events if event["event"] == "inventory"
+        }
+        assert inventories == {"gw0": expected_ids, "gw1": expected_ids}
+        assert _reports(project) == expected_reports
+        restored = {
+            event["worker"]: event["restored"] for event in events if event["event"] == "restore"
+        }
+        assert restored == {"gw0": True, "gw1": True}
+        assert (project.root / "decoded-none.txt").read_text()
+        if route == "native":
+            assert (project.root / "audited-code.txt").read_text()
+
+
+def test_native_xdist_decode_guard_resolves_globals_lookup_before_builtin_default() -> None:
+    builtin_namespace: dict[str, object] = {"tuple": tuple}
+
+    class Namespace(dict[str, object]):
+        @override
+        def __getattribute__(self, name: str) -> object:
+            if name == "get":
+                del builtin_namespace["tuple"]
+            return super().__getattribute__(name)
+
+    class Unserializer:
+        def load(self, versioned: bool = False) -> bool:
+            return versioned
+
+    with pytest.raises(KeyError, match="tuple"):
+        _pytest.execnet_decoder_transport_matches(
+            Unserializer,
+            (),
+            Unserializer.load.__defaults__,
+            (),
+            Namespace(tuple=tuple),
+            builtin_namespace,
+            (("tuple", tuple),),
+        )
+    assert not builtin_namespace

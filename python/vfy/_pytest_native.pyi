@@ -5,7 +5,7 @@ from contextlib import AbstractContextManager
 from inspect import Signature
 from pathlib import Path
 from re import Pattern
-from types import FunctionType, ModuleType, TracebackType
+from types import CodeType, FunctionType, ModuleType, TracebackType
 from typing import Any, Literal, Never, Self, SupportsIndex, TextIO, TypedDict, overload, override
 from warnings import WarningMessage
 
@@ -94,6 +94,7 @@ __all__ = [
     "describe_independent_comparison",
     "direct_parameter",
     "exception_group_contains",
+    "execnet_decoder_transport_matches",
     "fresh_mutation_test_plans",
     "get_independent_verbosity",
     "has_collectable_mutations",
@@ -745,6 +746,16 @@ class NativeRunResult:
         subtest_verbosity: int = 1,
     ) -> list[tuple[str, list[tuple[str, str, list[tuple[str, str]]]]]]: ...
     def write_json(self, /, destination: str) -> None: ...
+
+def execnet_decoder_transport_matches(
+    unserializer: type,
+    helpers: tuple[tuple[str, object], ...],
+    load_defaults: object,
+    functions: tuple[tuple[FunctionType, CodeType], ...],
+    namespace: dict[str, object],
+    builtin_namespace: dict[str, object],
+    constructors: tuple[tuple[str, object], ...],
+) -> bool: ...
 
 class NativeExecnetDecoder:
     def __init__(self) -> None: ...

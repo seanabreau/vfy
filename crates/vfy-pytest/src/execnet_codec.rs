@@ -1,5 +1,9 @@
 //! Execnet deserialization of the opcode stream produced by the serializer.
 
+mod guard;
+
+pub(crate) use guard::execnet_decoder_transport_matches;
+
 use pyo3::exceptions::{PyAssertionError, PyEOFError};
 use pyo3::prelude::*;
 use pyo3::pyclass::{PyTraverseError, PyVisit};

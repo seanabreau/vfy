@@ -5,7 +5,6 @@ from __future__ import annotations
 import builtins
 from collections.abc import Callable
 from importlib.metadata import version
-from operator import attrgetter, is_not
 from pathlib import Path
 from types import FunctionType, MethodType
 from typing import TYPE_CHECKING, cast, override
@@ -118,14 +117,10 @@ def install_decoder(node: WorkerController) -> None:
     load_defaults = unserializer.load.__defaults__
     if type(load_defaults) is not tuple or len(load_defaults) != 1 or load_defaults[0] is not False:
         return
-    functions = tuple(
-        {
-            cast(FunctionType, function)
-            for function in (*dispatch.values(), *(f for _, f in helpers))
-        }
-    )
-    codes = tuple(function.__code__ for function in functions)
-    function_code = attrgetter("__code__")
+    functions = {
+        cast(FunctionType, function) for function in (*dispatch.values(), *(f for _, f in helpers))
+    }
+    watched_functions = tuple((function, function.__code__) for function in functions)
     builtin_namespace = vars(builtins)
     constructors = {
         name: getattr(builtins, name) for name in ("int", "complex", "tuple", "set", "frozenset")
@@ -135,6 +130,8 @@ def install_decoder(node: WorkerController) -> None:
         for name, value in constructors.items()
     ):
         return
+
+    watched_constructors = tuple(constructors.items())
 
     def loads(
         data: bytes,
@@ -152,12 +149,14 @@ def install_decoder(node: WorkerController) -> None:
             or gateway_base.Unserializer is not unserializer
             or type(current_dispatch) is not dict
             or current_dispatch != dispatch
-            or any(getattr(unserializer, name, None) is not function for name, function in helpers)
-            or unserializer.load.__defaults__ is not load_defaults
-            or any(map(is_not, map(function_code, functions), codes))
-            or any(
-                namespace.get(name, builtin_namespace[name]) is not expected
-                for name, expected in constructors.items()
+            or not _pytest.execnet_decoder_transport_matches(
+                unserializer,
+                helpers,
+                load_defaults,
+                watched_functions,
+                namespace,
+                builtin_namespace,
+                watched_constructors,
             )
         ):
             return upstream(data, channel_or_gateway, *strconfig)
