@@ -735,7 +735,11 @@ pub(super) fn create_capture_buffers(
             initial_state,
             restored: false,
         };
-        if let Err(error) = buffers.capture.bind(py).call_method0("resume_capturing") {
+        // The dispatched fd capture starts in the setup phase, just as in
+        // pytest's item_capture. Collection still owns the borrowed buffers.
+        if method == "sys"
+            && let Err(error) = buffers.capture.bind(py).call_method0("resume_capturing")
+        {
             let _ = buffers.restore_python_state(py);
             return Err(error);
         }

@@ -1,10 +1,11 @@
 //! Python methods of the native run result.
 
 use super::capture::{
-    CaptureScope, CaptureStream, CaptureSummary, FailureEntry, FailureKind, PytestPhaseReport,
-    TerminalCaptureProjection, TerminalCaseSections, append_phase_capture_sections,
-    collection_failure_entries, extend_capture_sections, internal_failure_entries,
-    nodeid_head_line, pytest_phase_report, terminal_detail,
+    CaptureScope, CaptureStream, CaptureSummary, FailureEntry, FailureKind, PytestLivePhaseReport,
+    PytestPhaseReport, TerminalCaptureProjection, TerminalCaseSections,
+    append_phase_capture_sections, collection_failure_entries, extend_capture_sections,
+    internal_failure_entries, nodeid_head_line, pytest_live_phase_report, pytest_phase_report,
+    terminal_detail,
 };
 use super::execution_record::{
     parse_execution_record_identity, parse_execution_record_warnings, warning_records,
@@ -171,7 +172,7 @@ impl NativeRunResult {
     }
 
     /// Project the final phase; the paired publisher reads live pytest capture sections.
-    fn last_pytest_report(&self, py: Python<'_>) -> PyResult<PytestPhaseReport<'_>> {
+    fn last_pytest_report(&self, py: Python<'_>) -> PyResult<PytestLivePhaseReport<'_>> {
         let (case, phase) = self
             .record
             .cases
@@ -179,11 +180,10 @@ impl NativeRunResult {
             .rev()
             .find_map(|case| case.phases.last().map(|phase| (case, phase)))
             .ok_or_else(|| PyValueError::new_err("native result contains no pytest phase"))?;
-        pytest_phase_report(
+        pytest_live_phase_report(
             py,
             &case.nodeid,
             phase,
-            Vec::new(),
             self.last_phase_representation.as_ref(),
         )
     }

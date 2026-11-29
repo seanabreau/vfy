@@ -25,7 +25,7 @@ from .xdist_support import is_serial_xdist, is_xdist_controller, is_xdist_worker
 if TYPE_CHECKING:
     from warnings import WarningMessage
 
-    from vfy._pytest_native import NativeExecutionSession, _PytestPhaseReport
+    from vfy._pytest_native import NativeExecutionSession, _PytestLivePhaseReport
 
 
 @dataclass(frozen=True)
@@ -124,7 +124,7 @@ class _PhasePublisher:
 
     def publish_phase(
         self,
-        projection: _PytestPhaseReport,
+        projection: _PytestLivePhaseReport,
         start: float,
         stop: float,
         *,
@@ -132,7 +132,7 @@ class _PhasePublisher:
     ) -> bool:
         item = self.item
         assert item is not None
-        nodeid, phase, outcome, seconds, longrepr, wasxfail, _sections, canonical = projection
+        nodeid, phase, outcome, seconds, longrepr, wasxfail, canonical = projection
         sections = [
             (f"Captured {key} {when}", content) for when, key, content in item._report_sections
         ]

@@ -10,7 +10,8 @@ mod transport;
 mod warnings;
 
 pub(crate) use capture::{
-    CaptureSummary, append_phase_capture_sections, pytest_phase_report, pytest_phase_xfail,
+    CaptureSummary, append_phase_capture_sections, pytest_live_phase_report, pytest_phase_report,
+    pytest_phase_xfail,
 };
 pub(crate) use execution_record::warning_records;
 pub(crate) use html::{collect_html_extras, parse_html_extras, publish_html_case};

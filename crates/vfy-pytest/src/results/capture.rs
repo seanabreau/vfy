@@ -72,6 +72,16 @@ pub(super) type PytestPhaseReport<'a> = (
     Option<Py<PyAny>>,
 );
 
+pub(crate) type PytestLivePhaseReport<'a> = (
+    &'a str,
+    &'static str,
+    &'static str,
+    f64,
+    Option<Py<PyAny>>,
+    Option<Py<PyAny>>,
+    Option<Py<PyAny>>,
+);
+
 /// Append one phase's captured streams in pytest's section order.
 pub(crate) fn append_phase_capture_sections(
     sections: &mut Vec<CaptureSection>,
@@ -100,20 +110,19 @@ fn append_capture_sections(
     }
 }
 
-/// Project one phase into pytest's report fields.
+/// Project a live phase. The publisher reads capture sections from the pytest item.
 ///
 /// `representation` is the object `Item.repr_failure` returned for this phase.
 /// Pytest reports carry that object, and its `str()` strips the leading blank
 /// line and indentation that `toterminal` renders. Publishing the object keeps
 /// live terminal and xdist output identical to pytest; the text in `phase`
 /// remains the `str(longrepr)` form for records and reports.
-pub(crate) fn pytest_phase_report<'a>(
+pub(crate) fn pytest_live_phase_report<'a>(
     py: Python<'_>,
     nodeid: &'a str,
     phase: &PhaseResult,
-    sections: Vec<CaptureSection>,
     representation: Option<&Py<PyAny>>,
-) -> PyResult<PytestPhaseReport<'a>> {
+) -> PyResult<PytestLivePhaseReport<'a>> {
     let longrepr = match representation {
         Some(representation) => Some(representation.clone_ref(py)),
         None => pytest_phase_longrepr(phase)
@@ -129,17 +138,38 @@ pub(crate) fn pytest_phase_report<'a>(
         pytest_phase_xfail(phase)
             .map(|text| reporting::python_text_to_python(py, &text).map(Bound::unbind))
             .transpose()?,
+        phase
+            .exception
+            .as_ref()
+            .map(|text| reporting::python_text_to_python(py, text).map(Bound::unbind))
+            .transpose()?,
+    ))
+}
+
+// Batch publication reads sections retained in the execution record.
+pub(crate) fn pytest_phase_report<'a>(
+    py: Python<'_>,
+    nodeid: &'a str,
+    phase: &PhaseResult,
+    sections: Vec<CaptureSection>,
+    representation: Option<&Py<PyAny>>,
+) -> PyResult<PytestPhaseReport<'a>> {
+    let (nodeid, when, outcome, duration, longrepr, wasxfail, exception) =
+        pytest_live_phase_report(py, nodeid, phase, representation)?;
+    Ok((
+        nodeid,
+        when,
+        outcome,
+        duration,
+        longrepr,
+        wasxfail,
         phase.report_sections.as_ref().map_or(sections, |sections| {
             sections
                 .iter()
                 .map(|section| (section.name.clone(), section.content.clone()))
                 .collect()
         }),
-        phase
-            .exception
-            .as_ref()
-            .map(|text| reporting::python_text_to_python(py, text).map(Bound::unbind))
-            .transpose()?,
+        exception,
     ))
 }
 

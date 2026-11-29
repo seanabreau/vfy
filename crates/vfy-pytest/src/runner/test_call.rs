@@ -22,7 +22,7 @@ use super::test_setup::{
 };
 use crate::lifecycle::{LifecycleService, PhaseAnchor};
 use crate::logging::{LoggingService, PhaseCompletion};
-use crate::results::{native_run_result, pytest_phase_report};
+use crate::results::{native_run_result, pytest_live_phase_report};
 use pyo3::exceptions::PyValueError;
 use pyo3::intern;
 use pyo3::prelude::{Bound, Py, PyAnyMethods, PyErr, PyResult, Python};
@@ -548,11 +548,10 @@ pub(super) fn publish_pytest_phase(
                 reporter
                     .bind(py)
                     .call1((
-                        pytest_phase_report(
+                        pytest_live_phase_report(
                             py,
                             &publication.case.nodeid,
                             phase,
-                            Vec::new(),
                             publication.representation,
                         )?,
                         publication.timing.start,

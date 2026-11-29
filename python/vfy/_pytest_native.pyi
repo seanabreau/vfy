@@ -178,6 +178,15 @@ type _PytestPhaseReport = tuple[
     list[_CaptureSection],
     str | None,
 ]
+type _PytestLivePhaseReport = tuple[
+    str,
+    Literal["setup", "call", "teardown"],
+    Literal["passed", "failed", "skipped"],
+    float,
+    str | tuple[str, int, str] | TerminalRepr | None,
+    str | None,
+    str | None,
+]
 type _SubtestCaptureSections = tuple[str, list[_CaptureSection], list[_CaptureSection]]
 
 class _TerminalSummary(TypedDict):
@@ -695,7 +704,7 @@ class NativeRunResult:
         when: Literal["collect", "finish"],
     ) -> list[tuple[str, str, int, str]]: ...
     def pytest_reports(self, /) -> list[_PytestPhaseReport]: ...
-    def last_pytest_report(self, /) -> _PytestPhaseReport: ...
+    def last_pytest_report(self, /) -> _PytestLivePhaseReport: ...
     def html_results_json(self, /) -> str: ...
     def write_vfy_result(self, /, path: str, infrastructure_failed: bool) -> None: ...
     def take_warning_messages(self, /) -> list[tuple[str, WarningMessage]]: ...
@@ -771,7 +780,7 @@ class NativeExecutionSession:
         retain_success_output: bool = True,
         retain_html_extras: bool = False,
         pytest_reporter: Callable[[NativeRunResult, float, float], bool] | None = None,
-        pytest_phase_reporter: Callable[[_PytestPhaseReport, float, float], bool] | None = None,
+        pytest_phase_reporter: Callable[[_PytestLivePhaseReport, float, float], bool] | None = None,
         pytest_protocol_reporter: Callable[[pytest.Item, Literal["start", "finish"]], None]
         | None = None,
         warning_filter_ownership: Literal["native", "pytest_protocol"] = "native",
