@@ -244,6 +244,21 @@ def test_staged_adoption_preserves_coverage_artifacts(project: VfyProject) -> No
 
 
 @requires_native_test_engine
+def test_adoption_compares_test_contexts_across_two_xdist_workers(project: VfyProject) -> None:
+    pytest.importorskip("xdist")
+    commands(project, ADOPTION, "prepare-coverage-directories")
+    for result in commands(project, ADOPTION, "compare-test-contexts"):
+        assert set(re.findall(r"\[(gw\d+)\].*PASSED", result.stdout)) == {"gw0", "gw1"}
+
+    expected = evidence(project, ".vfy-adoption/pytest-cov-contexts.data")
+    assert expected == evidence(project, ".vfy-adoption/vfy-contexts.data")
+    assert expected["src/bounds.py"]["contexts"][7] == [
+        "tests/test_bounds.py::test_positive_value|run"
+    ]
+    assert (5, 7) in expected["src/bounds.py"]["arcs"]
+
+
+@requires_native_test_engine
 def test_selection_tutorial_reconstructs_the_full_result(project: VfyProject) -> None:
     # Supply test-only identity without requiring the user's global Git config.
     project.run("git", "init", "-q")
