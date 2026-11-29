@@ -136,6 +136,53 @@ def _cases(project: VfyProject) -> list[dict[str, object]]:
     ]
 
 
+def test_xdist_collects_small_and_batched_parameter_families_in_order(tmp_path: Path) -> None:
+    expected = [
+        *[f"test_parameters.py::test_small[{value}]" for value in range(3)],
+        *[f"test_parameters.py::test_batch[{value}]" for value in range(32)],
+    ]
+    observations = {}
+    for route in ("upstream", "native"):
+        project = VfyProject(tmp_path / route)
+        project.write(
+            "conftest.py",
+            _PROBE_CONFTEST
+            + dedent("""\
+                def pytest_collection_finish(session):
+                    if hasattr(session.config, 'workerinput'):
+                        record(session.config, {'event': 'collection',
+                                                'ids': [item.nodeid for item in session.items]})
+                """),
+        )
+        project.write(
+            "test_parameters.py",
+            dedent("""\
+                import pytest
+
+                def pytest_generate_tests(metafunc):
+                    if metafunc.function is test_small:
+                        metafunc.parametrize('value', [0, 1, 2])
+
+                def test_small(value, request):
+                    assert request.node.callspec.params == {'value': value}
+
+                @pytest.mark.parametrize('value', range(32))
+                def test_batch(value, request):
+                    assert request.node.callspec.params == {'value': value}
+                """),
+        )
+        _run(project, route, "--numprocesses=2", "--dist=load", "-q").expect(0)
+        assert {case["worker"] for case in _cases(project)} == {"gw0", "gw1"}
+        for worker in ("gw0", "gw1"):
+            assert [
+                event["ids"] for event in _events(project, worker) if event["event"] == "collection"
+            ] == [expected]
+        assert Counter(case["nodeid"] for case in _cases(project)) == Counter(expected)
+        observations[route] = _reports(project)
+    assert len(observations["upstream"]) == 3 * len(expected)
+    assert observations["native"] == observations["upstream"]
+
+
 @pytest.mark.parametrize("fixture_name", ["capsys", "capfd", "capsysbinary", "capfdbinary"])
 def test_native_xdist_borrows_live_fd_capture_across_case_boundaries(
     tmp_path: Path, fixture_name: str

@@ -1,6 +1,11 @@
 //! Batch ordinary first parametrizations into public callspecs.
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyBytes, PyComplex, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
+use pyo3::types::{
+    PyBool, PyBytes, PyComplex, PyDict, PyFloat, PyInt, PyList, PyRange, PyString, PyTuple,
+};
+
+// Amortize the live helper checks across the rows in a batch.
+const MIN_BATCH_ROWS: usize = 32;
 
 /// Resolve callback-free numeric tables; leave duplicate repair to pytest.
 fn unique_numeric_ids<'py>(
@@ -112,9 +117,17 @@ pub(crate) fn parametrize_family(
 ) -> PyResult<Py<PyAny>> {
     let py = original.py();
     let kwargs = kwargs.cloned().unwrap_or_else(|| PyDict::new(py));
-    if !args.is_empty() {
+    if args.len() == 3 {
+        let large_family = {
+            let rows = args.get_item(2)?;
+            (rows.is_exact_instance_of::<PyList>()
+                || rows.is_exact_instance_of::<PyTuple>()
+                || rows.is_exact_instance_of::<PyRange>())
+                && matches!(rows.len(), Ok(MIN_BATCH_ROWS..))
+        };
         let metafunc = args.get_item(0)?;
-        if can_admit.call1((&metafunc,))?.is_truthy()?
+        if large_family
+            && can_admit.call1((&metafunc,))?.is_truthy()?
             && try_parametrize_family(&metafunc, &args.get_slice(1, args.len()), &kwargs, standard)?
         {
             return Ok(py.None());
@@ -137,9 +150,6 @@ fn try_parametrize_family(
     let py = metafunc.py();
     let python = py.import("_pytest.python")?;
     let builtins = py.import("builtins")?;
-    if args.len() != 2 {
-        return Ok(false);
-    }
     for (key, value) in kwargs {
         let Ok(key) = key.cast_exact::<PyString>() else {
             return Ok(false);

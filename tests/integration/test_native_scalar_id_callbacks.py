@@ -30,7 +30,7 @@ from pluggy import HookCaller
 
 
 def test_cases(value):
-    assert value in range(3)
+    assert value in range(32)
 
 
 def pytest_generate_tests(metafunc):
@@ -63,9 +63,9 @@ def pytest_generate_tests(metafunc):
         hook._hookexec = manager._hookexec
     try:
         if FAMILY == "range":
-            metafunc.parametrize("value", range(3))
+            metafunc.parametrize("value", range(32))
         else:
-            metafunc.parametrize(("value",), [(0,), (1,), (2,)])
+            metafunc.parametrize(("value",), [(value,) for value in range(32)])
     finally:
         hook._hookexec = original_dispatch
         HookCaller.__call__ = original_call
@@ -84,7 +84,7 @@ def pytest_generate_tests(metafunc):
         )
         result.expect(0)
         observations[engine] = json.loads((project.root / "observations.json").read_text())
-    assert observations["pytest-native"] == observations["pytest"] == [0, 1, 2]
+    assert observations["pytest-native"] == observations["pytest"] == list(range(32))
 
 
 def test_numeric_id_digit_limit_keeps_pytest_exception_frames(tmp_path: Path) -> None:
@@ -110,7 +110,7 @@ def pytest_generate_tests(metafunc):
     original = sys.get_int_max_str_digits()
     sys.set_int_max_str_digits(640)
     try:
-        metafunc.parametrize(("value",), [(1,), (10**700,)])
+        metafunc.parametrize(("value",), [(value,) for value in range(31)] + [(10**700,)])
     except ValueError as error:
         frames = [frame.name for frame in traceback.extract_tb(error.__traceback__)]
         Path("observations.json").write_text(json.dumps([
@@ -151,7 +151,7 @@ from pathlib import Path
 
 
 def test_cases(value):
-    assert value in range(3)
+    assert value in range(32)
 
 
 def pytest_generate_tests(metafunc):
@@ -168,7 +168,7 @@ def pytest_generate_tests(metafunc):
 
     undo = metafunc.config.pluginmanager.add_hookcall_monitoring(before, after)
     try:
-        metafunc.parametrize("value", range(3))
+        metafunc.parametrize("value", range(32))
     finally:
         undo()
     Path("observations.json").write_text(json.dumps(events))
@@ -183,12 +183,12 @@ def pytest_generate_tests(metafunc):
             env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
         )
         result.expect(0)
-        assert "3 passed" in result.stdout
+        assert "32 passed" in result.stdout
         observations[engine] = json.loads((project.root / "observations.json").read_text())
     assert (
         observations["pytest-native"]
         == observations["pytest"]
-        == [[0, "value"], [1, "value"], [2, "value"]]
+        == [[value, "value"] for value in range(32)]
     )
 
 
@@ -208,7 +208,7 @@ events = []
 
 
 def test_cases(value):
-    assert value == b"\xff"
+    assert value == b"\xff" or value in range(30)
 
 
 def pytest_generate_tests(metafunc):
@@ -222,7 +222,7 @@ def pytest_generate_tests(metafunc):
 
     codecs.register_error("backslashreplace", observed)
     try:
-        metafunc.parametrize(("value",), [(b"\xff",), (b"\xff",)])
+        metafunc.parametrize(("value",), [(b"\xff",), (b"\xff",)] + [(i,) for i in range(30)])
     finally:
         codecs.register_error("backslashreplace", original)
     Path("observations.json").write_text(json.dumps({
@@ -233,11 +233,11 @@ def pytest_generate_tests(metafunc):
         )
         result = project.run_vfy("test", f"--engine={engine}", "--workers=1", "--no-cov", "-q")
         result.expect(0)
-        assert "2 passed" in result.stdout
+        assert "32 passed" in result.stdout
         observations[engine] = json.loads((project.root / "observations.json").read_text())
     assert observations["pytest-native"] == observations["pytest"]
     assert observations["pytest"]["events"] == [["ff", 0, 1], ["ff", 0, 1]]
-    assert len(set(observations["pytest"]["ids"])) == 2
+    assert len(set(observations["pytest"]["ids"])) == 32
 
 
 def test_printable_ascii_ids_preserve_registered_unicode_escape_codec(tmp_path: Path) -> None:
@@ -255,7 +255,7 @@ from pathlib import Path
 
 
 def test_cases(value):
-    assert value in ("first", "second")
+    assert value in ("first", "second") or value in range(30)
 
 
 def pytest_generate_tests(metafunc):
@@ -282,7 +282,7 @@ def pytest_generate_tests(metafunc):
     codecs.register(search)
     codecs.register(encodings.search_function)
     try:
-        metafunc.parametrize(("value",), [("first",), ("second",)])
+        metafunc.parametrize(("value",), [("first",), ("second",)] + [(i,) for i in range(30)])
     finally:
         codecs.unregister(search)
     Path("observations.json").write_text(json.dumps({
@@ -293,12 +293,12 @@ def pytest_generate_tests(metafunc):
         )
         result = project.run_vfy("test", f"--engine={engine}", "--workers=1", "--no-cov", "-q")
         result.expect(0)
-        assert "2 passed" in result.stdout
+        assert "32 passed" in result.stdout
         observations[engine] = json.loads((project.root / "observations.json").read_text())
     assert observations["pytest-native"] == observations["pytest"]
     assert observations["pytest"] == {
         "events": ["first", "second"],
-        "ids": ["custom_first", "custom_second"],
+        "ids": ["custom_first", "custom_second", *map(str, range(30))],
     }
 
 
@@ -342,6 +342,7 @@ def pytest_generate_tests(metafunc):
         rows = [(1, 2), (1, 2), (1, 20)]
     elif MODE == "subclass":
         rows = [(1, 2), (Number(2), 3)]
+    rows.extend((value, None) for value in range(len(rows), 32))
     original = python.IdMaker._idval_from_value.__code__
 
     def changed(self, value):
@@ -377,4 +378,4 @@ def pytest_generate_tests(metafunc):
     assert observations["pytest-native"] == observations["pytest"]
     events, records = observations["pytest"]
     assert events == ([2] if mode == "subclass" else [])
-    assert len(records) == (3 if mode == "duplicates" else 2 if mode == "subclass" else 8)
+    assert len(records) == 32
