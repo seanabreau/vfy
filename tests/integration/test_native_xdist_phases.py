@@ -114,14 +114,15 @@ def test_workers_announce_logging_at_the_pytest_report_hooks(
                 "test", "--engine=pytest-native", "--no-cov", "--no-replay", *options
             )
         result.expect(1)
-        assert "2 passed, 2 errors" in result.stdout
         by_route[route] = [
             json.loads((project.root / f"logging-gw{index}.json").read_text()) for index in range(2)
         ]
     assert by_route["native"] == by_route["upstream"]
+    report_phase = "logreport" if logging_enabled else None
     for events in by_route["native"]:
         assert sum(event[0] == "before" for event in events) == 5
-        assert ["after", "setup", "logreport" if logging_enabled else None, "failed"] in events
+        assert ["after", "setup", report_phase, "failed"] in events
+        assert ["after", "call", report_phase, "passed"] in events
         if logging_enabled:
             assert events.count(["reset"]) == 2
             assert events.count(["when", "project-start"]) == 2
