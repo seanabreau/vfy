@@ -29,7 +29,6 @@ from .native import (
     update_test_history,
     write_test_collection,
 )
-from .process_startup import active_coverage, finish, subprocess_environment
 from .pytest_options import (
     StoreReport as StoreReport,
     coverage_config_argument as _config_argument,
@@ -578,6 +577,11 @@ class VfyCovPlugin:
         started = _profile_begin()
         if self._started:
             return
+        from .process_startup import (  # noqa: PLC0415 - only coverage startup needs subprocess state
+            active_coverage,
+            finish,
+        )
+
         automatic = active_coverage()
         if automatic is not None and self._is_worker and not self._native_bridge:
             # Pytest-cov replaces the worker's automatic startup collector; its
@@ -737,6 +741,10 @@ class VfyCovPlugin:
             self._abort_native_collection()
 
     def _install_subprocess_environment(self) -> None:
+        from .process_startup import (  # noqa: PLC0415 - only coverage enables child startup
+            subprocess_environment,
+        )
+
         assert self.coverage is not None
         child_data_file = None
         if self._native_bridge:
@@ -886,6 +894,8 @@ class VfyCovPlugin:
         if self.coverage is None or not self._started:
             return
         if self._automatic:
+            from .process_startup import finish  # noqa: PLC0415 - only automatic coverage uses it
+
             finish()
         else:
             self.coverage.stop()
@@ -1232,6 +1242,8 @@ def pytest_configure(config: pytest.Config) -> None:
         return
     if _env_coverage is not None:
         return
+    from .process_startup import active_coverage  # noqa: PLC0415 - coverage run opts into startup
+
     _env_coverage = active_coverage()
     if _env_coverage is not None:
         _env_automatic = True
@@ -1275,6 +1287,8 @@ def pytest_unconfigure(config: pytest.Config) -> None:
     if _env_coverage is None:
         return
     if _env_automatic:
+        from .process_startup import finish  # noqa: PLC0415 - only automatic coverage uses it
+
         finish()
     else:
         _env_coverage.stop()

@@ -12,6 +12,41 @@ from tests.support import VfyProject
 pytestmark = pytest.mark.skipif(os.name != "posix", reason="native execution requires Unix")
 
 
+def test_native_xdist_without_coverage_leaves_subprocess_startup_unloaded(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "conftest.py",
+        "import atexit\n"
+        "import os\n"
+        "import sys\n"
+        "from pathlib import Path\n\n"
+        "def record_startup_module():\n"
+        "    role = os.environ.get('PYTEST_XDIST_WORKER', 'controller')\n"
+        "    loaded = 'vfy.process_startup' in sys.modules\n"
+        "    Path(f'{role}.startup').write_text(str(loaded), encoding='utf-8')\n\n"
+        "atexit.register(record_startup_module)\n",
+    )
+    project.write(
+        "test_app.py",
+        "import pytest\n\n"
+        "@pytest.mark.parametrize('value', range(4))\n"
+        "def test_cov_fixture(value, cov):\n"
+        "    assert cov is None\n",
+    )
+
+    completed = project.run_vfy(
+        "test", "--engine=pytest-native", "--numprocesses=2", "--no-cov", "--no-replay", "-q"
+    )
+
+    completed.expect(0)
+    assert "4 passed" in completed.stdout
+    assert {path.name: path.read_text(encoding="utf-8") for path in tmp_path.glob("*.startup")} == {
+        "controller.startup": "False",
+        "gw0.startup": "False",
+        "gw1.startup": "False",
+    }
+
+
 @pytest.mark.parametrize("distribution", ["load", "each", "no", "controller-child"])
 def test_native_xdist_branch_context_and_child_coverage_matches_pytest(
     tmp_path: Path, distribution: str
