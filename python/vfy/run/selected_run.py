@@ -2,43 +2,31 @@
 
 from __future__ import annotations
 
-import argparse
-import threading
-from collections.abc import Callable
-from pathlib import Path
 from typing import TYPE_CHECKING
 
-from vfy.independent.configuration import PytestConfiguration as _PytestConfiguration
 from vfy.native import (
     plan_test_selection,
     prepare_test_import_graph,
 )
 
-from .execution import (
-    prepare_execution,
-)
-
-if TYPE_CHECKING:
-    from vfy.config_types import Config
-    from vfy.invocation_preparation import PreparedInvocation
-
-
 from .arguments import _selected_pytest_arguments
-from .ci_baseline import _can_publish_green_baseline, _publish_test_evidence, _read_test_coverage
-from .ci_run import _run_ci_test_once
 from .engine import TestEngine, _select_test_engine
+from .execution import prepare_execution
+from .invocation import _can_publish_green_baseline, _prepare_test_invocation
 from .plan import _SKIPPED_TESTS_NOTICE, SelectionPlan
 from .profiling import _profile_begin, _profile_end
-from .replay import (
-    _capture_green_source_identity,
-    _prepare_test_invocation,
-    _replay_complete_path,
-    _replay_evidence,
-    _selected_run_reconstructed,
-    _stage_replay_merge,
-)
 from .reports import _controller_message, _pytest_option, _write_coverage_reports
 from .selection import _select_test_plan
+
+if TYPE_CHECKING:
+    import argparse
+    import threading
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from vfy.config_types import Config
+    from vfy.independent.configuration import PytestConfiguration as _PytestConfiguration
+    from vfy.invocation_preparation import PreparedInvocation
 
 
 def _run_test_selection_once(
@@ -63,6 +51,8 @@ def _run_test_selection_once(
         and invocation.location is None
         and not getattr(args, "watch", False)
     ):
+        from .ci_run import _run_ci_test_once  # noqa: PLC0415 - this run needs a CI baseline
+
         return _run_ci_test_once(args, config, invocation=invocation)
     can_publish_baseline = _can_publish_green_baseline(args, invocation)
     requested_scope = (
@@ -83,8 +73,11 @@ def _run_test_selection_once(
         or args.mode in {"balanced", "aggressive"}
         or getattr(args, "watch", False)
     )
-    evidence = (
-        _replay_evidence(
+    evidence = None
+    if needs_evidence:
+        from .replay import _replay_evidence  # noqa: PLC0415 - only selection uses prior evidence
+
+        evidence = _replay_evidence(
             args,
             config,
             invocation,
@@ -98,9 +91,6 @@ def _run_test_selection_once(
                 else "replay"
             ),
         )
-        if needs_evidence
-        else None
-    )
     baseline = evidence.baseline if evidence is not None else None
     replay_enabled = invocation.replay_enabled
     source_roots = invocation.source_roots
@@ -143,6 +133,10 @@ def _run_test_selection_once(
     pytest_args = _selected_pytest_arguments(args, invocation, plan)
     incremental = replay_enabled and baseline is not None and not plan.fallback_full
     if evidence is not None and not incremental and _can_publish_green_baseline(args, invocation):
+        from .replay import (  # noqa: PLC0415 - baseline publication needs source identity
+            _capture_green_source_identity,
+        )
+
         evidence = _capture_green_source_identity(args, config, invocation, evidence)
     with prepare_execution(
         args,
@@ -162,6 +156,8 @@ def _run_test_selection_once(
             and evidence.git_available
             and _can_publish_green_baseline(args, invocation)
         ):
+            from threading import Thread  # noqa: PLC0415 - build the baseline import graph
+
             staged_import_graph = temporary_path / "import-graph.json"
 
             def prepare_import_graph() -> None:
@@ -176,9 +172,11 @@ def _run_test_selection_once(
                 except (OSError, RuntimeError, ValueError) as exc:
                     graph_result.append(exc)
 
-            graph_thread = threading.Thread(target=prepare_import_graph, daemon=True)
+            graph_thread = Thread(target=prepare_import_graph, daemon=True)
             graph_thread.start()
         if incremental:
+            from .replay import _stage_replay_merge  # noqa: PLC0415 - incremental replay only
+
             assert baseline is not None
             execution.environment["VFY_REPLAY_MERGE"] = _stage_replay_merge(
                 temporary_path, baseline, plan
@@ -197,14 +195,23 @@ def _run_test_selection_once(
             else:
                 graph_reasons.extend(graph_result_value)
         evidence_complete = execution.record(completed, obsolete_check=obsolete_check)
-        complete_path = _replay_complete_path(temporary_path)
-        replayed = _selected_run_reconstructed(incremental, completed, run_data, complete_path)
         if (
             not evidence_complete
             or not invocation.configuration.coverage_enabled
             or (not incremental and not can_publish_baseline)
         ):
             return int(completed)
+        from .ci_baseline import (  # noqa: PLC0415 - publish the completed baseline
+            _publish_test_evidence,
+            _read_test_coverage,
+        )
+        from .replay import (  # noqa: PLC0415 - inspect the completed replay
+            _replay_complete_path,
+            _selected_run_reconstructed,
+        )
+
+        complete_path = _replay_complete_path(temporary_path)
+        replayed = _selected_run_reconstructed(incremental, completed, run_data, complete_path)
         assert evidence is not None
         return _publish_test_evidence(
             args,

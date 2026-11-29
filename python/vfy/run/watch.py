@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
 from .arguments import _stage_pytest_arguments
 from .engine import TestEngine, _select_test_engine
-from .replay import _prepare_test_invocation
+from .invocation import _prepare_test_invocation
 from .reports import _controller_message, _replay_cache
 from .selected_run import _run_test_selection_once
 from .watch_scope import _watch_baseline_ignored_paths, _watch_ignored_paths, _watch_project_roots

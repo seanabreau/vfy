@@ -2,25 +2,17 @@
 
 from __future__ import annotations
 
-import argparse
 import json
-import os
-from collections.abc import Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from vfy.dependency_fingerprint import PendingDependencyFingerprint
-from vfy.errors import DataError, VfyError
-from vfy.independent.configuration import PytestConfiguration as _PytestConfiguration
-from vfy.invocation_preparation import finish, start
+from vfy.errors import DataError
 from vfy.native import (
     git_replay_state,
     replay_fingerprint,
     source_tree_identity,
 )
-from vfy.source_roots import source_graph_roots
-from vfy.workers import requested_worker_collection
 
 from .record import (
     GREEN_FINGERPRINT_KEY,
@@ -33,36 +25,27 @@ from .record import (
 )
 
 if TYPE_CHECKING:
+    import argparse
+    from collections.abc import Sequence
+
     from vfy.config_types import Config
     from vfy.data import CoverageStore
     from vfy.dependency_fingerprint import PendingDependencyFingerprint
-    from vfy.invocation_preparation import PreparedInvocation
-    from vfy.native_types import (
-        PytestConfigRecord,
-    )
+    from vfy.native_types import PytestConfigRecord
+
+    from .invocation import _TestInvocation
 
 
-from .engine import (
-    TestEngine,
-    _conflicting_asyncio_plugin,
-    _resolve_pytest_configuration,
-    _xdist_requested,
-)
+from .engine import TestEngine
 from .plan import GitReplayState, SelectionPlan
 from .profiling import _profile_begin, _profile_end
-from .pytest_controller import TestController, _controller_for_engine
-from .reports import _controller_message, _pytest_report_outputs, _replay_cache
+from .reports import _controller_message, _pytest_report_outputs
 from .watch_scope import _WATCH_INPUT_IDENTITY, _watch_ignored_paths, _watch_project_roots
 
 _REPLAY_COMMIT_KEY = "vfy_replay_commit"
 
 
 _REPLAY_FINGERPRINT_KEY = "vfy_replay_fingerprint"
-
-
-def _requested_startup_grace(native_engine: bool) -> str | None:
-    value = os.environ.get("VFY_NATIVE_STARTUP_GRACE_MS") if native_engine else None
-    return None if value == "0" else value
 
 
 def _test_invocation_fingerprint(
@@ -179,27 +162,6 @@ def _write_green_baseline(
 
 
 @dataclass(frozen=True)
-class _TestInvocation:
-    controller: TestController
-    pytest_args: list[str]
-    configuration: _PytestConfiguration
-    baseline_pytest_args: tuple[str, ...]
-    location: str | None
-    source_roots: list[str]
-    distribution: str
-    native_scheduling: str | None
-    replay_enabled: bool
-    history_path: str
-    cache_path: Path
-    targets: list[str]
-    worker_collection: bool = False
-    worker_start: str | None = None
-    startup_grace: str | None = None
-    # Directories and files behind source roots, for the selection import graph.
-    graph_roots: list[str] = field(default_factory=list)
-
-
-@dataclass(frozen=True)
 class _ReplayEvidence:
     state: GitReplayState
     git_available: bool
@@ -212,86 +174,6 @@ class _ReplayEvidence:
     identity_roots: tuple[str, ...] = ()
     identity_ignored: tuple[str, ...] = ()
     dependency_fingerprint: str = ""
-
-
-def _prepare_test_invocation(
-    args: argparse.Namespace,
-    *,
-    force_full: bool,
-    configuration: _PytestConfiguration | None = None,
-    prepared: PreparedInvocation | None = None,
-) -> _TestInvocation:
-    if force_full:
-        args.mode = "full"
-        args.fresh = False
-    owner = start(args) if prepared is None else prepared.owner
-    targets = owner.targets
-    location = owner.location
-    pytest_args = owner.pytest_args
-    baseline_pytest_args = tuple(owner.baseline_pytest_args)
-    engine = TestEngine(getattr(args, "engine", TestEngine.INDEPENDENT.value))
-    independent = engine is TestEngine.INDEPENDENT
-    if prepared is not None:
-        configuration = prepared.configuration
-    if configuration is None:
-        configuration = _resolve_pytest_configuration(pytest_args, engine=engine)
-    conflicting_asyncio_plugin = None if independent else _conflicting_asyncio_plugin(pytest_args)
-    if conflicting_asyncio_plugin is not None:
-        raise VfyError(
-            "vfy test includes built-in asyncio support; remove the explicit "
-            f"pytest-asyncio plug-in load ({conflicting_asyncio_plugin!r}) and remove "
-            "pytest-asyncio from the project's test dependencies"
-        )
-    native_engine = engine is TestEngine.NATIVE
-    source_roots = list(args.source or [])
-    plan = (
-        finish(
-            args,
-            owner,
-            configuration,
-            force_full=force_full,
-            native_xdist_requested=native_engine and _xdist_requested(configuration),
-        )
-        if prepared is None
-        else prepared.plan
-    )
-    controller = _controller_for_engine(plan["controller_workers"], engine)
-    native_scheduling = str(plan["scheduling"]) if plan["scheduling"] is not None else None
-    distribution = plan["distribution"]
-    replay_enabled = plan["replay_enabled"]
-    history_path = str(Path(args.history).resolve())
-    cache_path = _replay_cache(args.history)
-    worker_start = os.environ.get("VFY_WORKER_START") if native_engine else None
-    if worker_start == "exec":
-        worker_start = None
-    startup_grace = _requested_startup_grace(native_engine)
-    return _TestInvocation(
-        controller,
-        pytest_args,
-        configuration,
-        baseline_pytest_args,
-        location,
-        source_roots,
-        distribution,
-        native_scheduling,
-        replay_enabled,
-        history_path,
-        cache_path,
-        targets,
-        # Fingerprint the requested worker policy even if configure hooks reject it.
-        worker_collection=(
-            native_engine
-            and requested_worker_collection(
-                args.workers,
-                policy=os.environ.get("VFY_WORKER_COLLECTION"),
-                worker_start=worker_start,
-                mutation_isolation=os.environ.get("VFY_MUTATION_TEST_ISOLATION"),
-            )
-        ),
-        worker_start=worker_start,
-        startup_grace=startup_grace,
-        graph_roots=source_graph_roots(source_roots),
-    )
 
 
 def _replay_evidence(
@@ -343,6 +225,10 @@ def _replay_evidence(
         )
     pending = None
     if purpose == "replay":
+        from vfy.dependency_fingerprint import (  # noqa: PLC0415 - replay fingerprints only
+            PendingDependencyFingerprint,
+        )
+
         pending = PendingDependencyFingerprint()
     try:
         git_available = True

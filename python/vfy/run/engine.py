@@ -384,21 +384,24 @@ def _native_platformdirs_plugin_args(
     return ("-p", "platformdirs")
 
 
-class NativePluginRecord(TypedDict):
+class NativePluginStatus(TypedDict):
+    native_status: Literal["loaded", "replaced", "omitted"]
+    reason: str
+    differs_from_pytest: bool
+
+
+class NativePluginRecord(NativePluginStatus):
     name: str
     module: str
     distribution: str
     version: str
-    native_status: Literal["loaded", "replaced", "omitted"]
-    reason: str
-    differs_from_pytest: bool
 
 
 def native_plugin_plan(
     configuration: _PytestConfiguration,
     plugin_names: Sequence[str],
     *,
-    describe: bool,
+    inventory: Literal["all", "omissions", "none"],
 ) -> tuple[tuple[str, ...], list[NativePluginRecord]]:
     """Resolve the arguments and diagnostic inventory from one discovery pass."""
     installed = installed_pytest_plugins()
@@ -407,7 +410,7 @@ def native_plugin_plan(
         *_native_xdist_plugin_args(configuration, plugin_names),
         *native_adapter_plugin_args(configuration, plugin_names, admitted),
     )
-    if not describe:
+    if inventory == "none":
         return adapter_args, []
     requested = set(configuration.plugins)
     packaged = _native_packaged_pytest_plugins(admitted)
@@ -417,8 +420,11 @@ def native_plugin_plan(
         os.environ.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD")
         or "--disable-plugin-autoload" in configuration.effective_args
     )
-    inventory: list[NativePluginRecord] = []
-    for name, module, distribution, version in installed_pytest_entry_points(installed):
+    if inventory == "omissions" and not autoload:
+        return adapter_args, []
+    statuses: dict[tuple[str, str], NativePluginStatus] = {}
+    declarations = {(entry.name, entry.value) for _, entries in installed for entry in entries}
+    for name, module in declarations:
         aliases = {name, module.partition(":")[0]}
         disabled = any(f"no:{alias}" in requested for alias in aliases)
         if name == "timeout" and name in adapters:
@@ -462,18 +468,35 @@ def native_plugin_plan(
                 "vfy handles supported report options itself; "
                 "the upstream plug-in's fixtures and hooks are not loaded"
             )
-        inventory.append(
-            {
-                "name": name,
-                "module": module,
-                "distribution": distribution,
-                "version": version,
-                "native_status": status,
-                "reason": reason,
-                "differs_from_pytest": status == "omitted" and autoload and not disabled,
-            }
-        )
-    return adapter_args, inventory
+        statuses[name, module] = {
+            "native_status": status,
+            "reason": reason,
+            "differs_from_pytest": status == "omitted" and autoload and not disabled,
+        }
+    if inventory == "omissions":
+        # Execution emits omission notices. Only diagnostics describes every distribution.
+        installed = [
+            (distribution, omitted)
+            for distribution, entries in installed
+            if (
+                omitted := [
+                    entry
+                    for entry in entries
+                    if statuses[entry.name, entry.value]["differs_from_pytest"]
+                ]
+            )
+        ]
+    records: list[NativePluginRecord] = [
+        {
+            "name": name,
+            "module": module,
+            "distribution": distribution,
+            "version": version,
+            **statuses[name, module],
+        }
+        for name, module, distribution, version in installed_pytest_entry_points(installed)
+    ]
+    return adapter_args, records
 
 
 def _report_native_plugin_omissions(
