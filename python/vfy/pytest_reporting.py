@@ -20,8 +20,12 @@ from .watch_reports import stage_external_pytest_reports
 
 if TYPE_CHECKING:
     from pluggy import Result
+    from xdist.workermanage import WorkerController
 
     from ._pytest_native import NativeRunResult
+
+
+_XDIST_HTML_METADATA = "vfy_html_metadata"
 
 
 class _VfyHtmlHooks:
@@ -99,6 +103,12 @@ class _VfyHtmlReporter:
     def pytest_collectreport(self, report: pytest.CollectReport) -> None:
         if report.failed or report.skipped:
             self.reports.setdefault((report.nodeid, ""), {})["collect"] = report
+
+    @pytest.hookimpl(optionalhook=True, trylast=True)
+    def pytest_testnodedown(self, node: WorkerController) -> None:
+        worker_metadata = getattr(node, "workeroutput", {}).get(_XDIST_HTML_METADATA)
+        if worker_metadata is not None:
+            self.config.stash[metadata_key].update(worker_metadata)
 
     def _result(
         self, nodeid: str, phases: dict[str, pytest.TestReport | pytest.CollectReport]
@@ -333,6 +343,10 @@ def pytest_configure(config: pytest.Config) -> None:
         html_enabled = worker_html_enabled(config)
     if html_enabled:
         config.pluginmanager.register(_VfyHtmlExtras(), "_vfy_html_extras")
+        worker_output = getattr(config, "workeroutput", None)
+        if worker_output is not None and not _independent_runner():
+            # xdist sends this dictionary after the worker's session hooks finish.
+            worker_output[_XDIST_HTML_METADATA] = config.stash[metadata_key]
     if (
         config.option.htmlpath
         and not hasattr(config, "workerinput")
