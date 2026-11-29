@@ -210,7 +210,7 @@ matching schema number is not enough.
 | Threads and interleaved generators | Supported |
 | `[run] dynamic_context` | `test_function` and `none`; Coverage.py 7.15.4 differentials cover qualified names, switcher ordering, nesting, generator resumption, exceptions, and overlapping threads |
 | Same-line loops, exhausted and early-closed generators | Supported |
-| Exceptions | Supported |
+| Exceptions | Supported, including exits from a suspended `await` in Coverage.py CTracer differentials |
 | pytest-xdist normal completion | Supported |
 | Spawned or exec'd Python subprocesses | Supported on normal shutdown |
 | Application `sitecustomize` in measured subprocesses | Coverage.py 7.15.4 differential for hook identity and absence, single execution, `usercustomize` ordering, measured imports, startup errors, and unresolvable search entries |
