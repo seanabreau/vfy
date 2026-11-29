@@ -217,6 +217,56 @@ async def test_custom():
     ]
 
 
+def test_custom_adapter_executes_a_coroutine_returned_by_a_custom_item(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write("pytest.ini", "[pytest]\nasyncio_default_fixture_loop_scope=function\n")
+    project.write(
+        "conftest.py",
+        """from pathlib import Path
+import pytest
+from vfy.asyncio_plugin import _AsyncTestAdapter
+
+class CustomFunction(pytest.Function):
+    @property
+    def obj(self):
+        Path('descriptor.ran').touch()
+        return super().obj
+
+    @obj.setter
+    def obj(self, function):
+        self._obj = function
+
+class CustomAdapter(_AsyncTestAdapter):
+    @staticmethod
+    def _can_handle(item):
+        return isinstance(item, CustomFunction) and item.obj.__name__ == 'test_extension'
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_pycollect_makeitem(collector, name, obj):
+    if name == 'test_extension':
+        return CustomFunction.from_parent(collector, name=name, callobj=obj)
+""",
+    )
+    project.write(
+        "test_case.py",
+        """import asyncio
+from pathlib import Path
+import pytest
+
+@pytest.mark.asyncio
+def test_extension():
+    async def run():
+        assert asyncio.get_running_loop().is_running()
+        assert Path('descriptor.ran').exists()
+        Path('coroutine.ran').touch()
+    return run()
+""",
+    )
+    result = project.run_pytest("-p", "vfy.asyncio_plugin", "-W", "error", "-q", load_xdist=False)
+    result.expect(0)
+    assert (project.root / "coroutine.ran").exists()
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="native execution requires Unix")
 @pytest.mark.parametrize("engine", ["pytest", "pytest-native"])
 def test_fixture_replacement_of_inspect_classifier_remains_live(
