@@ -476,24 +476,28 @@ fn validate_bundle(bundle: &BaselineBundle) -> Result<CoverageData, CoreError> {
             return Err(invalid("coverage refers to an unknown test"));
         }
     }
-    let Some(tests) = bundle
-        .history
-        .get("tests")
-        .and_then(serde_json::Value::as_object)
-    else {
+    validate_timing_history(&bundle.history)?;
+    Ok(data)
+}
+
+fn validate_timing_history(history: &serde_json::Value) -> Result<(), CoreError> {
+    let Some(tests) = history.get("tests").and_then(serde_json::Value::as_object) else {
         return Err(invalid("invalid baseline history"));
     };
+    // A setup skip can record an observation without running the call phase.
     if tests.len() > MAX_RECORDS
         || tests.values().any(|value| {
-            value
-                .get("duration_ms")
-                .and_then(serde_json::Value::as_f64)
-                .is_none_or(|duration| !duration.is_finite() || duration < 0.0)
+            !value.is_object()
+                || value.get("duration_ms").is_some_and(|value| {
+                    value
+                        .as_f64()
+                        .is_none_or(|duration| !duration.is_finite() || duration < 0.0)
+                })
         })
     {
         return Err(invalid("invalid baseline timing history"));
     }
-    Ok(data)
+    Ok(())
 }
 
 /// Edited inputs with the index they were compared from.
@@ -726,7 +730,8 @@ pub fn import_baseline(
         .into_iter()
         .flatten()
         .filter_map(|(test, value)| {
-            value["duration_ms"]
+            value
+                .get("duration_ms")?
                 .as_f64()
                 .map(|duration| (test.clone(), duration))
         })

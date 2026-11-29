@@ -156,6 +156,36 @@ fn history_json_limit_precedes_parsing_with_a_small_limit() {
 }
 
 #[test]
+fn baseline_timing_history_accepts_observations_without_call_timing() {
+    let history = serde_json::json!({"tests": {
+        "previous_test": {"duration_ms": 1.5},
+        "setup_skipped": {"observations": [{
+            "attempt": "primary", "duration_ms": 0.5, "outcome": "skipped", "run_id": "current"
+        }]}
+    }});
+    validate_timing_history(&history).expect("history without call timing for a setup skip");
+}
+
+#[test]
+fn baseline_timing_history_rejects_malformed_entries_and_present_durations() {
+    for entry in [
+        "null",
+        "[]",
+        r#"{"duration_ms":null}"#,
+        r#"{"duration_ms":true}"#,
+        r#"{"duration_ms":"1"}"#,
+        r#"{"duration_ms":-0.5}"#,
+        r#"{"duration_ms":1e999}"#,
+    ] {
+        let document = format!(r#"{{"tests":{{"test_a":{entry}}}}}"#);
+        let result = serde_json::from_str(&document)
+            .map_err(invalid)
+            .and_then(|history| validate_timing_history(&history));
+        assert!(result.is_err(), "accepted {document}");
+    }
+}
+
+#[test]
 fn baseline_coverage_round_trip_preserves_lines() {
     let mut data = CoverageData::new(false);
     data.add_lines("test_a", "source.py", vec![1, 4]);
