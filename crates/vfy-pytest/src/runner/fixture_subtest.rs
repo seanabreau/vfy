@@ -3,7 +3,9 @@
 use super::report::format_failure_representation;
 use crate::reporting::python_text_from_python;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::intern;
 use pyo3::prelude::*;
+use pyo3::types::PyList;
 use std::sync::{
     Arc, Mutex, MutexGuard, PoisonError,
     atomic::{AtomicUsize, Ordering},
@@ -15,102 +17,172 @@ use vfy_core::test_execution::{
 
 const PLUGIN_NAME: &str = "_vfy_fixture_subtest_hook";
 
-pub(super) struct FixtureSubtestHook<'py> {
-    manager: Bound<'py, PyAny>,
-    plugin: Bound<'py, PyAny>,
+pub(super) struct FixtureSubtestDispatch<'py> {
     observer: Bound<'py, FixtureSubtestObserver>,
+    previous: Option<DispatchSubtests>,
+    terminal: bool,
 }
 
-impl<'py> FixtureSubtestHook<'py> {
-    pub(super) fn install(items: &Bound<'py, PyAny>) -> PyResult<Option<Self>> {
+impl<'py> FixtureSubtestDispatch<'py> {
+    pub(super) fn enter(items: &Bound<'py, PyAny>) -> PyResult<Option<Self>> {
         let Some(item) = items.try_iter()?.next().transpose()? else {
             return Ok(None);
         };
         let py = items.py();
-        let manager = item.getattr("config")?.getattr("pluginmanager")?;
+        let config = item.getattr(intern!(py, "config"))?;
+        let manager = config.getattr(intern!(py, "pluginmanager"))?;
         if !manager
-            .call_method1("hasplugin", ("subtests",))?
+            .call_method1(intern!(py, "hasplugin"), ("subtests",))?
             .is_truthy()?
         {
             return Ok(None);
         }
         let terminal = manager
-            .call_method1("hasplugin", ("terminalreporter",))?
+            .call_method1(intern!(py, "hasplugin"), ("terminalreporter",))?
             .is_truthy()?;
-        let observer = Bound::new(
-            py,
-            FixtureSubtestObserver {
-                terminal,
-                active: Mutex::new(None),
-                legacy_depth: Arc::new(AtomicUsize::new(0)),
-            },
-        )?;
-        let plugin = py
-            .import("vfy._pytest.subtest_support")?
-            .getattr("FixtureSubtestHook")?
-            .call1((observer.getattr("record")?,))?;
-        manager.call_method1("register", (&plugin, PLUGIN_NAME))?;
-        Ok(Some(Self {
-            manager,
-            plugin,
+        let plugin = manager.call_method1(intern!(py, "get_plugin"), (PLUGIN_NAME,))?;
+        let observer = if plugin.is_none() {
+            if manager
+                .call_method1(intern!(py, "is_blocked"), (PLUGIN_NAME,))?
+                .is_truthy()?
+            {
+                return Ok(None);
+            }
+            Bound::new(
+                py,
+                FixtureSubtestObserver {
+                    dispatch: Mutex::new(None),
+                },
+            )?
+        } else {
+            plugin
+                .getattr_opt(intern!(py, "observer"))?
+                .and_then(|observer| observer.cast_into::<FixtureSubtestObserver>().ok())
+                .ok_or_else(|| {
+                    PyRuntimeError::new_err("pytest-native subtest observer name is already in use")
+                })?
+        };
+        let previous = observer
+            .get()
+            .dispatch()
+            .replace(DispatchSubtests::default());
+        let dispatch = Self {
             observer,
-        }))
+            previous,
+            terminal,
+        };
+        if plugin.is_none() {
+            py.import("vfy._pytest.subtest_support")?.call_method1(
+                "install_fixture_subtest_hook",
+                (&config, PLUGIN_NAME, &dispatch.observer),
+            )?;
+        } else {
+            ensure_outermost(&manager, &plugin)?;
+        }
+        Ok(Some(dispatch))
     }
 
     pub(super) fn start(&self, nodeid: &str) -> ActiveFixtureSubtests<'_> {
         let observer = self.observer.get();
-        *observer.active() = Some(PendingSubtests {
-            nodeid: nodeid.to_owned(),
-            reports: Vec::new(),
-        });
-        ActiveFixtureSubtests(observer)
+        if let Some(dispatch) = observer.dispatch().as_mut() {
+            dispatch.pending = Some(PendingSubtests {
+                nodeid: nodeid.to_owned(),
+                reports: Vec::new(),
+                legacy_depth: None,
+            });
+        }
+        ActiveFixtureSubtests {
+            observer,
+            terminal: self.terminal,
+        }
     }
 }
 
-impl Drop for FixtureSubtestHook<'_> {
+impl Drop for FixtureSubtestDispatch<'_> {
     fn drop(&mut self) {
-        let _ = self.manager.call_method1("unregister", (&self.plugin,));
+        *self.observer.get().dispatch() = self.previous.take();
     }
+}
+
+fn ensure_outermost(manager: &Bound<'_, PyAny>, plugin: &Bound<'_, PyAny>) -> PyResult<()> {
+    let py = manager.py();
+    let implementations = manager
+        .getattr(intern!(py, "hook"))?
+        .getattr(intern!(py, "pytest_runtest_logreport"))?
+        .call_method0(intern!(py, "get_hookimpls"))?
+        .cast_into::<PyList>()?;
+    // Pluggy enters wrappers in reverse order. A newly registered tryfirst
+    // wrapper must finish before we read the report on subsequent dispatches.
+    if !implementations.is_empty()
+        && !implementations
+            .get_item(implementations.len() - 1)?
+            .getattr(intern!(py, "plugin"))?
+            .is(plugin)
+    {
+        manager.call_method1(intern!(py, "unregister"), (plugin,))?;
+        manager.call_method1(intern!(py, "register"), (plugin, PLUGIN_NAME))?;
+    }
+    Ok(())
 }
 
 #[pyclass(frozen)]
 pub(super) struct FixtureSubtestObserver {
-    terminal: bool,
-    active: Mutex<Option<PendingSubtests>>,
-    legacy_depth: Arc<AtomicUsize>,
+    dispatch: Mutex<Option<DispatchSubtests>>,
+}
+
+#[derive(Default)]
+struct DispatchSubtests {
+    pending: Option<PendingSubtests>,
 }
 
 struct PendingSubtests {
     nodeid: String,
     reports: Vec<SubtestResult>,
+    legacy_depth: Option<Arc<AtomicUsize>>,
 }
 
 impl FixtureSubtestObserver {
-    fn active(&self) -> MutexGuard<'_, Option<PendingSubtests>> {
-        self.active.lock().unwrap_or_else(PoisonError::into_inner)
+    fn dispatch(&self) -> MutexGuard<'_, Option<DispatchSubtests>> {
+        self.dispatch.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 #[pymethods]
 impl FixtureSubtestObserver {
     fn record(&self, report: &Bound<'_, PyAny>) -> PyResult<()> {
-        if self.legacy_depth.load(Ordering::Relaxed) != 0 {
-            return Ok(());
+        {
+            let dispatch = self.dispatch();
+            let Some(dispatch) = dispatch.as_ref() else {
+                return Ok(());
+            };
+            if dispatch
+                .pending
+                .as_ref()
+                .and_then(|case| case.legacy_depth.as_ref())
+                .is_some_and(|depth| depth.load(Ordering::Relaxed) != 0)
+            {
+                return Ok(());
+            }
         }
         let nodeid: String = report.getattr("nodeid")?.extract()?;
         {
-            let active = self.active();
-            if active.as_ref().is_none_or(|state| state.nodeid != nodeid) {
+            let dispatch = self.dispatch();
+            if dispatch
+                .as_ref()
+                .and_then(|dispatch| dispatch.pending.as_ref())
+                .is_none_or(|case| case.nodeid != nodeid)
+            {
                 return Err(PyRuntimeError::new_err(format!(
                     "subtest report has no active pytest-native case: {nodeid}"
                 )));
             }
         }
         let child = snapshot(report)?;
-        let mut active = self.active();
-        let pending = active
+        let mut dispatch = self.dispatch();
+        let pending = dispatch
             .as_mut()
-            .filter(|state| state.nodeid == nodeid)
+            .and_then(|dispatch| dispatch.pending.as_mut())
+            .filter(|case| case.nodeid == nodeid)
             .ok_or_else(|| {
                 PyRuntimeError::new_err(format!(
                     "subtest report lost its active pytest-native case: {nodeid}"
@@ -121,24 +193,34 @@ impl FixtureSubtestObserver {
     }
 }
 
-pub(super) struct ActiveFixtureSubtests<'a>(&'a FixtureSubtestObserver);
+pub(super) struct ActiveFixtureSubtests<'a> {
+    observer: &'a FixtureSubtestObserver,
+    terminal: bool,
+}
 
 impl ActiveFixtureSubtests<'_> {
     pub(super) fn take_reports(&self) -> Vec<SubtestResult> {
-        self.0
-            .active()
+        self.observer
+            .dispatch()
             .as_mut()
-            .map_or_else(Vec::new, |state| std::mem::take(&mut state.reports))
+            .and_then(|dispatch| dispatch.pending.as_mut())
+            .map_or_else(Vec::new, |case| std::mem::take(&mut case.reports))
     }
 
-    pub(super) fn legacy_depth(&self) -> Arc<AtomicUsize> {
-        Arc::clone(&self.0.legacy_depth)
+    pub(super) fn legacy_depth(&self) -> Option<Arc<AtomicUsize>> {
+        self.observer
+            .dispatch()
+            .as_mut()
+            .and_then(|dispatch| dispatch.pending.as_mut())
+            .map(|case| Arc::clone(case.legacy_depth.get_or_insert_with(Arc::default)))
     }
 }
 
 impl Drop for ActiveFixtureSubtests<'_> {
     fn drop(&mut self) {
-        self.0.active().take();
+        if let Some(dispatch) = self.observer.dispatch().as_mut() {
+            dispatch.pending.take();
+        }
     }
 }
 
@@ -283,7 +365,7 @@ pub(super) fn retain_call_subtests(
     let reports = fixture.map_or_else(Vec::new, ActiveFixtureSubtests::take_reports);
     // Pytest reclassifies a passing parent when its terminal status hook sees
     // failures already reported by the built-in fixture.
-    if fixture.is_some_and(|active| active.0.terminal) {
+    if fixture.is_some_and(|active| active.terminal) {
         classify_parent(&mut phase, case.subtests().iter().chain(&reports));
     }
     case.phases.push(phase);
