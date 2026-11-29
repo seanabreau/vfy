@@ -56,9 +56,11 @@ _CallableKind = Literal["coroutine", "asyncgen", "sync"]
 _CollectedNodes = pytest.Item | pytest.Collector | Sequence[pytest.Item | pytest.Collector] | None
 LoopFactory = Callable[[], "asyncio.AbstractEventLoop"]
 _SCOPES: tuple[_ScopeName, ...] = ("function", "class", "module", "package", "session")
-_SCOPE_PLANS = pytest.StashKey[dict[tuple[str | None, str | None, str], _ScopeName]]()
-_NATIVE_PLAIN_SYNC_FUNCTION = pytest.StashKey[bool]()
-_BUILTIN_ASYNCIO = pytest.StashKey[bool]()
+_SCOPE_PLANS: pytest.StashKey[dict[tuple[str | None, str | None, str], _ScopeName]] = (
+    pytest.StashKey()
+)
+_NATIVE_PLAIN_SYNC_FUNCTION: pytest.StashKey[bool] = pytest.StashKey()
+_BUILTIN_ASYNCIO: pytest.StashKey[bool] = pytest.StashKey()
 _UPSTREAM_NAMES = frozenset(("asyncio", "pytest_asyncio", "pytest_asyncio.plugin"))
 
 
