@@ -164,6 +164,34 @@ fn baseline_coverage_round_trip_preserves_lines() {
     assert_eq!(restored.line_records(), data.line_records());
 }
 
+#[test]
+fn baseline_coverage_size_uses_the_compact_numeric_array_lower_bound() {
+    let bundle: BaselineBundle = serde_json::from_value(serde_json::json!({
+        "version": 1,
+        "commit": "a".repeat(40),
+        "fingerprint": "fixture",
+        "source_digests": {},
+        "source_roots": [],
+        "collected": [],
+        "history": {"tests": {}},
+        "import_graph": {"files": {}, "reverse": {}, "complete": true},
+        "coverage": [0, 1, 9],
+        "coverage_digest": "fixture",
+    }))
+    .expect("version-1 fixture");
+    let serialized = serde_json::to_value(&bundle).expect("serialized bundle");
+    assert_eq!(serialized["coverage"], serde_json::json!([0, 1, 9]));
+    let array = serde_json::to_vec(&serialized["coverage"]).expect("compact numeric array");
+    let limit = u64::try_from(array.len()).expect("array length");
+    bundle
+        .validate_coverage_size(limit)
+        .expect("numeric array fits its lower bound exactly");
+    let error = bundle
+        .validate_coverage_size(limit - 1)
+        .expect_err("numeric array alone exceeds the limit");
+    assert_eq!(error.to_string(), "CI selection: artifact exceeds 128 MiB");
+}
+
 fn scoped_request(directory: &Path) -> std::path::PathBuf {
     let request = directory.join("request.json");
     let mut selection = full_plan("recorded evidence");

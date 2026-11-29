@@ -212,6 +212,17 @@ struct BaselineBundle {
     coverage_digest: String,
 }
 
+impl BaselineBundle {
+    fn validate_coverage_size(&self, max_bytes: u64) -> Result<(), CoreError> {
+        // Even compact JSON needs a digit per byte, commas, and brackets.
+        let bytes = u64::try_from(self.coverage.len()).unwrap_or(u64::MAX);
+        if bytes.saturating_mul(2).saturating_add(1) > max_bytes {
+            return Err(invalid("artifact exceeds 128 MiB"));
+        }
+        Ok(())
+    }
+}
+
 fn read_coverage(bytes: &[u8]) -> Result<CoverageData, CoreError> {
     if bytes.len() as u64 > MAX_ARTIFACT_BYTES {
         return Err(invalid("coverage exceeds artifact limit"));
@@ -378,6 +389,7 @@ pub fn export_baseline(request: BaselineExport<'_>) -> Result<(), CoreError> {
         &state.head,
         request.ignored,
     )?;
+    bundle.validate_coverage_size(MAX_ARTIFACT_BYTES)?;
     write_json(request.destination, &bundle)
 }
 

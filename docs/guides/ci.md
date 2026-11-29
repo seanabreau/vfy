@@ -269,6 +269,10 @@ from a passing full run. Export it from a clean checkout:
 uv run vfy test --engine=pytest-native --all --cov=src --cov-context=test --export-baseline baseline.json
 ```
 
+Portable baselines are limited to 128 MiB for the complete JSON file, including
+the encoded coverage. If the export exceeds this limit, use `--all` for the
+jobs that would have used the baseline.
+
 Download that file into the checkout you're testing:
 
 ```console
