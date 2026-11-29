@@ -267,6 +267,40 @@ def test_extension():
     assert (project.root / "coroutine.ran").exists()
 
 
+def test_collected_function_metadata_preserves_key_hash_callback(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write("pytest.ini", "[pytest]\nasyncio_default_fixture_loop_scope=function\n")
+    project.write(
+        "conftest.py",
+        """from pathlib import Path
+import pytest
+
+class MetadataKey:
+    armed = False
+
+    def __hash__(self):
+        if self.armed:
+            Path('metadata-key-hashed').touch()
+        return 1
+
+@pytest.hookimpl(wrapper=True, trylast=True)
+def pytest_pycollect_makeitem(collector, name, obj):
+    items = yield
+    if name == 'test_metadata':
+        key = MetadataKey()
+        vars(obj)[key] = True
+        key.armed = True
+    return items
+""",
+    )
+    project.write("test_case.py", "def test_metadata():\n    pass\n")
+    result = project.run_pytest(
+        "-p", "vfy.asyncio_plugin", "--collect-only", "-q", load_xdist=False
+    )
+    result.expect(0)
+    assert (project.root / "metadata-key-hashed").exists()
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="native execution requires Unix")
 @pytest.mark.parametrize("engine", ["pytest", "pytest-native"])
 def test_fixture_replacement_of_inspect_classifier_remains_live(

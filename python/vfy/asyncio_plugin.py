@@ -253,9 +253,8 @@ class _AsyncTestAdapter:
     def adapter_for(cls, item: pytest.Function) -> type[_AsyncTestAdapter] | None:
         adapters = cls.__subclasses__()
         # The compact collector consults the function definition during generation.
-        definition = type(item) is FunctionDefinition
         ordinary = (
-            definition
+            type(item) is FunctionDefinition
             and adapters == list(_DEFAULT_ADAPTERS)
             and all(
                 vars(adapter).get("_can_handle") is descriptor and predicate.__code__ is code
@@ -263,8 +262,11 @@ class _AsyncTestAdapter:
             )
         )
         function = item.obj
-        plain = definition and type(function) in (FunctionType, MethodType)
-        if definition and not (ordinary and plain):
+        plain = type(item) in (pytest.Function, FunctionDefinition) and type(function) in (
+            FunctionType,
+            MethodType,
+        )
+        if (not ordinary or not plain) and type(item) is FunctionDefinition:
             from ._pytest.compact_collection import (  # noqa: PLC0415 - custom predicates can read the session inventory
                 _require_inventory,
             )
@@ -273,12 +275,13 @@ class _AsyncTestAdapter:
         for adapter in adapters:
             if adapter._can_handle(item):
                 return adapter
-        if ordinary and plain:
-            candidate = function.__func__ if type(function) is MethodType else function
-            if type(candidate) is FunctionType and not (
-                vars(candidate).keys() & {"hypothesis", "is_hypothesis_test"}
-            ):
-                item.stash[_NATIVE_PLAIN_SYNC_FUNCTION] = True
+        candidate = function.__func__ if type(function) is MethodType else function
+        # Intersecting the function metadata can invoke user-defined key callbacks.
+        compact = type(candidate) is FunctionType and not (
+            vars(candidate).keys() & {"hypothesis", "is_hypothesis_test"}
+        )
+        if ordinary and plain and compact and type(item) is FunctionDefinition:
+            item.stash[_NATIVE_PLAIN_SYNC_FUNCTION] = True
         return None
 
 
