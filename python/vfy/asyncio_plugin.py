@@ -507,15 +507,18 @@ def pytest_fixture_setup(
         else:
             fixturedef.cached_result = (None, cache, (error, error.__traceback__))
         raise
-    function = fixturedef.func
-    explicit = bool(getattr(function, "_force_asyncio_fixture", False))
     mode = _asyncio_mode(request.config)
+    function = fixturedef.func
+    marker_owner = getattr(function, "__func__", function)
+    if not getattr(marker_owner, "_force_asyncio_fixture", False):
+        if mode == "strict":
+            return (yield)
+        function = fixturedef.func
+        if not (inspect.iscoroutinefunction(function) or inspect.isasyncgenfunction(function)):
+            return (yield)
     fixture_scope = _default_fixture_loop_scope(request.config)
-    kind = _callable_kind(request.config, function)
-    if not explicit and (mode == "strict" or kind == "sync"):
-        return (yield)
     scope = _plan_loop_scope(
-        getattr(function, "_loop_scope", None) or None,
+        getattr(fixturedef.func, "_loop_scope", None) or None,
         fixture_scope,
         fixturedef.scope,
         "loop_scope",
