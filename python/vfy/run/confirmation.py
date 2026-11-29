@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from .engine import TestEngine
 
 if TYPE_CHECKING:
-    from .execution import TestRunSummary
+    from vfy.native_types import TestRunRecord
 
 
 def _confirmation_pytest_args(
@@ -85,14 +85,14 @@ def _confirmation_pytest_args(
     return result
 
 
-def _confirmation_message(primary: TestRunSummary, confirmation: TestRunSummary) -> str:
-    if confirmation.infrastructure_failed or any(
-        nodeid not in confirmation.outcomes for nodeid in primary.failed
-    ):
+def _confirmation_message(primary: TestRunRecord, confirmation: TestRunRecord) -> str:
+    failed = primary["failed"]
+    outcomes = confirmation["outcomes"]
+    if confirmation["infrastructure_failed"] or any(nodeid not in outcomes for nodeid in failed):
         return "Failure confirmation could not complete; the original run remains failed"
-    remaining = [nodeid for nodeid in primary.failed if confirmation.outcomes[nodeid] == "failed"]
-    passed = [nodeid for nodeid in primary.failed if confirmation.outcomes[nodeid] == "passed"]
-    if len(passed) == len(primary.failed):
+    remaining = [nodeid for nodeid in failed if outcomes[nodeid] == "failed"]
+    passed = [nodeid for nodeid in failed if outcomes[nodeid] == "passed"]
+    if len(passed) == len(failed):
         return (
             f"{len(passed)} failed test{'s' if len(passed) != 1 else ''} passed on confirmation; "
             "the original run remains failed"
