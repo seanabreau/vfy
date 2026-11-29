@@ -159,9 +159,10 @@ fn history_json_limit_precedes_parsing_with_a_small_limit() {
 fn baseline_coverage_round_trip_preserves_lines() {
     let mut data = CoverageData::new(false);
     data.add_lines("test_a", "source.py", vec![1, 4]);
-    let bytes = coverage_bytes(&data).expect("encode baseline coverage");
+    let expected = data.line_records();
+    let bytes = coverage_bytes(data).expect("encode baseline coverage");
     let restored = read_coverage(&bytes).expect("decode baseline coverage");
-    assert_eq!(restored.line_records(), data.line_records());
+    assert_eq!(restored.line_records(), expected);
 }
 
 fn scoped_request(directory: &Path) -> std::path::PathBuf {

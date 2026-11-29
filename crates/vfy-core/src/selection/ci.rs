@@ -222,9 +222,10 @@ fn read_coverage(bytes: &[u8]) -> Result<CoverageData, CoreError> {
     CoverageData::read_path(temporary.path()).map_err(invalid)
 }
 
-fn coverage_bytes(data: &CoverageData) -> Result<Vec<u8>, CoreError> {
+fn coverage_bytes(data: CoverageData) -> Result<Vec<u8>, CoreError> {
     let temporary = NamedTempFile::new().map_err(invalid)?.into_temp_path();
     data.write_path(&temporary).map_err(invalid)?;
+    drop(data);
     std::fs::read(&temporary).map_err(invalid)
 }
 
@@ -325,9 +326,9 @@ pub fn export_baseline(request: BaselineExport<'_>) -> Result<(), CoreError> {
         mapping.insert(path, relative);
     }
     for context in data
-        .line_measurements()
-        .map(|(context, _, _)| context)
-        .chain(data.arc_measurements().map(|(context, _, _)| context))
+        .line_evidence()
+        .map(|(_, context, _)| context)
+        .chain(data.arc_evidence().map(|(_, context, _)| context))
     {
         if !context.is_empty() && test_context(context).is_none_or(|test| !inventory.contains(test))
         {
@@ -344,7 +345,7 @@ pub fn export_baseline(request: BaselineExport<'_>) -> Result<(), CoreError> {
         }
     }
     portable.set_metadata("vfy_replay_commit", &state.head);
-    let coverage = coverage_bytes(&portable)?;
+    let coverage = coverage_bytes(portable)?;
     let coverage_digest = bytes_digest(&coverage);
     let source_roots = request
         .source_roots
@@ -467,9 +468,9 @@ fn validate_bundle(bundle: &BaselineBundle) -> Result<CoverageData, CoreError> {
         }
     }
     for context in data
-        .line_measurements()
-        .map(|(context, _, _)| context)
-        .chain(data.arc_measurements().map(|(context, _, _)| context))
+        .line_evidence()
+        .map(|(_, context, _)| context)
+        .chain(data.arc_evidence().map(|(_, context, _)| context))
     {
         if !context.is_empty() && test_context(context).is_none_or(|test| !inventory.contains(test))
         {
