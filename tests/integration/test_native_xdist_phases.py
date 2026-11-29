@@ -116,8 +116,7 @@ def test_workers_announce_logging_at_the_pytest_report_hooks(
         result.expect(1)
         assert "2 passed, 2 errors" in result.stdout
         by_route[route] = [
-            json.loads((project.root / f"logging-gw{index}.json").read_text())
-            for index in range(2)
+            json.loads((project.root / f"logging-gw{index}.json").read_text()) for index in range(2)
         ]
     assert by_route["native"] == by_route["upstream"]
     for events in by_route["native"]:
