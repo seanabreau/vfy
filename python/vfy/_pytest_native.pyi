@@ -814,7 +814,6 @@ class NativeExecutionSession:
         *,
         maxfail: int = 0,
         initial_failures: int = 0,
-        logging_announcements: Literal["native", "pytest_hooks"] = "native",
     ) -> list[tuple[str, WarningMessage]]: ...
     def execute_suite(
         self,
