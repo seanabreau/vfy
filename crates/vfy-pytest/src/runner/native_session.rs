@@ -8,7 +8,7 @@ use super::runtime::{Runtime, SharedRuntime};
 use super::teardown::teardown_all;
 use crate::UnsupportedFeatureError;
 use crate::lifecycle::LifecycleService;
-use crate::logging::LoggingService;
+use crate::logging::{LoggingAnnouncements, LoggingService};
 use crate::parallel::NativeParallelWorker;
 use crate::results::{
     CaptureSummary, NativeRunResult, ReportLocation, native_run_result, partial_native_result,
@@ -397,6 +397,7 @@ impl NativeExecutionSession {
             ExecutionRequest {
                 schedule: ExecutionSchedule::Protocols,
                 output: ExecutionOutput::PhaseWarnings,
+                logging: LoggingAnnouncements::Native,
             },
             maxfail,
             initial_failures,
@@ -424,6 +425,8 @@ impl NativeExecutionSession {
                     next: next_index,
                 },
                 output: ExecutionOutput::PhaseWarnings,
+                // The pytest worker publishes logstart, report, and logfinish hooks.
+                logging: LoggingAnnouncements::PytestHooks,
             },
             maxfail,
             initial_failures,
@@ -778,6 +781,7 @@ pub(super) enum ExecutionOutput {
 pub(super) struct ExecutionRequest {
     pub(super) schedule: ExecutionSchedule,
     pub(super) output: ExecutionOutput,
+    pub(super) logging: LoggingAnnouncements,
 }
 
 fn execute_native_session(
@@ -794,6 +798,7 @@ fn execute_native_session(
         ExecutionRequest {
             schedule,
             output: ExecutionOutput::Snapshot,
+            logging: LoggingAnnouncements::Native,
         },
         maxfail,
         initial_failures,
