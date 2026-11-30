@@ -82,6 +82,12 @@ pub struct NativeRunResult {
 }
 
 impl NativeRunResult {
+    fn html_attachment_error(&self) -> Option<String> {
+        self.html_errors
+            .first_key_value()
+            .map(|(nodeid, error)| format!("invalid HTML attachment for {nodeid}: {error}"))
+    }
+
     pub(crate) fn fresh_evidence(&self) -> Option<&crate::parallel::FreshEvidence> {
         self.fresh_evidence.as_ref()
     }
@@ -172,10 +178,8 @@ impl NativeRunResult {
         writer: &mut vfy_core::PytestHtmlReport,
         payload: &str,
     ) -> Result<(), vfy_core::CoreError> {
-        if let Some((nodeid, error)) = self.html_errors.first_key_value() {
-            return Err(vfy_core::CoreError::InvalidInput(format!(
-                "invalid HTML attachment for {nodeid}: {error}"
-            )));
+        if let Some(error) = self.html_attachment_error() {
+            return Err(vfy_core::CoreError::InvalidInput(error));
         }
         writer.write_native(payload, &self.record, &self.html_extras)
     }

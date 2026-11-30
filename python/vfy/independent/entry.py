@@ -75,11 +75,11 @@ def _run_parallel_session(
     session = owner.pytest_session
     if session is None:
         raise RuntimeError("independent invocation has no configured session")
-    from .coverage_support import IndependentCoverage  # noqa: PLC0415 - worker startup
+    from .coverage_support import as_coverage_plugin  # noqa: PLC0415 - worker startup
 
     options = session.config.option
     maxfail = options.maxfail
-    coverage = session.config.pluginmanager.getplugin("_cov")
+    coverage = as_coverage_plugin(session.config.pluginmanager.getplugin("_cov"))
     return run_parallel(
         raw_arguments,
         root,
@@ -88,9 +88,7 @@ def _run_parallel_session(
         maxfail=0 if maxfail is None else maxfail,
         collect_only=options.collect_only,
         continue_on_collection_errors=options.continue_on_collection_errors,
-        coverage_options=(
-            coverage.worker_options() if isinstance(coverage, IndependentCoverage) else None
-        ),
+        coverage_options=coverage.worker_options() if coverage is not None else None,
         reporter=session.config.pluginmanager.getplugin("terminalreporter"),
         startup=startup,
     )

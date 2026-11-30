@@ -46,6 +46,79 @@ fn streamed_xdist_keys_borrow_the_first_python_nodeid_across_equal_reports() {
 }
 
 #[test]
+fn collection_child_ids_borrow_exact_strings_and_round_trip_as_text() {
+    Python::initialize();
+    Python::attach(|py| {
+        let path = tempfile::tempdir().expect("cache directory");
+        let nodeid = format!("test_cases.py::TestCases::test_{}", "é".repeat(32_768));
+        let child = PyString::new(py, &nodeid);
+        let subclass = py
+            .eval(
+                c"type('NodeId', (str,), {})('test_cases.py::TestCases::test_short')",
+                None,
+                None,
+            )
+            .expect("node ID subclass");
+        let child_ids = PyList::new(py, [child.as_any(), &subclass])
+            .expect("child ID list")
+            .extract::<Vec<CollectionChildId>>()
+            .expect("child IDs should extract");
+        let [
+            CollectionChildId::Python(borrowed),
+            CollectionChildId::Owned(_),
+        ] = child_ids.as_slice()
+        else {
+            panic!("only the exact string should retain its Python storage");
+        };
+        assert_eq!(
+            child.to_str().expect("Python UTF-8 view").as_ptr(),
+            borrowed.as_str().as_ptr()
+        );
+        assert_eq!(child.as_ptr(), borrowed.as_py_str().as_ptr());
+
+        let mut worker = cache_session(path.path());
+        let collector = "test_cases.py::TestCases";
+        worker
+            .collect_report(collector.to_owned(), "passed", child_ids)
+            .expect("successful collection should be retained");
+        let snapshot = worker
+            .export_collection_snapshot()
+            .expect("retained snapshot");
+        let mut controller = cache_session(path.path());
+        controller
+            .adopt_collection_snapshot(&snapshot)
+            .expect("snapshot strings should remain adoptable");
+        assert_eq!(
+            controller
+                .export_collection_snapshot()
+                .expect("adopted snapshot"),
+            snapshot
+        );
+
+        seed_cache(
+            path.path(),
+            "cache/lastfailed",
+            &serde_json::json!({collector: true}),
+        );
+        let short = "test_cases.py::TestCases::test_short";
+        for session in [&mut worker, &mut controller] {
+            session
+                .finish_collection()
+                .expect("recover late collection failure");
+            assert_eq!(
+                read_seeded_cache(path.path(), "cache/lastfailed"),
+                serde_json::json!({nodeid.clone(): true, short: true}),
+            );
+            seed_cache(
+                path.path(),
+                "cache/lastfailed",
+                &serde_json::json!({collector: true}),
+            );
+        }
+    });
+}
+
+#[test]
 fn streamed_xdist_cache_matches_batch_duplicates_and_keeps_selection_staged() {
     Python::initialize();
     Python::attach(|py| {
@@ -1294,7 +1367,9 @@ fn collection_reports_persist_failures_and_migrate_recovered_file_nodes() {
         .collect_report(
             "test_broken.py".to_owned(),
             "passed",
-            vec!["test_broken.py::test_fixed".to_owned()],
+            vec![CollectionChildId::Owned(
+                "test_broken.py::test_fixed".to_owned(),
+            )],
         )
         .expect("recovered collection should be recorded");
     assert_eq!(
@@ -1443,7 +1518,9 @@ fn controller_collection_reports_update_an_already_selected_cache_snapshot() {
         .collect_report(
             "recovered.py".to_owned(),
             "passed",
-            vec!["recovered.py::test_case".to_owned()],
+            vec![CollectionChildId::Owned(
+                "recovered.py::test_case".to_owned(),
+            )],
         )
         .unwrap();
     session
@@ -1482,7 +1559,7 @@ fn collection_snapshot_preserves_worker_selection_history_and_report_recovery() 
         .collect_report(
             "broken.py".to_owned(),
             "passed",
-            vec!["broken.py::recovered".to_owned()],
+            vec![CollectionChildId::Owned("broken.py::recovered".to_owned())],
         )
         .expect("collection recovery should be recorded");
     assert_eq!(
@@ -1654,7 +1731,10 @@ fn published_worker_cache_inventory_releases_without_losing_controller_history()
         .collect_report(
             "module".to_owned(),
             "passed",
-            vec!["test_a".to_owned(), "test_b".to_owned()],
+            vec![
+                CollectionChildId::Owned("test_a".to_owned()),
+                CollectionChildId::Owned("test_b".to_owned()),
+            ],
         )
         .expect("complete module children should be recorded");
     worker

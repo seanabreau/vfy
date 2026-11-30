@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import os
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, TypedDict, cast
+from typing import TYPE_CHECKING, Literal
 
 import pytest
 from _pytest._code.code import (
@@ -33,11 +32,6 @@ class _WorkerExecution:
     executor: NativeExecutionSession
     indices: dict[pytest.Item, int]
     publisher: _PhasePublisher
-
-
-class _HtmlCase(TypedDict):
-    nodeid: str
-    extras: list[dict[str, str]]
 
 
 _execution_key = pytest.StashKey[_WorkerExecution]()
@@ -116,10 +110,7 @@ class _PhasePublisher:
             [] if getattr(item.config.option, "htmlpath", None) else None
         )
         if report[1] == "teardown" and extras is not None:
-            # The paired Rust serializer owns this wire schema; json.loads erases its type.
-            html_cases = cast(list[_HtmlCase], json.loads(result.html_results_json()))
-            if html_cases:
-                extras = html_cases[0]["extras"]
+            extras = result._pytest_html_extras()
         return self.publish_phase(report, start, stop, extras=extras)
 
     def publish_phase(

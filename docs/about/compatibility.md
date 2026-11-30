@@ -349,8 +349,12 @@ reporter automatically.
 vfy's reporting plug-in and native `vfy test --html` support a subset of pytest-html
 4.2.0 and pytest-metadata 3.1.1 with pytest 9.1.1: metadata, redaction, CSS, `extras`
 attachments, and the title, summary, and table-header hooks, including native
-workers. `generate_report_on_test` publishes completed rows with one worker.
-Parallel runs publish merged results after execution.
+workers. vfy's scheduler publishes merged results after a parallel run.
+`generate_report_on_test` publishes completed rows with one vfy worker or with
+pytest-xdist. The final pytest-xdist report includes metadata from workers
+that finish. When workers set the same key, the last worker to report it
+supplies its value. Controller session-finish hooks can update the merged
+metadata before the report applies redaction.
 Base64 PNG attachments preserve decoded bytes in asset-backed reports and use
 data URIs in self-contained reports; image content that is not valid base64
 remains an external reference. Generated image asset names and extensions can
