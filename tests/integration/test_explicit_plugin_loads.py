@@ -69,17 +69,19 @@ def test_pytest_cov_load_from_environment_is_reported(tmp_path: Path, engine: st
     assert "remove -p pytest_cov from PYTEST_ADDOPTS" in result.stderr
 
 
-def test_explicit_pytest_cov_request_is_reported_as_replaced(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["pytest_cov", "pytest_cov.plugin"])
+def test_explicit_pytest_cov_request_is_reported_as_replaced(tmp_path: Path, name: str) -> None:
     project = VfyProject(tmp_path)
     project.write("sample.py", _SOURCE)
     project.write("test_sample.py", _TEST)
     diagnostic = project.run_vfy(
-        "diagnostics", "--engine=pytest-native", "--json", "--", "-p", "pytest_cov"
+        "diagnostics", "--engine=pytest-native", "--collect", "--json", "--", "-p", name
     )
     diagnostic.expect(0)
-    inventory = {
-        row["name"]: row for row in json.loads(diagnostic.stdout)["pytest_plugin_inventory"]
-    }
+    report = json.loads(diagnostic.stdout)
+    assert report["plugin_conflicts"] == []
+    assert report["test_readiness"]["status"] == "collected_support_unknown"
+    inventory = {row["name"]: row for row in report["pytest_plugin_inventory"]}
     assert inventory["pytest_cov"]["native_status"] == "replaced"
     result = project.run_vfy("test", "--all", "--engine=pytest-native", "-q", "-p", "pytest_cov")
     result.expect(0)

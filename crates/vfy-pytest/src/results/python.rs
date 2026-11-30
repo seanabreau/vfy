@@ -3,8 +3,8 @@
 use super::capture::{
     CaptureScope, CaptureStream, CaptureSummary, FailureEntry, FailureKind, PytestPhaseReport,
     TerminalCaptureProjection, TerminalCaseSections, append_phase_capture_sections,
-    collection_failure_entries, extend_capture_sections, internal_failure_entries,
-    nodeid_head_line, pytest_phase_report, terminal_detail,
+    collection_failure_entries, extend_capture_sections, extend_subtest_capture_sections,
+    internal_failure_entries, nodeid_head_line, pytest_phase_report, terminal_detail,
 };
 use super::execution_record::{
     parse_execution_record_identity, parse_execution_record_warnings, warning_records,
@@ -107,6 +107,15 @@ impl NativeRunResult {
     #[getter]
     fn failed(&self) -> usize {
         self.record.counts.failed
+    }
+
+    #[getter]
+    fn has_fixture_subtests(&self) -> bool {
+        self.record.cases.iter().any(|case| {
+            case.subtests()
+                .iter()
+                .any(|subtest| subtest.report.is_some())
+        })
     }
 
     #[getter]
@@ -747,8 +756,7 @@ impl NativeRunResult {
                     continue;
                 }
                 let mut sections = Vec::new();
-                extend_capture_sections(&mut sections, case, streams, CaptureScope::Subtest);
-                extend_capture_sections(&mut sections, case, streams, CaptureScope::PassedTeardown);
+                extend_subtest_capture_sections(&mut sections, case, streams, subtest);
                 failures.push((
                     format!("{} {}", &*head_line, subtest.context),
                     terminal_detail(&subtest.terminal_lead, &subtest.detail),

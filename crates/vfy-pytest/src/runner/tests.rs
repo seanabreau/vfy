@@ -234,7 +234,7 @@ fn aligned_bindings_run_plain_generator_fixture_through_native_lifecycle() {
         let plan = test_execution_plan(py, &runtime, 0);
         let kwargs = resolve_test_arguments(py, &runtime, 0, objects.item.bind(py), &plan)
             .expect("fixture arguments resolve through the native plan");
-        let mut subtests = Vec::new();
+        let mut subtests = super::test_call::CallSubtests::default();
         invoke_test_body(
             py,
             &runtime,
@@ -245,7 +245,7 @@ fn aligned_bindings_run_plain_generator_fixture_through_native_lifecycle() {
             &mut subtests,
         )
         .expect("plain test function executes through the native adapter");
-        assert!(subtests.is_empty());
+        assert!(subtests.legacy.is_empty());
         assert_eq!(
             objects
                 .events

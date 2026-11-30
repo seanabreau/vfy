@@ -2,16 +2,25 @@
 
 from __future__ import annotations
 
+import os
 from collections import Counter
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from _pytest.main import Session
 
+COLLECTION_COUNT_ENV = "VFY_DIAGNOSTICS_COLLECTION_COUNT"
 UNSUPPORTED_ITEMS_PREFIX = "vfy: native execution does not run "
 MISSING_FIXTURES_PREFIX = (
     "vfy: collected tests request fixtures that no loaded plug-in or conftest.py defines: "
 )
+
+
+def publish_collection_count(count: int) -> None:
+    """Send the finalized selection size to the diagnostics controller."""
+    if destination := os.environ.pop(COLLECTION_COUNT_ENV, None):
+        Path(destination).write_text(str(count), encoding="ascii")
 
 
 def report_collection_readiness(session: Session) -> None:

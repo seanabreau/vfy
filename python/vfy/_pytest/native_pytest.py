@@ -26,6 +26,7 @@ from .benchmark_support import (
     worker_benchmarks_note,
 )
 from .case_counts import _expanded_count, _ExpandedDeselectedItems, _item_case_count
+from .collection_readiness import publish_collection_count
 from .execution_record import (
     _execution_record_identity,
     _native_record_environment as _native_record_environment,
@@ -92,6 +93,7 @@ from .run_retention import (
 )
 from .terminal_capture import (
     _capture_summary_chars,
+    _native_subtest_summary,
     _publish_terminal_capture_reports,
     _render_native_terminal_summary,
     _retains_native_capture_locations,
@@ -194,6 +196,8 @@ def pytest_collection(session: Session) -> Generator[None, object, object]:
     """Restore the expanded count after pytest finalizes the collected items."""
     result = yield
     session.testscollected = _expanded_count(session.items)
+    if session.config.option.collectonly:
+        publish_collection_count(session.testscollected)
     return result
 
 
@@ -806,7 +810,8 @@ def pytest_terminal_summary(
     requested_durations = config.option.durations
     config.option.durations = None
     try:
-        yield
+        with _native_subtest_summary(terminalreporter, result):
+            yield
     finally:
         config.option.durations = requested_durations
     note = config.stash.get(_worker_benchmarks_note_key, None)

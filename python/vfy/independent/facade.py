@@ -196,7 +196,7 @@ class PytestUnraisableExceptionWarning(PytestWarning):
 
 
 class PytestConfigWarning(PytestWarning):
-    pass
+    __module__ = "pytest"
 
 
 class PytestFDWarning(PytestWarning):

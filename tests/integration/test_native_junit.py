@@ -499,6 +499,143 @@ def test_duration(timed_phases):
     assert observed["pytest-native"] == observed["stock"]
 
 
+@pytest.mark.parametrize(
+    "mode",
+    ["verbose", "quiet", "no-terminal", "failfast", "teardown-error", "fresh-workers"],
+)
+def test_pytest_native_fixture_subtests_keep_failures_and_report_order(
+    tmp_path: Path, mode: str
+) -> None:
+    source = """\
+from pathlib import Path
+import pytest
+
+@pytest.fixture
+def resource():
+    yield
+    Path('teardown-ran').touch()
+    if Path('teardown-error').exists():
+        raise RuntimeError('fixture teardown failed')
+
+def test_children(request, resource):
+    children = request.getfixturevalue('subtests')
+    assert type(children).__module__ == '_pytest.subtests'
+    with children.test('first', value=1):
+        pass
+    with children.test('second', value=2):
+        print('failed subtest output')
+        assert False, 'child failure'
+    with children.test('third', value=3):
+        print('child captured output')
+        pytest.skip('child skipped')
+    with children.test('fourth', value=4):
+        pytest.xfail('child expected failure')
+    Path('remaining-body-ran').touch()
+"""
+    flags = {
+        "verbose": ("-vv",),
+        "quiet": ("-q", "-o", "verbosity_subtests=0"),
+        "no-terminal": ("-p", "no:terminal"),
+        "failfast": ("-vv", "-x"),
+        "teardown-error": ("-vv",),
+        "fresh-workers": ("-vv",),
+    }[mode]
+    summaries: dict[str, tuple[dict[str, str], dict[str, list[tuple[str, str, str]]]]] = {}
+    for engine in ("stock", "pytest-native"):
+        project = VfyProject(tmp_path / engine)
+        project.write("test_a_children.py", source)
+        other_case = "assert False, 'ordinary failure'" if mode == "verbose" else "pass"
+        project.write("test_b_other.py", f"def test_other(): {other_case}\n")
+        if mode == "teardown-error":
+            project.write("teardown-error", "")
+        report = project.root / "report.xml"
+        saved = project.root / "native-result.json"
+        options = (
+            *flags,
+            f"--junitxml={report}",
+            "-o",
+            "junit_logging=system-out",
+            "-o",
+            "junit_log_passing_tests=false",
+        )
+        if engine == "stock":
+            invocation = project.run_engine("stock", *options)
+        else:
+            workers = ("--workers=2",) if mode == "fresh-workers" else ()
+            invocation = project.run_vfy(
+                "test",
+                "--engine=pytest-native",
+                "--no-cov",
+                *workers,
+                *options,
+                env={"PYTEST_NATIVE_RESULT": str(saved), "VFY_WORKER_START": "exec"},
+            )
+            invocation.expect(1)
+            record = json.loads(saved.read_text())
+            case = next(
+                case for case in record["cases"] if case["nodeid"].endswith("::test_children")
+            )
+            children = case["subtests"]
+            expected = ["passed", "failed"]
+            if mode != "failfast":
+                expected += ["skipped", "xfailed"]
+                assert children[2]["report"]["stdout"] == "child captured output\n"
+                assert children[3]["exception"] == "child expected failure"
+            assert [item["outcome"] for item in children] == expected
+            assert [item["report"]["context"]["msg"] for item in children] == [
+                "first",
+                "second",
+                "third",
+                "fourth",
+            ][: len(expected)]
+            assert [
+                event["index"] for event in case["report_events"] if event["kind"] == "subtest"
+            ] == list(range(len(expected)))
+            call = next(phase for phase in case["phases"] if phase["phase"] == "call")
+            assert call["outcome"] == ("passed" if mode == "no-terminal" else "failed")
+        invocation.expect(1)
+        assert (project.root / "teardown-ran").is_file()
+        assert (project.root / "remaining-body-ran").is_file() == (mode != "failfast")
+        if mode in {"verbose", "teardown-error", "fresh-workers"}:
+            for status in (
+                "SUBPASSED[first]",
+                "SUBFAILED[second]",
+                "SUBSKIPPED[third]",
+                "SUBXFAIL[fourth]",
+            ):
+                assert (
+                    sum(
+                        line.startswith("test_a_children.py::") and status in line
+                        for line in invocation.stdout.splitlines()
+                    )
+                    == 1
+                ), invocation.stdout
+        if mode == "verbose":
+            lines = invocation.stdout.splitlines()
+            assert sum(line.strip("= ") == "FAILURES" for line in lines) == 1
+            assert sum(line.strip("= ") == "short test summary info" for line in lines) == 1
+            for entry in (
+                "SUBFAILED[second] (value=2) test_a_children.py::test_children",
+                "FAILED test_a_children.py::test_children - contains 1 failed subtest",
+                "FAILED test_b_other.py::test_other - AssertionError: ordinary failure",
+            ):
+                assert sum(line.startswith(entry) for line in lines) == 1, invocation.stdout
+            assert lines.count("failed subtest output") == 1
+        if mode == "quiet":
+            assert "subtests passed" not in invocation.stdout
+            assert "1 xfailed" not in invocation.stdout
+        suite = _suite(report)
+        totals = {key: suite.attrib[key] for key in ("tests", "failures", "skipped", "errors")}
+        cases: dict[str, list[tuple[str, str, str]]] = {}
+        for case in suite.findall("testcase"):
+            children = cases.setdefault(case.attrib["name"], [])
+            for child in case:
+                body = child.text or "" if child.tag == "system-out" else ""
+                children.append((child.tag, child.get("message", ""), body))
+        summaries[engine] = (totals, cases)
+    assert summaries["pytest-native"] == summaries["stock"]
+
+
 def test_native_junit_subtests_match_stock_vfy(tmp_path: Path) -> None:
     source = """\
 from unittest import TestCase

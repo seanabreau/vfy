@@ -363,8 +363,9 @@ pub fn initial_conftest_anchors(
 ) -> Result<Vec<PathBuf>, String> {
     let invocation_dir = absolute(invocation_dir, Path::new(""))?;
     let root = absolute(&invocation_dir, root)?;
-    let (arguments, _) = selected_paths(&root, &invocation_dir, arguments, testpaths)?;
-    let mut anchors = arguments
+    let selected = selected_paths(&root, &invocation_dir, arguments, testpaths)?;
+    let mut anchors = selected
+        .arguments
         .iter()
         .map(|argument| {
             absolute(

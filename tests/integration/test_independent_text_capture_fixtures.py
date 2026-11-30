@@ -27,6 +27,7 @@ import os
 import sys
 
 import pytest
+from _pytest.capture import CaptureFixture
 
 from conftest import observations
 
@@ -34,7 +35,7 @@ from conftest import observations
 @pytest.mark.parametrize("name", ["capsys", "capfd", "capsysbinary", "capfdbinary"])
 def test_capture_fixture(request, name):
     capture = request.getfixturevalue(name)
-    assert isinstance(capture, pytest.CaptureFixture)
+    assert type(capture) is CaptureFixture is pytest.CaptureFixture
     print("text \\u00e9")
     if name.startswith("capfd"):
         os.write(1, b"raw \\xff\\n")

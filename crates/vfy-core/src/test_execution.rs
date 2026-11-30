@@ -706,6 +706,13 @@ impl CaseResult {
         }
     }
 
+    /// Move the child results out while assembling a new report order.
+    pub fn take_subtests(&mut self) -> Box<[SubtestResult]> {
+        self.auxiliary
+            .as_mut()
+            .map_or_else(Box::default, |aux| std::mem::take(&mut aux.subtests))
+    }
+
     pub fn set_user_properties(&mut self, properties: Box<[(String, String)]>) {
         if !properties.is_empty() || self.auxiliary.is_some() {
             self.auxiliary_mut().user_properties = properties;

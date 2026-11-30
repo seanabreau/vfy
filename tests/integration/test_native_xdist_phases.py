@@ -20,6 +20,211 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+@pytest.mark.parametrize("logging_enabled", [True, False], ids=["logging", "no-logging"])
+def test_workers_announce_logging_at_the_pytest_report_hooks(
+    tmp_path: Path, logging_enabled: bool
+) -> None:
+    by_route = {}
+    for route in ("upstream", "native"):
+        project = VfyProject(tmp_path / route)
+        project.write("pytest.ini", "[pytest]\nlog_format=%(message)s\n")
+        project.write(
+            "conftest.py",
+            dedent("""\
+                import json
+                from pathlib import Path
+                import pytest
+
+                worker = None
+                handler = None
+                phase = None
+                events = []
+
+                def pytest_sessionstart(session):
+                    global worker, handler
+                    config = session.config
+                    if not hasattr(config, 'workerinput'):
+                        return
+                    worker = config.workerinput['workerid']
+                    plugin = config.pluginmanager.getplugin('logging-plugin')
+                    if plugin is None:
+                        return
+                    handler = plugin.log_cli_handler
+                    reset, set_when = handler.reset, handler.set_when
+
+                    def observe_reset():
+                        events.append(['reset'])
+                        reset()
+
+                    def observe_when(when):
+                        global phase
+                        phase = when
+                        events.append(['when', when])
+                        set_when(when)
+
+                    handler.reset = observe_reset
+                    handler.set_when = observe_when
+
+                @pytest.hookimpl(trylast=True)
+                def pytest_runtest_logstart():
+                    if handler is not None:
+                        handler.set_when('project-start')
+
+                @pytest.hookimpl(wrapper=True, tryfirst=True)
+                def pytest_runtest_logreport(report):
+                    if worker is None:
+                        return (yield)
+                    events.append(['before', report.when, phase, report.caplog])
+                    result = yield
+                    events.append(['after', report.when, phase, report.outcome])
+                    return result
+
+                def pytest_sessionfinish():
+                    if worker is not None:
+                        Path(f'logging-{worker}.json').write_text(json.dumps(events))
+                """),
+        )
+        source = dedent("""\
+            import logging
+            import pytest
+
+            @pytest.fixture(autouse=True)
+            def log_phases(request):
+                logging.warning('setup evidence')
+                if request.node.name == 'test_setup_error':
+                    raise RuntimeError('setup error evidence')
+                yield
+                logging.warning('teardown evidence')
+
+            def test_call():
+                logging.warning('call evidence')
+
+            def test_setup_error():
+                raise AssertionError('setup should prevent the call')
+            """)
+        for name in ("test_first.py", "test_second.py"):
+            project.write(name, source)
+        options = ("--numprocesses=2", "--dist=loadfile", "-q")
+        if not logging_enabled:
+            options += ("-p", "no:logging")
+        if route == "upstream":
+            result = project.run_pytest("-p", "xdist.plugin", *options, load_xdist=False)
+        else:
+            result = project.run_vfy(
+                "test", "--engine=pytest-native", "--no-cov", "--no-replay", *options
+            )
+        result.expect(1)
+        by_route[route] = [
+            json.loads((project.root / f"logging-gw{index}.json").read_text()) for index in range(2)
+        ]
+    assert by_route["native"] == by_route["upstream"]
+    report_phase = "logreport" if logging_enabled else None
+    for events in by_route["native"]:
+        assert sum(event[0] == "before" for event in events) == 5
+        assert ["after", "setup", report_phase, "failed"] in events
+        assert ["after", "call", report_phase, "passed"] in events
+        if logging_enabled:
+            assert events.count(["reset"]) == 2
+            assert events.count(["when", "project-start"]) == 2
+            assert ["before", "call", "call", "setup evidence\ncall evidence"] in events
+        else:
+            assert all(event[0] in {"before", "after"} for event in events)
+
+
+@pytest.mark.parametrize("capture", ["fd", "no"])
+def test_teardown_report_preserves_capture_and_request_cleanup(
+    tmp_path: Path, capture: str
+) -> None:
+    by_route = {}
+    for route in ("upstream", "native"):
+        project = VfyProject(tmp_path / route)
+        project.write(
+            "conftest.py",
+            dedent("""\
+                import json
+                from pathlib import Path
+
+                import pytest
+
+                items = {}
+                events = {}
+
+                @pytest.fixture(autouse=True)
+                def resource(request):
+                    item = request.node
+                    events[item.nodeid] = []
+                    print('setup')
+                    request.addfinalizer(lambda: events[item.nodeid].append('finalizer'))
+                    yield
+                    print('teardown')
+                    if item.name == 'test_teardown_error':
+                        raise RuntimeError('teardown failure')
+
+                def pytest_collection_finish(session):
+                    items.update((item.nodeid, item) for item in session.items)
+
+                def pytest_runtest_logreport(report):
+                    if hasattr(report, 'node'):
+                        return
+                    item = items[report.nodeid]
+                    if report.when == 'teardown' and hasattr(item.config, 'workerinput'):
+                        assert item._request is not False
+                        assert 'resource' in item.funcargs
+                    events[report.nodeid].append(
+                        [report.when, report.outcome, report.capstdout]
+                    )
+
+                def pytest_runtest_logfinish(nodeid):
+                    item = items.get(nodeid)
+                    if item is not None:
+                        assert item._request is False
+                        assert item.funcargs is None
+                        events[nodeid].append('logfinish')
+
+                def pytest_sessionfinish(session):
+                    if events:
+                        role = getattr(session.config, 'workerinput', {}).get('workerid', 'main')
+                        Path(f'phases-{role}.json').write_text(json.dumps(events))
+                """),
+        )
+        source = dedent("""\
+            def test_pass():
+                print('call')
+
+            def test_teardown_error():
+                print('call')
+            """)
+        for name in ("test_first.py", "test_second.py"):
+            project.write(name, source)
+        options = ("--numprocesses=2", "--dist=loadfile", f"--capture={capture}", "-q")
+        if route == "upstream":
+            result = project.run_pytest("-p", "xdist.plugin", *options, load_xdist=False)
+        else:
+            result = project.run_vfy(
+                "test", "--engine=pytest-native", "--no-cov", "--no-replay", *options
+            )
+        result.expect(1)
+        reports = {}
+        for role in ("gw0", "gw1"):
+            trace = json.loads((project.root / f"phases-{role}.json").read_text())
+            assert len(trace) == 2
+            reports.update(trace)
+        for nodeid, events in reports.items():
+            assert events == [
+                ["setup", "passed", "setup\n" if capture == "fd" else ""],
+                ["call", "passed", "setup\ncall\n" if capture == "fd" else ""],
+                "finalizer",
+                [
+                    "teardown",
+                    "failed" if nodeid.endswith("test_teardown_error") else "passed",
+                    "setup\ncall\nteardown\n" if capture == "fd" else "",
+                ],
+                "logfinish",
+            ]
+        by_route[route] = reports
+    assert by_route["native"] == by_route["upstream"]
+
+
 def test_phase_reports_preserve_pytest_diagnostics(tmp_path: Path) -> None:
     observed_by_route = {}
     for route in ("upstream", "native"):

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from vfy import native
+from vfy._pytest.collection_readiness import publish_collection_count
 from vfy._version import __version__
 
 from .facade import install_pytest_facade
@@ -170,6 +171,8 @@ def main(
             )
 
             publish_result(result)
+            if session.config.option.collect_only:
+                publish_collection_count(result.collected)
             _report(result, session.config.option, topology_output=topology_output)
             if owner.exitstatus is None:
                 raise RuntimeError("independent command has no exit status")

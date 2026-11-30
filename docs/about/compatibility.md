@@ -58,6 +58,10 @@ imports, and assertion rewriting on this route. Rust runs tests and fixtures.
 See [execution engines](pytest.md#select-an-execution-engine) for the default
 selection rule.
 
+The independent engine supports building a standalone `pytest.Parser`,
+registering options with `addoption` or `getgroup`, and parsing into an
+`argparse.Namespace`.
+
 Independent affected-test selection supports unfiltered `safe` coverage runs
 using a passing local baseline. Selection binds after project collection hooks;
 a changed collected inventory runs the full requested scope. Selected tests
@@ -70,6 +74,11 @@ Independent assertion rewriting generates vfy-specific bytecode and temporary
 names. Tools that identify pytest rewriting by inspecting its private bytecode
 names may not recognize it. The independent `pytest` module has a public package
 file and standard import metadata for consumers that inspect its origin.
+
+With `consider_namespace_packages = true`, the independent engine checks
+whether a qualified package name resolves to the file being collected. This
+applies to test modules, module doctests, and `conftest.py` imports.
+
 The `native` and `pytest-native` engines drive test execution from Rust; Python stack inspection therefore does not find pytest execution frames
 that would be present with `--engine=pytest`. For example, a stack-based ignore
 rule for `_pytest` may behave differently. Use `--engine=pytest` when a tool
@@ -105,6 +114,9 @@ Native behavior and limits:
   can differ in collection-skip counts.
 - Independent fixture requests expose the collected item's live `path` in
   function, class, module, and package scopes. Session scope raises `AttributeError`.
+- With `--engine=pytest-native`, pytest's built-in `subtests` fixture contributes
+  child outcomes to the exit status, terminal summary, JUnit XML, and saved
+  results. `verbosity_subtests` controls terminal visibility.
 - Finalizers run in reverse registration order. With `--engine=pytest-native`, a
   first-time fixture request during teardown follows the installed pytest
   version's rules.
@@ -113,6 +125,10 @@ Native behavior and limits:
 - `--capture=fd`, `--capture=sys`, and `--capture=no` work. `--capture=tee-sys` is
   unsupported. Sys capture leaves direct file descriptor writes uncaptured.
   Disabling capture leaves output uncaptured.
+- The native engine exposes `_pytest.capture.CaptureFixture` as an alias of
+  `pytest.CaptureFixture`, the type of its text and binary capture fixtures.
+  Use the public spelling in new annotations. Use `--engine=pytest` for tools
+  that depend on pytest's private capture manager.
 - Short summaries keep test IDs and outcome reasons. Native skip summaries list each
   test ID, not a source location.
 - Independent execution requires runtime test reports to retain the active item’s
@@ -139,11 +155,24 @@ Native behavior and limits:
 - During the test protocol, the independent engine calls
   `pytest_assertrepr_compare` implementations visible to the current test and
   uses the first non-empty answer before its own rules.
+- On Linux and macOS, `tmpdir.mksymlinkto(value, absolute=1)` passes the target's
+  text to the OS, including relative strings and paths to missing targets.
+  `absolute=0` computes the relative link text using pytest's lexical rules
+  and raises `TypeError` for targets outside the legacy path API. The method
+  returns `None` and raises standard filesystem exceptions such as
+  `FileExistsError` and `FileNotFoundError`.
+  To catch `py.error` exceptions, use `--engine=pytest-native`.
 - `Config.inicfg` is a read-only mapping of the configuration file's values and
   raises pytest's deprecation warning; assigning to it is not supported. The
   legacy path objects returned by `tmpdir`, `Config.rootdir`, and
   `Config.inifile` implement the commonly used `py.path.local` methods, not the
   full class.
+- `tmpdir.chmod(mode, rec=0)` accepts an integer mode, follows symbolic links
+  to their targets, and returns `None`. A truthy `rec` raises
+  `NotImplementedError` before permissions change. Filesystem failures raise
+  standard Python exceptions such as `FileNotFoundError`. Use
+  `--engine=pytest-native` for recursive chmod or code that catches `py.error`
+  classes.
 
 Native execution uses its own executor. Contexts for pytest and pluggy internals
 can therefore differ. When evaluating a suite, compare outcomes and coverage of

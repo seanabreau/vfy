@@ -6,7 +6,7 @@ use pyo3::IntoPyObjectExt;
 use pyo3::prelude::*;
 use vfy_core::test_execution::{
     CaseResult, CollectionOutcome, ExecutionOutcome, ExecutionPhase, PhasePayload, PhaseResult,
-    PythonText, RunRecord,
+    PythonText, RunRecord, SubtestResult,
 };
 
 type CaptureSection = (String, String);
@@ -323,11 +323,7 @@ pub(super) fn extend_capture_sections(
     if let Some(edited) = report.and_then(|report| report.report_sections.as_ref()) {
         for section in edited {
             // Pytest filters section titles by substring, including plugin sections.
-            let shown = streams.len() == 3
-                || streams
-                    .iter()
-                    .any(|stream| section.name.contains(stream.name()));
-            if shown
+            if shows_section(streams, &section.name)
                 && (!matches!(scope, CaptureScope::PassedTeardown)
                     || section.name.contains("teardown"))
             {
@@ -362,6 +358,34 @@ pub(super) fn extend_capture_sections(
             }
         }
     }
+}
+
+/// Append the child report's capture and the successful teardown sections.
+pub(super) fn extend_subtest_capture_sections(
+    sections: &mut Vec<CaptureSection>,
+    case: &CaseResult,
+    streams: &[CaptureStream],
+    subtest: &SubtestResult,
+) {
+    if let Some(child_sections) = subtest
+        .report
+        .as_ref()
+        .and_then(|report| report.report_sections.as_ref())
+    {
+        sections.extend(
+            child_sections
+                .iter()
+                .filter(|section| shows_section(streams, &section.name))
+                .map(|section| (section.name.clone(), section.content.clone())),
+        );
+    } else {
+        extend_capture_sections(sections, case, streams, CaptureScope::Subtest);
+    }
+    extend_capture_sections(sections, case, streams, CaptureScope::PassedTeardown);
+}
+
+fn shows_section(streams: &[CaptureStream], name: &str) -> bool {
+    streams.len() == 3 || streams.iter().any(|stream| name.contains(stream.name()))
 }
 
 /// Return a failure representation as pytest's terminal writes it.
