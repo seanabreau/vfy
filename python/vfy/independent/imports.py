@@ -771,7 +771,8 @@ class _AssertionLoader(importlib.machinery.SourceFileLoader):
 class AssertionImportHook(importlib.abc.MetaPathFinder):
     """Rewrite configured test files and registered helpers during one lifecycle."""
 
-    def __init__(self) -> None:
+    def __init__(self, config: Config | None = None) -> None:
+        self.config = config
         self.names: set[str] = set()
         self.pending_warnings: list[warnings.WarningMessage] = []
 
@@ -783,7 +784,7 @@ class AssertionImportHook(importlib.abc.MetaPathFinder):
         target: ModuleType | None = None,
     ) -> importlib.machinery.ModuleSpec | None:
         registered = any(fullname == name or fullname.startswith(name + ".") for name in self.names)
-        config = _current_config()
+        config = self.config if self.config is not None else _current_config()
         if not registered and config is None:
             return None
         spec = importlib.machinery.PathFinder.find_spec(fullname, path, target)
@@ -811,6 +812,23 @@ class AssertionImportHook(importlib.abc.MetaPathFinder):
             )
 
 
+class AssertionRewritingHook(AssertionImportHook, importlib.abc.Loader):
+    """Rewrite generated source when supplied directly as an importlib loader."""
+
+    def __init__(self, config: Config) -> None:
+        super().__init__(config)
+
+    def mark_rewrite(self, *names: str) -> None:
+        """Register module names on this hook."""
+        self.names.update(names)
+
+    @override
+    def exec_module(self, module: ModuleType) -> None:
+        assert module.__spec__ is not None
+        assert module.__spec__.origin is not None
+        execute_module(module, module.__spec__.origin)
+
+
 def install_import_hook() -> AssertionImportHook:
     """Install an isolated helper assertion hook before importing user modules."""
     hook = AssertionImportHook()
@@ -829,7 +847,9 @@ def register_assert_rewrite(*names: str) -> None:
         module = sys.modules.get(name)
         if (
             module is not None
-            and not isinstance(getattr(module, "__loader__", None), _AssertionLoader)
+            and not isinstance(
+                getattr(module, "__loader__", None), _AssertionLoader | AssertionRewritingHook
+            )
             and "PYTEST_DONT_REWRITE" not in (module.__doc__ or "")
         ):
             # Configuration warnings bypass a user's warning-recording context,

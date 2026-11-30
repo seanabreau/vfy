@@ -9,8 +9,8 @@ pub use specification::{
     CollectionArgumentPolicy, CollectionCandidate, CollectionEntryKind, CollectionExclusions,
     CollectionIgnoreSettings, CollectionSettings, CollectionSpecification, CollectionTarget,
     CollectionVisitor, ConftestPathValue, DirectoryBatch, DirectoryEntry, DirectoryLineage,
-    DirectoryPolicy, DiscoveryError, SelectorCursor, initial_conftest_anchors, matches_python_file,
-    matches_python_name,
+    DirectoryPolicy, DiscoveryError, ResolvedCollectionPaths, SelectorCursor,
+    initial_conftest_anchors, matches_python_file, matches_python_name, resolve_collection_paths,
 };
 
 use std::path::{Path, PathBuf};

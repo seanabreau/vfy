@@ -166,8 +166,11 @@ precedence, path aliases, exclusions, format destinations, and plug-in options.
 
 vfy reads and writes Coverage.py 7 schema-7 SQLite data. To compare engines,
 run the same suite with separate `COVERAGE_FILE` values, then compare files,
-lines or arcs, contexts, exclusions, totals, and artifacts. Private APIs and
-`dumps()` bytes are outside Coverage.py compatibility.
+lines or arcs, exclusions, totals, and artifacts. Private APIs and `dumps()`
+bytes are outside Coverage.py compatibility.
+
+For per-test data, compare context labels and their recorded lines or arcs with
+[matching context settings](../getting-started/adopt-vfy.md#match-per-test-coverage-with-two-workers).
 
 ## Collect workers and subprocesses
 
