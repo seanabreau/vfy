@@ -76,8 +76,7 @@ PYTEST_ADDOPTS= COVERAGE_FILE=.vfy-adoption/vfy.data uv run --python 3.12 pytest
 ### Match per-test coverage with two workers
 
 With no context configuration, the collector comparison above records global
-coverage. With pytest-xdist installed, add `-n 2 --dist=load` to both commands
-for the same comparison across two workers.
+coverage.
 
 Coverage-enabled `vfy test` supplies `--cov-context=test` by default. To compare
 it with pytest-cov, request test contexts on both commands. vfy uses those
