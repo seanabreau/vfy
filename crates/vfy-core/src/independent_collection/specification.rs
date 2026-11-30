@@ -48,6 +48,12 @@ pub struct CollectionSettings {
     pub norecursedirs: Vec<String>,
 }
 
+/// Initial positional targets and the reason for a discovery fallback, if any.
+pub struct ResolvedCollectionPaths {
+    pub arguments: Vec<String>,
+    pub missing_testpaths: bool,
+}
+
 impl CollectionSettings {
     pub(super) fn defaults(rootdir: PathBuf, invocation_dir: PathBuf) -> Self {
         Self {
@@ -80,7 +86,6 @@ pub struct CollectionSpecification {
     python_classes: Vec<Pattern>,
     python_functions: Vec<Pattern>,
     exclusions: CollectionExclusions,
-    warnings: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -204,14 +209,9 @@ impl CollectionSpecification {
                 root.display()
             ));
         }
-        let (selected, missing_testpaths) =
-            selected_paths(&root, &invocation_dir, targets, &settings.testpaths)?;
-        let warnings = if missing_testpaths {
-            vec!["No files were found in testpaths; consider removing or adjusting your testpaths configuration. Searching recursively from the current directory instead.".to_owned()]
-        } else {
-            Vec::new()
-        };
+        let selected = selected_paths(&root, &invocation_dir, targets, &settings.testpaths)?;
         let targets = selected
+            .arguments
             .iter()
             .enumerate()
             .map(|(original_index, target)| {
@@ -270,7 +270,6 @@ impl CollectionSpecification {
                 norecursedirs: settings.norecursedirs,
                 collect_in_virtualenv: false,
             })?,
-            warnings,
         })
     }
 
@@ -410,12 +409,21 @@ impl CollectionSpecification {
             .to_string_lossy()
             .replace('\\', "/")
     }
+}
 
-    /// Configuration warnings to emit through the frontend warning policy.
-    #[must_use]
-    pub fn warnings(&self) -> &[String] {
-        &self.warnings
-    }
+/// Resolve configured test paths before the command and session hooks run.
+///
+/// # Errors
+/// Returns an error if the invocation paths or test path globs cannot be resolved.
+pub fn resolve_collection_paths(
+    root: &Path,
+    invocation_dir: &Path,
+    arguments: &[String],
+    testpaths: &[String],
+) -> Result<ResolvedCollectionPaths, String> {
+    let invocation_dir = absolute(invocation_dir, Path::new(""))?;
+    let root = absolute(&invocation_dir, root)?;
+    selected_paths(&root, &invocation_dir, arguments, testpaths)
 }
 
 fn selected_paths(
@@ -423,7 +431,7 @@ fn selected_paths(
     invocation_dir: &Path,
     arguments: &[String],
     testpaths: &[String],
-) -> Result<(Vec<String>, bool), String> {
+) -> Result<ResolvedCollectionPaths, String> {
     let mut selected = arguments.to_vec();
     if selected.is_empty() && invocation_dir == root {
         for pattern in testpaths {
@@ -437,7 +445,10 @@ fn selected_paths(
     if selected.is_empty() {
         selected.push(invocation_dir.to_string_lossy().into_owned());
     }
-    Ok((selected, missing_testpaths))
+    Ok(ResolvedCollectionPaths {
+        arguments: selected,
+        missing_testpaths,
+    })
 }
 
 /// Match live `python_files` values with the same policy used by resolved discovery.

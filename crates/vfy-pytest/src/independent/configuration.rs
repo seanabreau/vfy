@@ -1,5 +1,6 @@
 //! Consume native configuration policy after protocol metadata registration.
 use super::Collector;
+use super::capture::{WarningScope, WarningSettings};
 use super::lifecycle::Context;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
@@ -67,6 +68,48 @@ pub(super) fn diagnostic(py: Python<'_>, diagnostic: ConfigurationDiagnostic) ->
                 facade.getattr("Failed")?.call1((message,))?,
             ));
         }
+    }
+    Ok(())
+}
+
+pub(super) fn missing_testpaths(py: Python<'_>, context: &Context) -> PyResult<()> {
+    let config = context.config.bind(py);
+    let manager = config.getattr("pluginmanager")?;
+    if manager
+        .call_method1("is_blocked", ("warnings",))?
+        .is_truthy()?
+    {
+        return Ok(());
+    }
+
+    let category = py.import("pytest")?.getattr("PytestConfigWarning")?;
+    let settings = WarningSettings::from_config(config)?;
+    let scope = WarningScope::configuration(py, &settings, &category)?;
+    let kwargs = PyDict::new(py);
+    // Match pytest's filter issuer while reporting where the native warning was emitted.
+    kwargs.set_item("module", "_pytest.config")?;
+    let (filename, lineno) = (file!(), line!());
+    let message = "No files were found in testpaths; consider removing or adjusting your \
+                   testpaths configuration. Searching recursively from the current directory instead.";
+    py.import("warnings")?.call_method(
+        "warn_explicit",
+        (message, category, filename, lineno),
+        Some(&kwargs),
+    )?;
+    if let Some(record) = scope.finish_configuration(py)? {
+        let location = (filename, lineno, "missing_testpaths").into_pyobject(py)?;
+        let when = "config".into_pyobject(py)?;
+        let nodeid = "".into_pyobject(py)?;
+        context.call(
+            py,
+            "pytest_warning_recorded",
+            &[
+                ("warning_message", record.bind(py)),
+                ("when", when.as_any()),
+                ("nodeid", nodeid.as_any()),
+                ("location", location.as_any()),
+            ],
+        )?;
     }
     Ok(())
 }
