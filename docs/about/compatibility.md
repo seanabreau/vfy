@@ -113,6 +113,10 @@ Native behavior and limits:
 - `--capture=fd`, `--capture=sys`, and `--capture=no` work. `--capture=tee-sys` is
   unsupported. Sys capture leaves direct file descriptor writes uncaptured.
   Disabling capture leaves output uncaptured.
+- The native engine exposes `_pytest.capture.CaptureFixture` as an alias of
+  `pytest.CaptureFixture`, the type of its text and binary capture fixtures.
+  Use the public spelling in new annotations. Use `--engine=pytest` for tools
+  that depend on pytest's private capture manager.
 - Short summaries keep test IDs and outcome reasons. Native skip summaries list each
   test ID, not a source location.
 - Independent execution requires runtime test reports to retain the active item’s
@@ -151,6 +155,12 @@ Native behavior and limits:
   legacy path objects returned by `tmpdir`, `Config.rootdir`, and
   `Config.inifile` implement the commonly used `py.path.local` methods, not the
   full class.
+- `tmpdir.chmod(mode, rec=0)` accepts an integer mode, follows symbolic links
+  to their targets, and returns `None`. A truthy `rec` raises
+  `NotImplementedError` before permissions change. Filesystem failures raise
+  standard Python exceptions such as `FileNotFoundError`. Use
+  `--engine=pytest-native` for recursive chmod or code that catches `py.error`
+  classes.
 
 Native execution uses its own executor. Contexts for pytest and pluggy internals
 can therefore differ. When evaluating a suite, compare outcomes and coverage of

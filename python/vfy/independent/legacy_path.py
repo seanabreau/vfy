@@ -89,6 +89,14 @@ class LegacyPath:
     def isfile(self) -> bool:
         return self._path.is_file()
 
+    def chmod(self, mode: int, rec: int = 0) -> None:
+        """Change permissions on this path, following a symbolic link to its target."""
+        if not isinstance(mode, int):
+            raise TypeError(f"mode {mode!r} must be an integer")
+        if rec:
+            raise NotImplementedError("recursive legacy path chmod is unsupported")
+        self._path.chmod(mode)
+
     @property
     def dirname(self) -> str:
         return str(self._path.parent)

@@ -130,6 +130,7 @@ def _exports() -> dict[str, dict[str, object]]:
             "NotSetType": NotSetType,
         },
         "_pytest.compat": {"NOTSET": NOTSET, "NotSetType": NotSetType},
+        "_pytest.capture": {"CaptureFixture": native._pytest.NativeCaptureFixture},
         "_pytest.monkeypatch": {
             "MonkeyPatch": facade.MonkeyPatch,
             "NOTSET": NOTSET,
