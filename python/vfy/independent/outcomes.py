@@ -32,7 +32,7 @@ from .fixtures import (
     FixtureFunctionMarker,
     FuncFixtureInfo,
 )
-from .imports import AssertionImportHook
+from .imports import AssertionRewritingHook
 from .parameters import CallSpec2, Scope
 from .saferepr import saferepr
 from .subtests_provider import (
@@ -203,7 +203,7 @@ def _exports() -> dict[str, dict[str, object]]:
         },
         "_pytest._io": {"TerminalWriter": TerminalWriter, "get_terminal_width": get_terminal_width},
         "_pytest.assertion": {},
-        "_pytest.assertion.rewrite": {"AssertionRewritingHook": AssertionImportHook},
+        "_pytest.assertion.rewrite": {"AssertionRewritingHook": AssertionRewritingHook},
     }
 
 
