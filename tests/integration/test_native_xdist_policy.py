@@ -109,3 +109,34 @@ def test_registered_xdist_without_an_import_spec_keeps_running(tmp_path: Path) -
 
     completed.expect(0)
     assert "2 passed" in completed.stdout
+
+
+def test_early_protocol_hook_still_registered_after_removing_module_attribute(
+    tmp_path: Path,
+) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "conftest.py",
+        dedent("""\
+            import sys
+            from pathlib import Path
+            import pytest
+
+            @pytest.hookimpl(specname='pytest_runtest_protocol')
+            def pytest_observe_protocol(item):
+                Path('protocol-ran').touch()
+
+            def pytest_plugin_registered(plugin):
+                if plugin is sys.modules[__name__]:
+                    del plugin.pytest_observe_protocol
+            """),
+    )
+    project.write("test_body.py", "def test_body(): pass\n")
+
+    completed = project.run_vfy(
+        "test", "--engine=pytest-native", "--no-cov", "--numprocesses=2", "-q"
+    )
+
+    completed.expect(pytest.ExitCode.USAGE_ERROR)
+    assert "does not execute project pytest_runtest_protocol hooks" in completed.stderr
+    assert not (project.root / "protocol-ran").exists()

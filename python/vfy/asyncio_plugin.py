@@ -116,8 +116,8 @@ def pytest_plugin_registered(
             if builtin is not None and manager.is_registered(builtin)
             else _COMPAT_POLICY_FIXTURES
         )
-        if not manager.is_registered(fixtures):
-            manager.register(fixtures, str(id(fixtures)))
+        if manager.get_plugin(fixtures.__name__) is None:
+            manager.register(fixtures, fixtures.__name__)
 
 
 @pytest.hookimpl(trylast=True)
@@ -593,6 +593,7 @@ def _asyncio_loop_factory(request: pytest.FixtureRequest) -> LoopFactory | None:
 
 
 def _default_event_loop_policy() -> asyncio.AbstractEventLoopPolicy:
+    """Policy used by scoped runners, overridable for compatibility."""
     return _policy()
 
 
