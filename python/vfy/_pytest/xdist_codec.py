@@ -34,6 +34,12 @@ class _TransportGlobals(dict[str, object]):
         return self._codec if name == self._name else self._namespace[name]
 
 
+def _uses_gateway_source(function: FunctionType) -> bool:
+    origin = function.__code__.co_filename
+    expected = gateway_base.__file__
+    return origin == expected or Path(origin).resolve() == Path(expected).resolve()
+
+
 def install_decoder(node: WorkerController) -> None:
     """Keep upstream channel routing and callbacks while replacing their decoder."""
     if version("execnet") != "2.1.2":
@@ -46,8 +52,7 @@ def install_decoder(node: WorkerController) -> None:
         not isinstance(original, MethodType)
         or original.__func__ is not gateway_base.ChannelFactory._local_receive
         or original.__func__.__closure__ is not None
-        or Path(original.__func__.__code__.co_filename).resolve()
-        != Path(gateway_base.__file__).resolve()
+        or not _uses_gateway_source(original.__func__)
         or "loads_internal" not in original.__func__.__globals__
     ):
         return
@@ -58,8 +63,7 @@ def install_decoder(node: WorkerController) -> None:
     if (
         not isinstance(original_loads, FunctionType)
         or original_loads.__name__ != "loads_internal"
-        or Path(original_loads.__code__.co_filename).resolve()
-        != Path(gateway_base.__file__).resolve()
+        or not _uses_gateway_source(original_loads)
     ):
         return
     loads_code = original_loads.__code__
@@ -96,8 +100,7 @@ def install_decoder(node: WorkerController) -> None:
         or any(
             not isinstance(function, FunctionType)
             or function is not getattr(unserializer, function.__name__, None)
-            or Path(function.__code__.co_filename).resolve()
-            != Path(gateway_base.__file__).resolve()
+            or not _uses_gateway_source(function)
             for function in unserializer.num2func.values()
         )
     ):
@@ -108,8 +111,7 @@ def install_decoder(node: WorkerController) -> None:
         for name in ("__init__", "load", "_read_int4", "_read_byte_string", "_load_collection")
     )
     if any(
-        not isinstance(function, FunctionType)
-        or Path(function.__code__.co_filename).resolve() != Path(gateway_base.__file__).resolve()
+        not isinstance(function, FunctionType) or not _uses_gateway_source(function)
         for _name, function in helpers
     ):
         return
@@ -223,7 +225,7 @@ def install_encoder(config: Config) -> None:
         not isinstance(original, MethodType)
         or original.__func__ is not type(channel).send
         or original.__func__.__closure__ is not None
-        or Path(canonical.__code__.co_filename).resolve() != Path(gateway_base.__file__).resolve()
+        or not _uses_gateway_source(canonical)
         or original.__func__.__code__.co_code != canonical.__code__.co_code
         or original.__func__.__code__.co_names != canonical.__code__.co_names
         or original.__func__.__code__.co_consts != canonical.__code__.co_consts
