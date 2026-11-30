@@ -4,6 +4,7 @@ use super::compile::compile_suite;
 use super::execute::execute_native_session_output;
 use super::model::{CompileOptions, PytestCompatibilityPolicy, SuiteBindings};
 use super::report::is_control_error;
+use super::request::SetupStateGuard;
 use super::runtime::{Runtime, SharedRuntime};
 use super::teardown::teardown_all;
 use crate::UnsupportedFeatureError;
@@ -120,6 +121,7 @@ pub(super) struct NativeExecutionState {
     pub(super) vfy_results: Option<Py<PyAny>>,
     pub(super) pytest_reporter: Option<PytestReporter>,
     pub(super) pytest_protocol_reporter: Option<Py<PyAny>>,
+    pub(super) worker_setup_state: Option<SetupStateGuard>,
     pub(super) runtime: SharedRuntime,
     // Only empty capacity survives dispatch; Python owners are cleared outside the runtime lock.
     pub(super) owner_nodes_buffer: Option<HashMap<String, Py<PyAny>>>,
@@ -142,6 +144,14 @@ pub(super) struct NativeExecutionState {
     pub(super) capture: bool,
     pub(super) retain_success_output: bool,
     pub(super) retain_html_extras: bool,
+}
+
+impl NativeExecutionState {
+    fn restore_worker_setup_state(&mut self, py: Python<'_>) -> PyResult<()> {
+        self.worker_setup_state
+            .take()
+            .map_or(Ok(()), |mut setup_state| setup_state.restore(py))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -259,6 +269,25 @@ impl NativeExecutionSession {
             result: None,
             mode: ExecutionSessionMode::Protocol,
         })
+    }
+
+    fn install_worker_setup_state(&mut self, py: Python<'_>) -> PyResult<()> {
+        let (Some(state), ExecutionSessionMode::Protocol) = (&mut self.state, self.mode) else {
+            return Err(PyRuntimeError::new_err(
+                "native worker setup state requires an active pytest protocol session",
+            ));
+        };
+        if state.worker_setup_state.is_none() {
+            state.worker_setup_state = SetupStateGuard::install(py, &state.runtime)?;
+        }
+        Ok(())
+    }
+
+    fn restore_worker_setup_state(&mut self, py: Python<'_>) -> PyResult<()> {
+        if let Some(state) = &mut self.state {
+            state.restore_worker_setup_state(py)?;
+        }
+        Ok(())
     }
 
     #[staticmethod]
@@ -453,7 +482,10 @@ impl NativeExecutionSession {
         let state = self.state.as_mut().ok_or_else(|| {
             PyRuntimeError::new_err("native pytest execution session has already ended")
         })?;
-        let mut cleanup = execute_native_session(py, state, ExecutionSchedule::Finish, 0, 0, None)?;
+        let cleanup = execute_native_session(py, state, ExecutionSchedule::Finish, 0, 0, None);
+        let restored = state.restore_worker_setup_state(py);
+        let mut cleanup = cleanup?;
+        restored?;
         let warning_messages = cleanup.take_warning_messages();
         let state = self.state.take().ok_or_else(|| {
             PyRuntimeError::new_err("native pytest execution session disappeared during cleanup")
@@ -514,8 +546,11 @@ impl NativeExecutionSession {
 
 impl Drop for NativeExecutionSession {
     fn drop(&mut self) {
-        if let Some(state) = self.state.take() {
-            let _ = Python::try_attach(|py| teardown_all(py, &state.runtime));
+        if let Some(mut state) = self.state.take() {
+            let _ = Python::try_attach(|py| {
+                let _ = teardown_all(py, &state.runtime);
+                state.restore_worker_setup_state(py)
+            });
         }
     }
 }
@@ -693,6 +728,7 @@ fn prepare_native_execution(
         vfy_results: vfy_results.map(|value| value.clone().unbind()),
         pytest_reporter: None,
         pytest_protocol_reporter: None,
+        worker_setup_state: None,
         runtime,
         owner_nodes_buffer: Some(HashMap::new()),
         warning_service,

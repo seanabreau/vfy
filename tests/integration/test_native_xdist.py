@@ -1299,6 +1299,140 @@ def test_native_xdist_subtest_observer_tracks_live_worker_report_hooks(tmp_path:
     assert junit["native"] == junit["upstream"]
 
 
+@pytest.mark.parametrize("fail_finalizer", [False, True], ids=["cleanup", "cleanup-error"])
+def test_native_xdist_log_hooks_keep_live_fixture_owners(
+    tmp_path: Path, fail_finalizer: bool
+) -> None:
+    reports: dict[str, list[tuple[str, str | None]]] = {}
+    for route in ("upstream", "native"):
+        project = VfyProject(tmp_path / route)
+        project.write(
+            "conftest.py",
+            dedent("""\
+                import json
+                from pathlib import Path
+                import pytest
+
+                worker_session = None
+                original_setup_state = None
+                module_owner = None
+
+                def record(event, owner, phase):
+                    worker = owner.config.workerinput['workerid']
+                    with Path(f'{worker}.jsonl').open('a') as stream:
+                        stream.write(json.dumps([event, type(owner).__name__, phase]) + '\\n')
+
+                @pytest.hookimpl(trylast=True)
+                def pytest_sessionstart(session):
+                    global worker_session, original_setup_state
+                    if hasattr(session.config, 'workerinput'):
+                        worker_session = session
+                        original_setup_state = session._setupstate
+
+                def pytest_sessionfinish(session):
+                    if worker_session is not None:
+                        assert session._setupstate is original_setup_state
+                        record('restored', session, 'sessionfinish')
+
+                @pytest.fixture(scope='module', autouse=True)
+                def resource(request):
+                    global module_owner
+                    module_owner = request.node
+                    record('setup', module_owner, 'fixture')
+                    yield
+                    record('finalized', module_owner, 'fixture')
+
+                def register(owner, phase):
+                    def finalize():
+                        record('finalized', owner, phase)
+                        if phase == 'second-start' and Path('fail-finalizer').exists():
+                            raise RuntimeError('module logstart finalizer failed')
+                    owner.addfinalizer(finalize)
+                    record('registered', owner, phase)
+
+                def pytest_runtest_logfinish(nodeid, location):
+                    if worker_session is not None and nodeid.endswith('::test_first'):
+                        register(worker_session, 'first-finish')
+
+                def pytest_runtest_logstart(nodeid, location):
+                    if worker_session is None:
+                        return
+                    if nodeid.endswith('::test_first'):
+                        with pytest.raises(AssertionError):
+                            worker_session.addfinalizer(lambda: pytest.fail('inactive owner ran'))
+                        record('rejected', worker_session, 'first-start')
+                    elif nodeid.endswith('::test_second'):
+                        register(module_owner, 'second-start')
+                """),
+        )
+        project.write(
+            "test_boundary.py",
+            dedent("""\
+                import pytest
+
+                def test_first(): pass
+
+                def test_second():
+                    assert pytest.main([
+                        'inner/test_inner.py', '--confcutdir=inner', '-p', 'no:xdist', '-q'
+                    ]) == 0
+                """),
+        )
+        project.write(
+            "inner/test_inner.py",
+            "from pathlib import Path\n"
+            "def test_inner(request):\n"
+            "    request.node.addfinalizer(lambda: Path('nested-finalized').touch())\n",
+        )
+        if fail_finalizer:
+            project.write("fail-finalizer", "")
+        result = _run(
+            project,
+            route,
+            "--numprocesses=2",
+            "--dist=loadfile",
+            "--junitxml=results.xml",
+            "-q",
+            "test_boundary.py",
+        )
+        result.expect(int(fail_finalizer))
+        assert (project.root / "nested-finalized").is_file()
+        observations = [
+            [json.loads(line) for line in path.read_text().splitlines()]
+            for path in sorted(project.root.glob("gw*.jsonl"))
+        ]
+        assert sorted(observations, key=len) == [
+            [["restored", "Session", "sessionfinish"]],
+            [
+                ["rejected", "Session", "first-start"],
+                ["setup", "Module", "fixture"],
+                ["registered", "Session", "first-finish"],
+                ["registered", "Module", "second-start"],
+                ["finalized", "Module", "second-start"],
+                ["finalized", "Module", "fixture"],
+                ["finalized", "Session", "first-finish"],
+                ["restored", "Session", "sessionfinish"],
+            ],
+        ]
+        reports[route] = [
+            (name, dict(attributes).get("message"))
+            for name, _, children in _junit_cases(project)
+            for tag, attributes, _ in children
+            if tag == "error"
+        ]
+    assert reports["native"] == reports["upstream"]
+    assert reports["upstream"] == (
+        [
+            (
+                "test_second",
+                'failed on teardown with "RuntimeError: module logstart finalizer failed"',
+            )
+        ]
+        if fail_finalizer
+        else []
+    )
+
+
 def test_native_xdist_late_session_finalizer_warnings_keep_configuration_attribution(
     tmp_path: Path,
 ) -> None:
