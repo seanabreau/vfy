@@ -73,7 +73,8 @@ def test_port_fixtures_match_upstream_in_workers(tmp_path: Path) -> None:
         if engine == "stock":
             assert workers == {"gw0", "gw1"}
         else:
-            assert workers and workers <= {"gw0", "gw1"}
+            assert workers
+            assert workers <= {"gw0", "gw1"}
 
 
 def test_skipped_parameter_does_not_add_a_runner_to_other_parameters(tmp_path: Path) -> None:
