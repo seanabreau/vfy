@@ -741,8 +741,9 @@ impl WarningSettings {
 }
 
 #[derive(Clone, Copy)]
-enum WarningRecording {
+enum WarningRecording<'a, 'py> {
     Capture,
+    Configuration(&'a Bound<'py, PyAny>),
     Publish,
 }
 
@@ -764,26 +765,43 @@ impl WarningScope {
         Self::start_recording(py, settings, None, WarningRecording::Publish)
     }
 
-    fn start_recording(
-        py: Python<'_>,
+    pub(super) fn configuration<'py>(
+        py: Python<'py>,
+        settings: &WarningSettings,
+        category: &Bound<'py, PyAny>,
+    ) -> PyResult<Self> {
+        Self::start_recording(
+            py,
+            settings,
+            None,
+            WarningRecording::Configuration(category),
+        )
+    }
+
+    fn start_recording<'py>(
+        py: Python<'py>,
         settings: &WarningSettings,
         item: Option<&Bound<'_, PyAny>>,
-        recording: WarningRecording,
+        recording: WarningRecording<'_, 'py>,
     ) -> PyResult<Self> {
         let warnings = Module::Warnings.get(py)?;
         let kwargs = PyDict::new(py);
-        kwargs.set_item("record", matches!(recording, WarningRecording::Capture))?;
+        let record = !matches!(recording, WarningRecording::Publish);
+        kwargs.set_item("record", record)?;
         let context = warnings.call_method("catch_warnings", (), Some(&kwargs))?;
         let messages = context.call_method0("__enter__")?;
-        let messages = match recording {
-            WarningRecording::Capture => Some(messages.cast_into::<PyList>()?.unbind()),
-            WarningRecording::Publish => None,
+        let messages = if record {
+            Some(messages.cast_into::<PyList>()?.unbind())
+        } else {
+            None
         };
         let scope = Self {
             context: Some(context.unbind()),
             messages,
         };
-        if !Module::Sys.get(py)?.getattr("warnoptions")?.is_truthy()? {
+        if let WarningRecording::Configuration(category) = recording {
+            warnings.call_method1("simplefilter", ("always", category))?;
+        } else if !Module::Sys.get(py)?.getattr("warnoptions")?.is_truthy()? {
             let builtins = Module::Builtins.get(py)?;
             for name in ["DeprecationWarning", "PendingDeprecationWarning"] {
                 let kwargs = PyDict::new(py);
@@ -823,6 +841,16 @@ impl WarningScope {
             }
         }
         Ok(scope)
+    }
+
+    /// Return the config-time record after restoring the caller's warning filters.
+    pub(super) fn finish_configuration(mut self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        let recorded = match self.messages.as_ref().map(|messages| messages.bind(py)) {
+            Some(messages) if !messages.is_empty() => Some(messages.get_item(0)?.unbind()),
+            _ => None,
+        };
+        self.close(py)?;
+        Ok(recorded)
     }
 
     /// Dispatch original warning objects while their enclosing catch scope is live.
