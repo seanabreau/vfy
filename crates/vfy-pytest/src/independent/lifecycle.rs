@@ -102,10 +102,13 @@ impl Context {
         if constructed && let Some(options) = options {
             options.set_item("_arguments", projection.get_item("effective_args")?)?;
         }
-        let parser = protocol.getattr("Parser")?.call1((options
-            .map(|options| options.get_item("_parser"))
-            .transpose()?
-            .flatten(),))?;
+        let parser = protocol.getattr("Parser")?.call_method1(
+            "_for_session",
+            (options
+                .map(|options| options.get_item("_parser"))
+                .transpose()?
+                .flatten(),),
+        )?;
         let ini = parser.getattr("_ini")?;
         let values = Self::parser_option_values(&parser, options)?;
         let config = protocol.getattr("Config")?.call1((
@@ -270,7 +273,7 @@ impl Context {
         let parsed = self
             .parser
             .bind(py)
-            .call_method1("parse", (&arguments, final_parse))
+            .call_method1("_parse_session_options", (&arguments, final_parse))
             .map_err(|error| {
                 if error.is_instance_of::<pyo3::exceptions::PySystemExit>(py) {
                     crate::IndependentUsageError::new_err("invalid command line arguments")

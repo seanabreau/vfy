@@ -76,6 +76,7 @@ assert sys.modules['_pytest'] is previous
     source = """import importlib.util
 from pathlib import Path
 import pytest
+from _pytest.capture import CaptureFixture
 
 def test_public_package():
     path = Path(pytest.__file__)
@@ -83,13 +84,40 @@ def test_public_package():
     assert (path.name, path.parent.name) == ('__init__.py', 'pytest')
     assert importlib.util.find_spec('pytest').origin == str(path)
     assert importlib.util.find_spec('pytest').has_location
+
+def test_capture_annotation(capsys: CaptureFixture[str]):
+    assert type(capsys) is CaptureFixture is pytest.CaptureFixture
 """
     for name in ("a", "b"):
         project.write(f"test_{name}.py", source)
     oracle = project.run_pytest(load_xdist=False)
     oracle.expect(0)
-    actual = project.run_vfy("test", "--engine=native", "--no-cov", "--workers=2")
+    actual = project.run_vfy(
+        "test", "--engine=native", "--no-cov", "--workers=2", "--native-result-json=result.json"
+    )
     actual.expect(0)
+    result = json.loads((tmp_path / "result.json").read_text())
+    assert result["execution_topology"]["active_workers"] == 2
+
+
+def test_capture_alias_keeps_other_private_imports_unavailable(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_capture.py",
+        """import pytest
+from _pytest.capture import CaptureFixture
+
+def test_alias_scope():
+    assert CaptureFixture is pytest.CaptureFixture
+    with pytest.raises(ImportError, match='CaptureManager'):
+        from _pytest.capture import CaptureManager
+    with pytest.raises(ImportError, match='MultiCapture'):
+        from _pytest.capture import MultiCapture
+    with pytest.raises(ModuleNotFoundError, match='_pytest.runner'):
+        import _pytest.runner
+""",
+    )
+    project.run_vfy("test", "--engine=native", "--no-cov").expect(0)
 
 
 def test_worker_imports_recover_after_compile_failure_with_optional_cache(tmp_path: Path) -> None:

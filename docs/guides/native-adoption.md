@@ -51,6 +51,11 @@ effects, failure messages, and teardown. Reduce differences to a small case and
 check [Compatibility](../about/compatibility.md). For coverage, reports, workers,
 and the edit loop, use [Run tests with vfy](run-tests.md).
 
+If collection fails on a private `_pytest` import, look for a public pytest
+equivalent. For example, annotate capture fixtures with `pytest.CaptureFixture`.
+When collection needs a private import, try `--engine=pytest-native` and
+compare the full run with pytest.
+
 Check plug-in behavior with a test that needs it. The `native` and `pytest-native` engines admit different plug-ins, so run `vfy diagnostics --collect` and the
 comparison with the **same** engine. Pass `--engine=pytest-native` to check pytest collection with vfy execution.
 For example, supported Hypothesis releases
@@ -97,6 +102,14 @@ requests. vfy's adapters stand in for pytest-cov and pytest-asyncio. A loaded
 plug-in that implements a hook the engine does not run stops the session with a
 usage error that names the hook and the plug-in; block it with `-p no:NAME` or
 keep pytest as the runner, as shown above.
+
+pytest-enabler 3.4.0 can append options during native startup and reparse the
+known arguments. Put coverage source options on the command line or in
+pytest's `addopts`. An enabler option appended after vfy starts coverage can
+select a report, but the active collector keeps its original source filter.
+With `--no-cov`, pytest-enabler can still call the installed pytest-cov
+startup hook directly. That hook can emit its coverage-disabled warning, and
+measurement stays off.
 
 With `--engine=pytest-native`, vfy disables general plug-in autoloading and
 loads its supported adapters. It also loads an installed plug-in when a static
