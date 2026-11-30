@@ -165,31 +165,27 @@ fn baseline_coverage_round_trip_preserves_lines() {
 }
 
 #[test]
-fn baseline_coverage_size_uses_the_compact_numeric_array_lower_bound() {
-    let bundle: BaselineBundle = serde_json::from_value(serde_json::json!({
-        "version": 1,
-        "commit": "a".repeat(40),
-        "fingerprint": "fixture",
-        "source_digests": {},
-        "source_roots": [],
-        "collected": [],
-        "history": {"tests": {}},
-        "import_graph": {"files": {}, "reverse": {}, "complete": true},
-        "coverage": [0, 1, 9],
-        "coverage_digest": "fixture",
-    }))
-    .expect("version-1 fixture");
-    let serialized = serde_json::to_value(&bundle).expect("serialized bundle");
-    assert_eq!(serialized["coverage"], serde_json::json!([0, 1, 9]));
-    let array = serde_json::to_vec(&serialized["coverage"]).expect("compact numeric array");
-    let limit = u64::try_from(array.len()).expect("array length");
-    bundle
-        .validate_coverage_size(limit)
-        .expect("numeric array fits its lower bound exactly");
-    let error = bundle
-        .validate_coverage_size(limit - 1)
-        .expect_err("numeric array alone exceeds the limit");
+fn bounded_json_write_keeps_the_destination_when_the_artifact_exceeds_the_limit() {
+    let directory = tempfile::tempdir().expect("temporary artifact directory");
+    let destination = directory.path().join("artifact.json");
+    let value = serde_json::json!({"coverage": [0, 1, 9]});
+    let expected = serde_json::to_vec_pretty(&value).expect("pretty JSON");
+    let size = u64::try_from(expected.len()).expect("artifact size");
+    std::fs::write(&destination, "previous").expect("previous artifact");
+
+    let error = write_json_bounded(&destination, &value, size - 1)
+        .expect_err("artifact one byte over the limit");
     assert_eq!(error.to_string(), "CI selection: artifact exceeds 128 MiB");
+    assert_eq!(
+        std::fs::read_to_string(&destination).expect("previous artifact"),
+        "previous"
+    );
+
+    write_json_bounded(&destination, &value, size).expect("artifact at the limit");
+    assert_eq!(
+        std::fs::read(&destination).expect("written artifact"),
+        expected
+    );
 }
 
 fn scoped_request(directory: &Path) -> std::path::PathBuf {
