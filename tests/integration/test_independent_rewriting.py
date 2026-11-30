@@ -83,3 +83,52 @@ def test_registered_helpers_are_rewritten_without_warnings(tmp_path: Path) -> No
         assert result.stderr == ""
         assert "assert 1 == 2" in result.stdout
         assert "PytestAssertRewriteWarning" not in result.stdout
+
+
+def test_explicit_assertion_loader_rewrites_generated_source(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_generated.py",
+        r"""from importlib.util import module_from_spec, spec_from_file_location
+import json
+from pathlib import Path
+import sys
+
+import pytest
+from _pytest.assertion.rewrite import AssertionRewritingHook
+
+
+def test_explicit_loader(tmp_path, request):
+    source = tmp_path / 'generated_module.py'
+    source.write_text("def check(value):\n    assert value == 2, 'generated failure'\n")
+    loader = AssertionRewritingHook(config=request.config)
+    assert loader.config is request.config
+    name = 'generated_module'
+    loader.mark_rewrite(name)
+    spec = spec_from_file_location(name, source, loader=loader)
+    module = module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+        pytest.register_assert_rewrite(name)
+        module.check(2)
+        with pytest.raises(AssertionError) as info:
+            module.check(1)
+        Path('generated-result.json').write_text(json.dumps(str(info.value)))
+        module.check(1)
+    finally:
+        del sys.modules[name]
+""",
+    )
+    observations = []
+    for engine in ("stock", "native"):
+        result = project.run_engine(engine, "-q", "test_generated.py")
+        result.expect(1)
+        assert "AssertionError: generated failure" in result.stdout
+        assert "assert 1 == 2" in result.stdout
+        assert "PytestAssertRewriteWarning" not in result.stdout
+        assert result.stderr == ""
+        observed = tmp_path / "generated-result.json"
+        observations.append(json.loads(observed.read_text()))
+        observed.unlink()
+    assert observations == ["generated failure\nassert 1 == 2"] * 2
