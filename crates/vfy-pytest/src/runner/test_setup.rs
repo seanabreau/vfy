@@ -488,13 +488,11 @@ fn setup_failure_case(
     phase.set_exception(exception);
     phase.set_log(failure.log);
     phase.set_terminal_lead(terminal_lead);
-    let mut phases = Vec::with_capacity(2);
-    phases.push(phase);
     Ok(FailedSetup {
         case: CaseResult::new(
             plan.nodeid.clone(),
             failure.started.elapsed().as_secs_f64() * 1_000.0,
-            phases,
+            [phase],
         ),
         timing: failure.setup_timing,
         representation,
