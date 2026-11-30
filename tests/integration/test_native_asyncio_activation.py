@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from textwrap import dedent
 
 import pytest
 
@@ -27,6 +28,126 @@ def test_builtin_asyncio_does_not_add_scope_warnings_to_synchronous_tests(tmp_pa
         )
         assert result.returncode == 0, result.stdout + result.stderr
         assert (project.root / "ran.txt").exists()
+
+
+@pytest.mark.parametrize("activation", ["built-in", "blocked", "upstream", "explicit"])
+def test_xdist_sync_workers_only_autouse_policy_for_asyncio_compatibility(
+    tmp_path: Path, activation: str
+) -> None:
+    pytest.importorskip("xdist")
+    if activation in {"blocked", "upstream"}:
+        pytest.importorskip("pytest_asyncio")
+    for engine in ("stock", "pytest-native"):
+        project = VfyProject(tmp_path / engine)
+        project.write(
+            "test_sync.py",
+            dedent("""\
+                from pathlib import Path
+                import pytest
+
+                def record(worker, parameter, event):
+                    with Path(f'{worker}-{parameter}.log').open('a') as output:
+                        print(event, file=output)
+
+                @pytest.fixture(scope='session', params=['one', 'two'])
+                def event_loop_policy(worker_id, request):
+                    record(worker_id, request.param, 'setup')
+                    yield request.param
+                    record(worker_id, request.param, 'teardown')
+
+                def test_sync(worker_id, request):
+                    parameter = 'unused'
+                    if 'event_loop_policy' in request.fixturenames:
+                        parameter = request.getfixturevalue('event_loop_policy')
+                    record(worker_id, parameter, 'test')
+                """),
+        )
+        arguments = ["-q", "--numprocesses=2", "--dist=each", "-p", "xdist"]
+        if activation == "blocked":
+            arguments.extend(["-p", "no:asyncio"])
+        elif activation == "explicit":
+            arguments.extend(["-p", "vfy.asyncio_plugin"])
+        environment = (
+            {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": None}
+            if activation in {"blocked", "upstream"}
+            else None
+        )
+        result = (
+            project.run_pytest(*arguments, load_xdist=False, env=environment)
+            if engine == "stock"
+            else project.run_vfy(
+                "test", "--engine=pytest-native", "--no-cov", *arguments, env=environment
+            )
+        )
+        result.expect(0)
+        autouse = activation in {"upstream", "explicit"}
+        expected = {
+            f"{worker}-{parameter}.log": ["setup", "test", "teardown"] if autouse else ["test"]
+            for worker in ("gw0", "gw1")
+            for parameter in (("one", "two") if autouse else ("unused",))
+        }
+        assert {
+            path.name: path.read_text().splitlines() for path in project.root.glob("gw*.log")
+        } == expected
+
+
+def test_xdist_builtin_asyncio_uses_and_finalizes_the_policy_override(tmp_path: Path) -> None:
+    pytest.importorskip("xdist")
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_async.py",
+        dedent("""\
+            import asyncio
+            from pathlib import Path
+            import pytest
+
+            loops = []
+
+            @pytest.fixture(scope='session')
+            def event_loop_policy(worker_id):
+                class Policy(asyncio.DefaultEventLoopPolicy):
+                    def new_event_loop(self):
+                        loop = super().new_event_loop()
+                        loops.append(loop)
+                        return loop
+
+                yield Policy()
+                assert len(loops) == 1 and loops[0].is_closed()
+                Path(f'{worker_id}-closed').touch()
+
+            @pytest.mark.asyncio
+            async def test_uses_policy():
+                assert asyncio.get_running_loop() is loops[0]
+            """),
+    )
+    result = project.run_vfy(
+        "test", "--engine=pytest-native", "--no-cov", "--numprocesses=2", "--dist=each", "-q"
+    )
+    result.expect(0)
+    assert {path.name for path in project.root.glob("gw*-closed")} == {"gw0-closed", "gw1-closed"}
+
+
+def test_reexported_policy_remains_a_pytest_fixture(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write("conftest.py", "from vfy.asyncio_plugin import event_loop_policy\n")
+    project.write(
+        "test_policy.py",
+        dedent("""\
+            import pytest
+
+            def test_reexported_policy(request):
+                from vfy.asyncio_plugin import event_loop_policy
+
+                assert 'event_loop_policy' in request.fixturenames
+                assert request.getfixturevalue('event_loop_policy') is not None
+                with pytest.raises(
+                    pytest.fail.Exception, match='Fixture "event_loop_policy" called directly'
+                ):
+                    event_loop_policy()
+            """),
+    )
+    result = project.run_vfy("test", "--engine=pytest-native", "--no-cov", "-q")
+    result.expect(0)
 
 
 @pytest.mark.parametrize("location", ["argument", "environment"])
