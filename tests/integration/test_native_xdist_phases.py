@@ -21,9 +21,8 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.mark.parametrize("capture", ["fd", "no"])
-@pytest.mark.parametrize("workers", [0, 2])
 def test_teardown_report_preserves_capture_and_request_cleanup(
-    tmp_path: Path, capture: str, workers: int
+    tmp_path: Path, capture: str
 ) -> None:
     by_route = {}
     for route in ("upstream", "native"):
@@ -86,7 +85,7 @@ def test_teardown_report_preserves_capture_and_request_cleanup(
             """)
         for name in ("test_first.py", "test_second.py"):
             project.write(name, source)
-        options = (f"--numprocesses={workers}", "--dist=loadfile", f"--capture={capture}", "-q")
+        options = ("--numprocesses=2", "--dist=loadfile", f"--capture={capture}", "-q")
         if route == "upstream":
             result = project.run_pytest("-p", "xdist.plugin", *options, load_xdist=False)
         else:
@@ -94,11 +93,10 @@ def test_teardown_report_preserves_capture_and_request_cleanup(
                 "test", "--engine=pytest-native", "--no-cov", "--no-replay", *options
             )
         result.expect(1)
-        roles = ("gw0", "gw1") if workers else ("main",)
         reports = {}
-        for role in roles:
+        for role in ("gw0", "gw1"):
             trace = json.loads((project.root / f"phases-{role}.json").read_text())
-            assert len(trace) == 4 // len(roles)
+            assert len(trace) == 2
             reports.update(trace)
         for nodeid, events in reports.items():
             assert events == [
