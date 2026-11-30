@@ -70,9 +70,11 @@ Independent assertion rewriting generates vfy-specific bytecode and temporary
 names. Tools that identify pytest rewriting by inspecting its private bytecode
 names may not recognize it. The independent `pytest` module has a public package
 file and standard import metadata for consumers that inspect its origin.
+
 With `consider_namespace_packages = true`, the independent engine checks
 whether a qualified package name resolves to the file being collected. This
 applies to test modules, module doctests, and `conftest.py` imports.
+
 The `native` and `pytest-native` engines drive test execution from Rust; Python stack inspection therefore does not find pytest execution frames
 that would be present with `--engine=pytest`. For example, a stack-based ignore
 rule for `_pytest` may behave differently. Use `--engine=pytest` when a tool
