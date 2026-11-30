@@ -143,6 +143,13 @@ Native behavior and limits:
 - During the test protocol, the independent engine calls
   `pytest_assertrepr_compare` implementations visible to the current test and
   uses the first non-empty answer before its own rules.
+- On Linux and macOS, `tmpdir.mksymlinkto(value, absolute=1)` passes the target's
+  text to the OS, including relative strings and paths to missing targets.
+  `absolute=0` computes the relative link text using pytest's lexical rules
+  and raises `TypeError` for targets outside the legacy path API. The method
+  returns `None` and raises standard filesystem exceptions such as
+  `FileExistsError` and `FileNotFoundError`.
+  To catch `py.error` exceptions, use `--engine=pytest-native`.
 - `Config.inicfg` is a read-only mapping of the configuration file's values and
   raises pytest's deprecation warning; assigning to it is not supported. The
   legacy path objects returned by `tmpdir`, `Config.rootdir`, and
