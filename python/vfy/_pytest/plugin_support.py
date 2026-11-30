@@ -139,8 +139,8 @@ def installed_pytest_entry_points(
     """Describe the distributions used for this invocation's admission decisions."""
     records = set()
     for distribution, entries in plugins:
-        name = distribution.metadata["Name"]
-        version = distribution.version
+        metadata = distribution.metadata
+        name, version = metadata["Name"], metadata["Version"]
         records.update((entry.name, entry.value, name, version) for entry in entries)
     return sorted(records)
 
@@ -188,9 +188,10 @@ def _module_source(name: str) -> str | None:
 
 
 def _reviewed_randomly_distribution(distribution: Distribution) -> bool:
+    metadata = distribution.metadata
     return (
-        distribution.metadata["Name"].lower() == "pytest-randomly"
-        and pytest_plugin_version_supported("randomly", distribution.version)
+        metadata["Name"].lower() == "pytest-randomly"
+        and pytest_plugin_version_supported("randomly", metadata["Version"])
         and [
             (entry.name, entry.value)
             for entry in distribution.entry_points
@@ -286,11 +287,19 @@ def native_compatible_entry_points(
     return frozenset(admitted)
 
 
-def trusted_native_compatible_plugin(plugin: object, admitted: frozenset[tuple[str, str]]) -> bool:
-    """Recognize an admitted installed plug-in module after pytest loads it."""
-    if isinstance(plugin, ModuleType) and plugin.__name__ == "pytest_randomly":
+def trusted_native_compatible_plugin(plugin: ModuleType, distribution_name: str) -> bool:
+    """Check admission using the loaded plug-in's installed distribution."""
+    if plugin.__name__ == "pytest_randomly":
         return trusted_native_randomly_plugin(plugin, plugin.__name__)
-    return isinstance(plugin, ModuleType) and plugin.__name__ in {module for _, module in admitted}
+    installed = installed_plugin_distribution(distribution_name)
+    if installed is None:
+        return False
+    entries = [
+        entry
+        for entry in installed.entry_points
+        if entry.group == "pytest11" and entry.value == plugin.__name__
+    ]
+    return bool(native_compatible_entry_points([(installed, entries)]))
 
 
 def native_compatible_plugin_names(admitted: frozenset[tuple[str, str]]) -> frozenset[str]:

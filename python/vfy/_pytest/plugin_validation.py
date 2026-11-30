@@ -307,42 +307,63 @@ def _validate_randomly_phase_hook(
     return True
 
 
-def _validate_plugin_before_registration(
-    plugin: object, plugin_name: str, manager: PytestPluginManager
-) -> None:
-    """Check every external hook before Pluggy can install or replay one."""
+def _trusted_native_adapter(plugin: object, plugin_name: str, manager: PytestPluginManager) -> bool:
     module = plugin.__name__ if isinstance(plugin, ModuleType) else type(plugin).__module__
     if module == "_pytest.cacheprovider":
         raise UnsupportedExtensionError(
             "native pytest uses its Rust cache service; the stock cacheprovider cannot be enabled"
         )
     if module.startswith("_pytest.") or module in _NATIVE_ADAPTER_MODULES:
-        return
-    if any(
-        (
-            _trusted_worker_completion_recorder(plugin),
-            _trusted_vfy_mutation_plugin(plugin, plugin_name),
-        )
+        return True
+    if _trusted_worker_completion_recorder(plugin) or _trusted_vfy_mutation_plugin(
+        plugin, plugin_name
     ):
-        return
+        return True
     if isinstance(plugin, ModuleType) and _trusted_vfy_asyncio_plugin(plugin, plugin_name):
-        return
+        return True
     if _trusted_execution_probe(plugin, plugin_name):
-        return
+        return True
     if _trusted_execution_recorder(plugin, plugin_name):
-        return
+        return True
     if _vfy_bridge_plugin(plugin, plugin_name, manager) or (
         type(plugin) is XdistCacheReporter and plugin_name == "_vfy_native_xdist_cache_reporter"
     ):
-        return
+        return True
     # The native lifecycle drives pytest-timeout's protocol and call wrappers;
     # pytest runs its options, configuration, report header, and timer hooks.
-    if (
+    return (
         _validated_xdist_plugin(plugin, plugin_name)
         or _validated_platformdirs_plugin(plugin, plugin_name, manager)
         or _validated_pytest_timeout_plugin(plugin, plugin_name)
         or trusted_pytest_benchmark_plugin(plugin, plugin_name)
-    ):
+    )
+
+
+def _validate_xdist_protocol_hooks(config: Config) -> None:
+    """Apply parsed xdist options to protocol hooks registered before configuration."""
+    if is_serial_xdist(config):
+        return
+    manager = config.pluginmanager
+    # A registration notification can change the attributes of its plug-in.
+    for hook in manager.hook.pytest_runtest_protocol.get_hookimpls():
+        if _trusted_native_adapter(hook.plugin, hook.plugin_name, manager):
+            continue
+        origin = (
+            "project"
+            if isinstance(hook.plugin, ModuleType)
+            and (getattr(hook.plugin, "__file__", "") or "").endswith("conftest.py")
+            else f"third-party plugin {hook.plugin_name!r}"
+        )
+        _validate_protocol_execution_scope(
+            "pytest_runtest_protocol", native_xdist=True, origin=origin
+        )
+
+
+def _validate_plugin_before_registration(
+    plugin: object, plugin_name: str, manager: PytestPluginManager
+) -> None:
+    """Check every external hook before Pluggy can install or replay one."""
+    if _trusted_native_adapter(plugin, plugin_name, manager):
         return
     if isinstance(plugin, ModuleType) and (getattr(plugin, "__file__", "") or "").endswith(
         "conftest.py"
@@ -437,14 +458,11 @@ def _validated_xdist_plugin(plugin: object, plugin_name: str) -> bool:
 
 
 def _trusted_vfy_asyncio_plugin(plugin: ModuleType, plugin_name: str) -> bool:
+    if plugin_name != _VFY_ASYNCIO_PLUGIN_MODULE or plugin.__name__ != _VFY_ASYNCIO_PLUGIN_MODULE:
+        return False
     origin = getattr(plugin, "__file__", None)
     expected = Path(__file__).resolve().parents[1] / "asyncio_plugin.py"
-    return (
-        plugin_name == _VFY_ASYNCIO_PLUGIN_MODULE
-        and plugin.__name__ == _VFY_ASYNCIO_PLUGIN_MODULE
-        and isinstance(origin, str)
-        and Path(origin).resolve() == expected
-    )
+    return isinstance(origin, str) and Path(origin).resolve() == expected
 
 
 def _trusted_vfy_mutation_plugin(plugin: object, plugin_name: str) -> bool:
