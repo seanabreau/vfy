@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NoReturn
 
 from vfy._cli_arguments import escape_arguments, is_test_command, restore_record
 from vfy.command_config import prepare_command
@@ -38,16 +38,20 @@ def _native_arguments(argv: Sequence[str]) -> dict[str, object]:
         return restore_record(parse_test_cli(escaped), marker)
 
 
-def _render_help_or_error(argv: Sequence[str], error: ValueError | None = None) -> None:
-    from vfy.cli_parser import (  # noqa: PLC0415 - only help and usage diagnostics need it
+def _render_help(argv: Sequence[str]) -> None:
+    from vfy.cli_parser import _build_test_parser  # noqa: PLC0415 - only help needs the parser
+
+    _build_test_parser().parse_known_args(_render_arguments(argv))
+
+
+def _reject_arguments(argv: Sequence[str], error: ValueError) -> NoReturn:
+    from vfy.cli_parser import (  # noqa: PLC0415 - only usage diagnostics need the parser
         _add_test_options,
         _build_test_parser,
     )
 
     parser = _build_test_parser()
     parsed, _ = parser.parse_known_args(_render_arguments(argv))
-    if error is None:
-        return
     if parsed.pytest_args:
         tail_parser = argparse.ArgumentParser(prog="vfy test", add_help=False, allow_abbrev=False)
         _add_test_options(tail_parser)
@@ -59,12 +63,11 @@ def parse(argv: Sequence[str]) -> argparse.Namespace:
     if "--" in argv:
         raise VfyError("vfy test accepts pytest options directly; remove the `--` separator")
     if "--help" in argv or "-h" in argv:
-        _render_help_or_error(argv)
+        _render_help(argv)
     try:
         values = _native_arguments(argv)
     except ValueError as error:
-        _render_help_or_error(argv, error)
-        raise  # parser.error exits.
+        _reject_arguments(argv, error)
     return argparse.Namespace(**values)
 
 

@@ -223,11 +223,11 @@ def prepare_worker(config: pytest.Config) -> None:
                 )
             if os.environ.get("VFY_WORKER_COLLECTION") == "1":
                 raise pytest.UsageError("collected fork workers require controller collection")
-        reason = _serial_logging_reason(config)
-        if workers not in {"1", "auto", "logical"} and reason is not None:
-            # Validate before pytest's logging plug-in opens the shared file.
-            raise pytest.UsageError(f"native pytest requires --workers=1 with {reason}")
         if workers not in {"1", "auto", "logical"}:
+            reason = _serial_logging_reason(config)
+            if reason is not None:
+                # Validate before pytest's logging plug-in opens the shared file.
+                raise pytest.UsageError(f"native pytest requires --workers=1 with {reason}")
             implementation = next(
                 (
                     hook
