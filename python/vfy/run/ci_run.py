@@ -250,11 +250,14 @@ def _run_ci_test_once(
             collected=plan.all_tests,
         )
         if evidence_complete and args.export_baseline and completed == 0:
+            has_fresh_coverage = fresh is not None
+            # The native exporter reads the persisted coverage again.
+            del fresh
             _export_ci_baseline(
                 args,
                 invocation,
                 evidence,
-                fresh=fresh,
+                has_fresh_coverage=has_fresh_coverage,
                 collection_path=collection_path,
                 fingerprint=portable_fingerprint,
             )

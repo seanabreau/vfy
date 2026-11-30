@@ -3,11 +3,11 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{CoverageData, Partitions};
+use super::{Context, CoverageData, Partitions};
 use crate::evidence::{SparseArcs, SparseLines};
 fn merge_partitions<T>(
     target: &mut Partitions<T>,
-    incoming: Partitions<T>,
+    incoming: impl IntoIterator<Item = (String, BTreeMap<Context, T>)>,
     union: impl Fn(&mut T, &T),
 ) {
     for (path, contexts) in incoming {
@@ -236,18 +236,20 @@ impl CoverageData {
             }
             remapped.tracers.insert(target, tracer);
         }
-        for (path, contexts) in self.lines {
-            let target = remapped.lines.entry(mapped[&path].clone()).or_default();
-            for (context, lines) in contexts {
-                target.entry(context).or_default().extend_set(&lines);
-            }
-        }
-        for (path, contexts) in self.arcs {
-            let target = remapped.arcs.entry(mapped[&path].clone()).or_default();
-            for (context, arcs) in contexts {
-                target.entry(context).or_default().extend_set(&arcs);
-            }
-        }
+        merge_partitions(
+            &mut remapped.lines,
+            self.lines
+                .into_iter()
+                .map(|(path, contexts)| (mapped[&path].clone(), contexts)),
+            SparseLines::extend_set,
+        );
+        merge_partitions(
+            &mut remapped.arcs,
+            self.arcs
+                .into_iter()
+                .map(|(path, contexts)| (mapped[&path].clone(), contexts)),
+            SparseArcs::extend_set,
+        );
         remapped.semantic = self
             .semantic
             .remap_paths(mapped)
