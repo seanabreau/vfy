@@ -18,6 +18,16 @@ if TYPE_CHECKING:
     from .native import ReportRow
 
 
+def _coverage_command(args: argparse.Namespace, report_config: ReportConfig, config: Config) -> int:
+    if args.command == "run":
+        return _run_python(args)
+    if args.command == "check":
+        return _semantic_check(args, config)
+    if args.command in {"erase", "combine", "debug"}:
+        return _data_command(args, config)
+    return _report_command(args, report_config, config)
+
+
 def _run_python(args: argparse.Namespace) -> int:
     from .api import Coverage  # noqa: PLC0415 - only the run command collects Python code
     from .process_startup import (  # noqa: PLC0415 - only collection needs subprocess bootstrap
