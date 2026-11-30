@@ -1,15 +1,16 @@
 """vfy's public Python API.
 
-Coverage objects load lazily so version checks, configuration commands, and
-plug-in discovery do not initialize monitoring machinery.
+Public exports load on access. Importing the package does not read distribution
+metadata or initialize monitoring.
 """
+
+from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from ._version import __version__
-
 if TYPE_CHECKING:
     from . import asyncio as asyncio
+    from ._version import __version__ as __version__
     from .api import Coverage as Coverage, CoverageData as CoverageData
     from .asyncio_facade import async_fixture as async_fixture
     from .errors import VfyError as VfyError
@@ -27,6 +28,7 @@ _LAZY_EXPORTS = {
     "Coverage": ("vfy.api", "Coverage"),
     "CoverageData": ("vfy.api", "CoverageData"),
     "VfyError": ("vfy.errors", "VfyError"),
+    "__version__": ("vfy._version", "__version__"),
     "async_fixture": ("vfy.asyncio_facade", "async_fixture"),
     "asyncio": ("vfy.asyncio", None),
 }

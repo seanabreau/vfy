@@ -14,6 +14,28 @@ from tests.support.history import read_history
 from tests.support.platforms import requires_native_pytest
 
 
+@requires_native_pytest
+def test_independent_cli_runs_without_the_help_parser(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write("test_example.py", "def test_example():\n    assert 2 + 2 == 4\n")
+    project.write(
+        "sitecustomize.py",
+        "import sys\n"
+        "from pathlib import Path\n"
+        "class Guard:\n"
+        "    def find_spec(self, fullname, path=None, target=None):\n"
+        "        if fullname == 'vfy.cli_parser':\n"
+        "            raise RuntimeError('unexpected help parser import')\n"
+        "sys.meta_path.insert(0, Guard())\n"
+        "Path('guard-ready').touch()\n",
+    )
+    result = project.run_vfy(
+        "test", "--engine=native", "--no-cov", "-q", env={"PYTHONPATH": str(tmp_path)}
+    ).expect(0)
+    assert (tmp_path / "guard-ready").is_file()
+    assert "1 passed" in result.stdout
+
+
 @pytest.mark.skipif(os.name != "posix", reason="independent execution requires POSIX")
 @pytest.mark.parametrize("collection_error", [False, True])
 def test_collect_only_preserves_passing_history_coverage_and_reports(

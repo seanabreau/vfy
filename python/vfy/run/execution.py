@@ -8,19 +8,14 @@ import os
 import signal
 import tempfile
 import uuid
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
-from vfy._pytest.plugin_support import disable_plugin_autoload
 from vfy.errors import VfyError
 from vfy.native import record_test_execution
-
-from .confirmation import _confirmation_message, _confirmation_pytest_args
-from .engine import TestEngine
-from .reports import _controller_message
+from vfy.output import OutputPolicy
 
 if TYPE_CHECKING:
     from vfy.native_types import PytestConfigRecord, TestRunRecord
@@ -64,22 +59,6 @@ class ExecutionInvocation(Protocol):
     def native_scheduling(self) -> str | None: ...
 
 
-class TestRunSummary(NamedTuple):
-    """Result of one controller-owned pytest invocation."""
-
-    failed: tuple[str, ...]
-    outcomes: Mapping[str, str]
-    infrastructure_failed: bool
-
-    @classmethod
-    def from_rust(cls, value: TestRunRecord) -> TestRunSummary:
-        return cls(
-            tuple(value["failed"]),
-            MappingProxyType(dict(value["outcomes"])),
-            value["infrastructure_failed"],
-        )
-
-
 # Variables a controller sets for one child run. An outer vfy run's values must not
 # reach a nested run that does not set them itself.
 _CONTROLLER_ENVIRONMENT = (
@@ -112,6 +91,9 @@ def _configure_native_bridge_environment(
     if native_scheduling is not None and route in {"pytest-native", "native"}:
         environment["VFY_NATIVE_SCHEDULING"] = native_scheduling
     if route == "pytest-native":
+        # Only the explicit pytest bridge needs plug-in admission.
+        from vfy._pytest.plugin_support import disable_plugin_autoload  # noqa: PLC0415
+
         environment["VFY_NATIVE_COVERAGE_BRIDGE"] = "1"
         environment["VFY_NATIVE_WORKERS"] = str(workers or 1)
         # Native runs load their explicit adapter set; arbitrary installed
@@ -127,10 +109,8 @@ def _record_test_result(
     result_path: Path,
     run_id: str,
     attempt: str,
-) -> TestRunSummary:
-    return TestRunSummary.from_rust(
-        record_test_execution(history_path, str(result_path), run_id, attempt)
-    )
+) -> TestRunRecord:
+    return record_test_execution(history_path, str(result_path), run_id, attempt)
 
 
 def _version_query(pytest_args: Sequence[str]) -> bool:
@@ -164,27 +144,34 @@ def _record_execution_evidence(
         # A failed test without results still needs the persistence diagnostic.
         return False
     history_path = invocation.history_path
-    primary: TestRunSummary | None = None
+    primary: TestRunRecord | None = None
     run_id = uuid.uuid4().hex
     try:
         primary = _record_test_result(history_path, primary_result_path, run_id, "primary")
     except (VfyError, OSError, RuntimeError, ValueError) as exc:
-        _controller_message(args, f"Test result evidence could not be recorded: {exc}")
+        OutputPolicy.from_args(args).notice(f"Test result evidence could not be recorded: {exc}")
     if (
         args.confirm_failures
         and completed == 1
         and primary is not None
-        and primary.failed
-        and not primary.infrastructure_failed
+        and primary["failed"]
+        and not primary["infrastructure_failed"]
         and not (obsolete_check is not None and obsolete_check())
     ):
-        _controller_message(
-            args,
-            f"Confirming {len(primary.failed)} failed "
-            f"test{'s' if len(primary.failed) != 1 else ''} in a fresh serial process",
+        from .confirmation import (  # noqa: PLC0415 - fresh failure confirmation only
+            _confirmation_message,
+            _confirmation_pytest_args,
+        )
+        from .engine import TestEngine  # noqa: PLC0415 - fresh failure confirmation only
+
+        failed = primary["failed"]
+        output = OutputPolicy.from_args(args)
+        output.notice(
+            f"Confirming {len(failed)} failed "
+            f"test{'s' if len(failed) != 1 else ''} in a fresh serial process",
         )
         candidates_path = temporary_path / "confirmation-tests.json"
-        candidates_path.write_text(json.dumps(primary.failed), encoding="utf-8")
+        candidates_path.write_text(json.dumps(failed), encoding="utf-8")
         confirmation_result_path = temporary_path / "confirmation-results.json"
         confirmation_environment = environment.copy()
         confirmation_environment["VFY_TEST_RESULTS"] = str(confirmation_result_path)
@@ -211,14 +198,13 @@ def _record_execution_evidence(
                 "confirmation",
             )
         except (VfyError, OSError, RuntimeError, ValueError) as exc:
-            _controller_message(
-                args,
+            output.notice(
                 "Failure confirmation could not be recorded; "
                 f"the original run remains failed: {exc}",
             )
         else:
-            _controller_message(args, _confirmation_message(primary, confirmation))
-    return primary is not None and not primary.infrastructure_failed
+            output.notice(_confirmation_message(primary, confirmation))
+    return primary is not None and not primary["infrastructure_failed"]
 
 
 def _execution_environment(

@@ -202,10 +202,10 @@ def test_response(extras):
 ```
 
 Attachments work in serial runs and with native workers. For worker controls, see
-[worker options](#workers). To write each row as its test
-finishes, use `-o generate_report_on_test=true` with `-j 1`. Streaming with more than
-one worker is rejected. With `--maxfail`, the report includes the finished tests and
-their fixture teardown.
+[worker options](#workers). To write each row as its test finishes, use
+`-o generate_report_on_test=true` with `-j 1` or with pytest-xdist. Streaming with
+vfy's scheduler requires one worker. With `--maxfail`, the report includes the
+finished tests and their fixture teardown.
 
 The `pytest_html_report_title` and `pytest_html_results_summary` hooks change the title
 and summary. `pytest_html_results_table_header` adds column headings, but can't change
