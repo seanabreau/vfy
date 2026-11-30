@@ -995,8 +995,9 @@ def test_native_xdist_without_html_preserves_upstream_serialized_report_fields(
         "import pytest\n"
         "@pytest.mark.parametrize('value', [1, 2])\n"
         "def test_pass(value, request):\n"
-        "    request.node.user_properties.append(('wire', {'unicode': 'é🙂',\n"
+        "    request.node.user_properties.append(('wire', {'unicode': 'é\\x00🙂',\n"
         "        'bytes': b'\\x00\\xff', 'long': 2**200, 'negative': -42,\n"
+        "        'int_limits': [-(2**31), 2**31-1, 2**31],\n"
         "        'nested': [None, True, False, 3.5, (value, 'tuple')],\n"
         "        'complex': complex(2.5, -4.5), 'set': {1, 2}}))\n"
         "    assert value\n",
