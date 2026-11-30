@@ -6,6 +6,11 @@ Measure vfy with the [benchmark harness](https://github.com/seanabreau/vfy/blob/
 
 Check the engine, Python version, machine, selected tests, coverage settings and worker count before comparing times. The reporting workload compares saved coverage against Coverage.py before sampling. Selection benchmarks compare rerun outcomes and reconstructed coverage with a full run. Mutation benchmarks verify the common mutations and the tests that detect them.
 
+For coverage collection and persistence, match the context settings as well as
+the reported lines and branches. When comparing complete workflows with
+different defaults, record whether each command saves global or per-test
+coverage. See the [two-worker coverage comparison](../getting-started/adopt-vfy.md#match-per-test-coverage-with-two-workers).
+
 Use release wheels and pin the workload revision and dependency lock. Record all samples from both tools, with their execution order, warmups, median and spread. Elapsed time includes only the stages named in the workload. A process peak and the memory used by an entire worker tree measure different things.
 
 ## Run a comparison

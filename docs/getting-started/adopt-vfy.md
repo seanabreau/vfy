@@ -73,6 +73,37 @@ PYTEST_ADDOPTS= COVERAGE_FILE=.vfy-adoption/pytest-cov.data uv run --python 3.12
 PYTEST_ADDOPTS= COVERAGE_FILE=.vfy-adoption/vfy.data uv run --python 3.12 pytest -o addopts= -p no:pytest_cov -p vfy.pytest_plugin --cov --cov-report=term-missing --cov-report=xml:.vfy-adoption/vfy.xml --cov-fail-under=93 --cov-precision=0 tests -v
 ```
 
+### Match per-test coverage with two workers
+
+With no context configuration, the collector comparison above records global
+coverage.
+
+Coverage-enabled `vfy test` supplies `--cov-context=test` by default. To compare
+it with pytest-cov, request test contexts on both commands. vfy uses those
+contexts for [test selection and reachability](../guides/test-selection.md).
+
+This example uses branch coverage and requires `vfy[pytest]` and pytest-xdist.
+Keep the source filters and other coverage settings the same. See
+[supported versions](../about/compatibility.md#versions).
+
+<!-- doc-test: compare-test-contexts -->
+```console
+PYTEST_ADDOPTS= COVERAGE_FILE=.vfy-adoption/pytest-cov-contexts.data uv run --python 3.12 pytest -o addopts= -p pytest_cov -p xdist -n 2 --dist=load --cov --cov-branch --cov-context=test --cov-report=json:.vfy-adoption/pytest-cov-contexts.json tests -v
+PYTEST_ADDOPTS= COVERAGE_FILE=.vfy-adoption/vfy-contexts.data uv run --python 3.12 vfy test --engine=pytest-native --no-replay --history=.vfy-adoption/vfy-history.sqlite3 -o addopts= -p xdist --numprocesses=2 --dist=load --cov --cov-branch --cov-context=test --cov-report=json:.vfy-adoption/vfy-contexts.json tests -v
+```
+
+The schema-7 SQLite database stores lines or arcs by file and context. A line
+or arc reached by many tests can contribute data to many contexts, so the
+database can grow even when overall coverage agrees. To compare overall
+coverage, use reports that combine all contexts. To compare database sizes or
+save times for the same work, match context settings as well as measured code
+and branch mode.
+
+Use `coverage json --show-contexts --data-file=PATH -o REPORT` on each saved
+database to compare the contexts recorded for each line. To compare arcs for
+one context, select its exact label through the
+[`CoverageData` API](../reference/python-api.md#coveragedata).
+
 ### Compare Coverage.py commands
 
 If your current job uses `coverage run -m pytest`, compare these commands
