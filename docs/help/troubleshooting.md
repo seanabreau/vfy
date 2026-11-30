@@ -52,11 +52,12 @@ selection for that invocation; it does not validate the whole suite.
 
 ### xdist rejects its terminal reporter after an environment copy
 
-If a distributed `vfy test --engine=pytest-native -p xdist` run rejects
-`pytest_testnodedown` from `terminaldistreporter` after you copy or move a
-virtual environment, pytest's rewritten xdist bytecode may still record its
-original absolute source path. vfy checks the reporter's recorded source path
-against the installed pytest-xdist package.
+If a distributed `vfy test --engine=pytest-native -p xdist` run fails with
+`native pytest does not execute hooks from plugin 'terminaldistreporter':
+pytest_testnodedown` after you copy or move a virtual environment, pytest's
+rewritten xdist bytecode may still record its original absolute source path.
+vfy checks the reporter's recorded source path against the installed
+pytest-xdist package.
 
 Recreate the virtual environment from your project's dependencies, or rerun
 the same command with a fresh bytecode cache. The following POSIX shell example
