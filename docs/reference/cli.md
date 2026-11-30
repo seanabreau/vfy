@@ -490,9 +490,10 @@ stable pytest-xdist `>=3.6.1,<3.9`. `--json`
 output is suitable for bug reports.
 
 `--collect` runs collection with the selected engine in a child process.
-Test modules and collection hooks run. The output reports how many test cases
-remain after selection, even if pytest options suppress the collection summary.
-Run `vfy test` with the same engine to check fixtures and outcomes. Pass
+Test modules and collection hooks run; test bodies do not. The output reports
+how many test cases remain after selection, including when pytest options
+suppress the collection summary. Collection does not prove that tests pass, so
+run `vfy test` with the same engine to check fixtures and outcomes. Pass
 invocation-specific pytest options after `--` so diagnostics can inspect them.
 Native diagnostics also retains `native_readiness` in JSON for that route.
 
