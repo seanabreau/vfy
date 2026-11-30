@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Literal, cast
 
 import pytest
 
-from vfy import native
+from vfy import asyncio_runtime, native
 from vfy.asyncio_runtime import _policy, _runner_lifetime
 
 if TYPE_CHECKING:
@@ -72,6 +72,12 @@ def pytest_report_header(config: Config) -> str:
 def event_loop_policy() -> asyncio.AbstractEventLoopPolicy:
     """Return the active policy, with the same override point as the pytest adapter."""
     return _policy()
+
+
+unused_tcp_port = pytest.fixture(asyncio_runtime.unused_tcp_port)
+unused_udp_port = pytest.fixture(asyncio_runtime.unused_udp_port)
+unused_tcp_port_factory = pytest.fixture(scope="session")(asyncio_runtime.unused_tcp_port_factory)
+unused_udp_port_factory = pytest.fixture(scope="session")(asyncio_runtime.unused_udp_port_factory)
 
 
 def _runner_fixture(scope: Literal["function", "class", "module", "package", "session"]) -> object:

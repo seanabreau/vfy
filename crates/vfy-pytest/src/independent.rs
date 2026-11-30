@@ -870,7 +870,24 @@ fn prepare_commandline_owned<'py>(
             .set(lifecycle::state::LifecycleStage::ConftestLoading);
         collection::preload(&mut collector, Path::new(root), &initial_paths)?;
         let context = collector.context.as_ref().expect("initialized context");
-        let final_paths = context.parse_options(py, paths, options, true)?;
+        let mut final_paths = context.parse_options(py, paths, options, true)?;
+        if final_paths.is_empty() {
+            let resolved = vfy_core::independent_collection::resolve_collection_paths(
+                &root_path,
+                Path::new(root),
+                &final_paths,
+                &context
+                    .config
+                    .bind(py)
+                    .call_method1("getini", ("testpaths",))?
+                    .extract::<Vec<String>>()?,
+            )
+            .map_err(crate::IndependentUsageError::new_err)?;
+            if resolved.missing_testpaths {
+                configuration::missing_testpaths(py, context)?;
+            }
+            final_paths = resolved.arguments;
+        }
         context.config.bind(py).setattr("args", final_paths)?;
         if let Some(basetemp) = explicit_basetemp {
             context
@@ -959,16 +976,6 @@ fn finish_collection(
         .clone_ref(py);
     let cleanup = lifecycle::cleanup::CleanupGuard::new(py, &context);
     let result = context.capture_warnings(py, "collect", || {
-        if let Some(specification) = &collector.specification {
-            for warning in specification.warnings() {
-                configuration::diagnostic(
-                    py,
-                    vfy_core::pytest_config::ConfigurationDiagnostic::ConfigWarning(
-                        warning.clone(),
-                    ),
-                )?;
-            }
-        }
         let keyword = match keyword {
             Some(keyword) => Some(keyword.to_owned()),
             None => context

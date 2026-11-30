@@ -1028,15 +1028,43 @@ class Parser:
     def parse(self, arguments: Sequence[str], final: bool) -> dict[str, object]:
         if final:
             namespace = self._parser.parse_intermixed_args(arguments)
-        elif sys.version_info < (3, 12, 8) or (3, 13) <= sys.version_info < (3, 13, 1):
-            # Match pytest's early-parser workaround for older argparse.
-            namespace, unknown = self._parser.parse_known_args(arguments)
-            namespace.paths.extend(argument for argument in unknown if not argument.startswith("-"))
         else:
-            namespace, _unknown = self._parser.parse_known_intermixed_args(arguments)
+            namespace, _ = self._parse_known(arguments)
         values: dict[str, object] = {}
         values.update(vars(namespace))
+        values["paths"] = namespace.file_or_dir
         return values
+
+    def _parse_known(
+        self, arguments: Sequence[str], namespace: argparse.Namespace | None = None
+    ) -> tuple[argparse.Namespace, list[str]]:
+        if namespace is None:
+            namespace = argparse.Namespace()
+        if sys.version_info < (3, 12, 8) or (3, 13) <= sys.version_info < (3, 13, 1):
+            # Older argparse leaves intermixed positionals in the unknown list.
+            parsed, unknown = self._parser.parse_known_args(arguments, namespace)
+            flags = []
+            for argument in unknown:
+                if argument.startswith("-"):
+                    flags.append(argument)
+                else:
+                    parsed.file_or_dir.append(argument)
+            return parsed, flags
+        return self._parser.parse_known_intermixed_args(arguments, namespace)
+
+    def parse_known_and_unknown_args(
+        self, args: Sequence[str | os.PathLike[str]], namespace: argparse.Namespace | None = None
+    ) -> tuple[argparse.Namespace, list[str]]:
+        """Update the plug-in's namespace and return the flags it cannot yet parse."""
+        arguments = [os.fspath(value) for value in args]
+        return self._parse_known(arguments, namespace)
+
+    def parse_known_args(
+        self, args: Sequence[str | os.PathLike[str]], namespace: argparse.Namespace | None = None
+    ) -> argparse.Namespace:
+        """Update the plug-in's namespace with the arguments it can parse."""
+        parsed, _ = self.parse_known_and_unknown_args(args, namespace=namespace)
+        return parsed
 
     def install_native_worker_alias(self) -> None:
         """Retain the native worker aliases when no plugin owns those spellings.

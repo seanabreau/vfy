@@ -1054,6 +1054,68 @@ def test_diagnostics_collect_counts_tests_when_addopts_forces_color(tmp_path: Pa
     assert "\x1b" not in result.stdout
 
 
+@pytest.mark.parametrize(
+    "engine",
+    [
+        pytest.param(
+            "native", marks=pytest.mark.skipif(os.name != "posix", reason="requires POSIX")
+        ),
+        pytest.param("pytest-native", marks=requires_native_pytest),
+    ],
+)
+@pytest.mark.parametrize(
+    ("target", "selector", "display", "expect"),
+    [
+        pytest.param("test_sample.py", (), (), 0, id="ordinary"),
+        pytest.param("test_sample.py", ("-k", "many"), (), 0, id="deselected"),
+        pytest.param("test_sample.py", ("-k", "many"), ("-vv",), 0, id="verbose"),
+        pytest.param("test_sample.py", (), ("-qq",), 0, id="no-summary"),
+        pytest.param("test_sample.py", ("-k", "missing"), (), 5, id="all-deselected"),
+        pytest.param("test_empty.py", (), (), 5, id="empty"),
+    ],
+)
+def test_diagnostics_collect_counts_selected_pytest_nodes(
+    tmp_path: Path,
+    engine: str,
+    target: str,
+    selector: tuple[str, ...],
+    display: tuple[str, ...],
+    expect: int,
+) -> None:
+    project = VfyProject(tmp_path)
+    project.write("pytest.ini", "[pytest]\n")
+    project.write(
+        "test_sample.py",
+        "import sys\n"
+        "import pytest\n"
+        "print('99 tests collected in 0.00s', file=sys.stderr)\n"
+        "@pytest.mark.parametrize('value', [1, 2, 3])\n"
+        "def test_many(value):\n    raise AssertionError('collection ran a test')\n"
+        "def test_single():\n    raise AssertionError('collection ran a test')\n",
+    )
+    project.write("test_empty.py", "")
+    stock = project.run_pytest("--collect-only", "-q", target, *selector, load_xdist=False)
+    stock.expect(expect)
+    selected = [line for line in stock.stdout.splitlines() if line.startswith(f"{target}::")]
+    result = project.run_vfy(
+        "diagnostics",
+        f"--engine={engine}",
+        "--collect",
+        "--json",
+        "--",
+        "-s",
+        target,
+        *selector,
+        *display,
+    )
+    result.expect(0)
+    collection = json.loads(result.stdout)["test_readiness"]["collection"]
+    assert collection["returncode"] == stock.returncode, collection
+    assert collection["collected_count"] == len(selected), collection
+    if display == ("-qq",):
+        assert "99 tests collected in 0.00s" in collection["diagnostic"], collection
+
+
 @pytest.mark.skipif(
     sys.platform == "win32",
     reason="the native test engine does not support Windows",
