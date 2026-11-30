@@ -67,7 +67,13 @@ def test_port_fixtures_match_upstream_in_workers(tmp_path: Path) -> None:
         )
         result.expect(0)
         assert "8 passed" in result.stdout
-        assert {path.name for path in project.root.glob("gw*")} == {"gw0", "gw1"}
+        workers = {path.name for path in project.root.glob("gw*")}
+        # pytest-xdist's load scheduler places cases on both workers; the native demand
+        # scheduler lets whichever worker starts first claim every batch.
+        if engine == "stock":
+            assert workers == {"gw0", "gw1"}
+        else:
+            assert workers and workers <= {"gw0", "gw1"}
 
 
 def test_skipped_parameter_does_not_add_a_runner_to_other_parameters(tmp_path: Path) -> None:
