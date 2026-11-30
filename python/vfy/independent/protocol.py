@@ -58,6 +58,7 @@ _BUILTIN_INI: dict[str, IniDeclaration] = {
     "usefixtures": ("args", [], ()),
     "testpaths": ("args", [], ()),
     "pythonpath": ("paths", [], ()),
+    "consider_namespace_packages": ("bool", False, ()),
     "addopts": ("args", [], ()),
     "required_plugins": ("args", [], ()),
     "minversion": ("string", "", ()),

@@ -1,7 +1,7 @@
 //! Run initial conftest discovery inside its hook default.
 
 use super::Collector;
-use super::imports::ImportMode;
+use super::imports::ImportOptions;
 use super::lifecycle::{Context, state::LifecycleStage};
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
@@ -16,7 +16,7 @@ struct ImportState {
     root: PathBuf,
     invocation_dir: PathBuf,
     paths: Vec<String>,
-    mode: ImportMode,
+    options: ImportOptions,
     modules: BTreeMap<PathBuf, Py<PyAny>>,
     plugins: BTreeMap<String, Py<PyAny>>,
 }
@@ -78,7 +78,7 @@ impl InitialConftest {
         let context = state.context;
         collector.context = Some(context.clone_ref(py));
         collector.root = state.root;
-        collector.import_mode = state.mode;
+        collector.import_options = state.options;
         collector.modules = state.modules;
         collector.plugins = state.plugins;
         if let Some(context) = &collector.context {
@@ -91,7 +91,7 @@ impl InitialConftest {
             root: collector.root,
             invocation_dir: state.invocation_dir,
             paths: state.paths,
-            mode: collector.import_mode,
+            options: collector.import_options,
             modules: collector.modules,
             plugins: collector.plugins,
         }));
@@ -148,7 +148,7 @@ pub(super) fn load(
         root: collector.root.clone(),
         invocation_dir: invocation_dir.to_path_buf(),
         paths,
-        mode: collector.import_mode,
+        options: collector.import_options,
         modules: std::mem::take(&mut collector.modules),
         plugins: std::mem::take(&mut collector.plugins),
     }));
@@ -172,6 +172,6 @@ pub(super) fn load(
     let completed = callback.borrow(py).restore()?;
     collector.modules = completed.modules;
     collector.plugins = completed.plugins;
-    collector.import_mode = completed.mode;
+    collector.import_options = completed.options;
     result
 }
