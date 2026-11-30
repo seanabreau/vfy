@@ -12,8 +12,10 @@ import os
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
-from pathlib import Path
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 # Use the shell's status for SIGPIPE (128 + 13) alongside a private marker.
 CLOSED_STDOUT_STATUS = 141
@@ -21,6 +23,8 @@ CLOSED_STDOUT_STATUS = 141
 
 def closed_stdout_marker(results_path: str) -> Path:
     """Locate the marker beside this invocation's test-result file."""
+    from pathlib import Path  # noqa: PLC0415 - only a closed child stream needs a marker
+
     return Path(results_path).with_suffix(".stdout-closed")
 
 

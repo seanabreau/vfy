@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 else:
     CallSpec2 = pytest_callspec_type()
 
-_enabled_key = pytest.StashKey[bool]()
+_enabled_key: pytest.StashKey[bool] = pytest.StashKey()
 _node_dict = Node.__dict__["__dict__"]
 _callspec_dict = CallSpec2.__dict__["__dict__"]
 _callspec_raw_get = (

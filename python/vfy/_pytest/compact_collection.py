@@ -48,9 +48,9 @@ _class_collect = Class.collect
 _function_init = Function.__init__
 _function_from_parent = Function.from_parent.__func__
 _supports_hidden_parameter_ids = hasattr(pytest, "HIDDEN_PARAM")
-_native_inventory_required_key = pytest.StashKey[bool]()
-_native_family_count_key = pytest.StashKey[int]()
-_native_expanded_length_key = pytest.StashKey[int]()
+_native_inventory_required_key: pytest.StashKey[bool] = pytest.StashKey()
+_native_family_count_key: pytest.StashKey[int] = pytest.StashKey()
+_native_expanded_length_key: pytest.StashKey[int] = pytest.StashKey()
 _TRUSTED_HOOK_MODULES = {
     *_NATIVE_ADAPTER_MODULES,
     "vfy.pytest_plugin",

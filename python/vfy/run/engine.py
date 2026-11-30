@@ -32,6 +32,7 @@ from vfy._pytest.plugin_support import (
     PYTESTER_PLUGIN_NAMES,
     installed_plugin_distribution,
     installed_pytest_entry_points,
+    installed_pytest_plugins,
     native_compatible_entry_points,
     native_compatible_plugin_names,
 )
@@ -157,17 +158,16 @@ def _pytest_builtin_plugin(name: str) -> bool:
 
 def _external_pytest_plugins_enabled(configured_plugins: Sequence[str]) -> bool:
     """Detect third-party plug-ins the project explicitly asks pytest to load."""
-    names = configured_plugins
-    if "no:vfy._pytest.native_pytest" in names:
+    if "no:vfy._pytest.native_pytest" in configured_plugins:
         return True
-    packaged = _native_packaged_pytest_plugins(native_compatible_entry_points())
-    return any(
-        not name.startswith(("no:", "_pytest."))
-        and name not in packaged
-        and name not in PYTEST_COV_PLUGIN_NAMES
-        and not _pytest_builtin_plugin(name)
-        for name in names
-    )
+    requested = {name for name in configured_plugins if not name.startswith(("no:", "_pytest."))}
+    if not requested:
+        return False
+    unknown = requested - _native_packaged_pytest_plugins(frozenset()) - PYTEST_COV_PLUGIN_NAMES
+    if not unknown:
+        return False
+    admitted = native_compatible_plugin_names(native_compatible_entry_points())
+    return any(name not in admitted and not _pytest_builtin_plugin(name) for name in unknown)
 
 
 def _without_pytest_cov_loads(arguments: Sequence[str]) -> tuple[list[str], bool]:
@@ -207,7 +207,9 @@ def _pytest_cov_environment_conflict() -> str | None:
 
 
 def native_adapter_plugin_args(
-    configuration: _PytestConfiguration, plugin_names: Sequence[str]
+    configuration: _PytestConfiguration,
+    plugin_names: Sequence[str],
+    admitted: frozenset[tuple[str, str]] | None = None,
 ) -> tuple[str, ...]:
     """Return the installed plug-ins that native test and mutation runs both load."""
     return (
@@ -215,7 +217,9 @@ def native_adapter_plugin_args(
         *_native_timeout_plugin_args(configuration, plugin_names),
         *_native_benchmark_plugin_args(configuration, plugin_names),
         *_native_compatible_plugin_args(
-            configuration, plugin_names, native_compatible_entry_points()
+            configuration,
+            plugin_names,
+            native_compatible_entry_points() if admitted is None else admitted,
         ),
         *_native_platformdirs_plugin_args(configuration, plugin_names),
     )
@@ -390,27 +394,31 @@ class NativePluginRecord(TypedDict):
     differs_from_pytest: bool
 
 
-def _native_plugin_inventory(configuration: _PytestConfiguration) -> list[NativePluginRecord]:
-    """Describe the native load plan, not a claim that collection has loaded a plug-in."""
+def native_plugin_plan(
+    configuration: _PytestConfiguration,
+    plugin_names: Sequence[str],
+    *,
+    describe: bool,
+) -> tuple[tuple[str, ...], list[NativePluginRecord]]:
+    """Resolve the arguments and diagnostic inventory from one discovery pass."""
+    installed = installed_pytest_plugins()
+    admitted = native_compatible_entry_points(installed)
+    adapter_args = (
+        *_native_xdist_plugin_args(configuration, plugin_names),
+        *native_adapter_plugin_args(configuration, plugin_names, admitted),
+    )
+    if not describe:
+        return adapter_args, []
     requested = set(configuration.plugins)
-    admitted = native_compatible_entry_points()
     packaged = _native_packaged_pytest_plugins(admitted)
     compatible = native_compatible_plugin_names(admitted)
-    adapter_args = (
-        *_native_mock_plugin_args(configuration, ()),
-        *_native_timeout_plugin_args(configuration, ()),
-        *_native_benchmark_plugin_args(configuration, ()),
-        *_native_compatible_plugin_args(configuration, (), admitted),
-        *_native_platformdirs_plugin_args(configuration, ()),
-        *_native_xdist_plugin_args(configuration, ()),
-    )
-    adapters = requested | set(_pytest_plugin_names(adapter_args))
+    adapters = requested | set(plugin_names) | set(_pytest_plugin_names(adapter_args))
     autoload = not (
         os.environ.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD")
         or "--disable-plugin-autoload" in configuration.effective_args
     )
     inventory: list[NativePluginRecord] = []
-    for name, module, distribution, version in installed_pytest_entry_points():
+    for name, module, distribution, version in installed_pytest_entry_points(installed):
         aliases = {name, module.partition(":")[0]}
         disabled = any(f"no:{alias}" in requested for alias in aliases)
         if name == "timeout" and name in adapters:
@@ -465,16 +473,16 @@ def _native_plugin_inventory(configuration: _PytestConfiguration) -> list[Native
                 "differs_from_pytest": status == "omitted" and autoload and not disabled,
             }
         )
-    return inventory
+    return adapter_args, inventory
 
 
 def _report_native_plugin_omissions(
-    args: argparse.Namespace, configuration: _PytestConfiguration
+    args: argparse.Namespace, inventory: Sequence[NativePluginRecord]
 ) -> None:
     if not getattr(args, "_plugin_omissions_reported", False):
         omitted = [
             row["distribution"] + " (" + row["name"] + ")"
-            for row in _native_plugin_inventory(configuration)
+            for row in inventory
             if row["differs_from_pytest"]
         ]
         if omitted:
