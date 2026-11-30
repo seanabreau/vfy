@@ -5,6 +5,17 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 
+def is_test_command(arguments: list[str]) -> bool:
+    """Classify the command using the native parser, including filesystem arguments."""
+    from .native import is_test_cli  # noqa: PLC0415 - native loading waits for CLI dispatch
+
+    try:
+        return is_test_cli(arguments)
+    except UnicodeEncodeError:
+        escaped, _ = escape_arguments(arguments)
+        return is_test_cli(escaped)
+
+
 def escape_arguments(arguments: Sequence[str]) -> tuple[list[str], str]:
     """Encode lone surrogates using a marker absent from the original arguments."""
     suffix = 0

@@ -19,24 +19,25 @@ fn duplicate_name(
     name: &str,
 ) -> PyResult<bool> {
     let py = registry.py();
-    let (blocked, same_name, same_plugin, mappings) = {
+    let (same_name, mappings) = {
         let registry = registry.borrow();
         let matching = registry.plugins.iter().find(|entry| entry.name == name);
-        (
-            matching.is_some_and(|entry| entry.object.is_none()),
-            matching.is_some(),
-            registry.plugins.iter().any(|entry| {
+        if matching.is_some_and(|entry| entry.object.is_none()) {
+            return Ok(true);
+        }
+        let same_name = matching.is_some();
+        if !same_name
+            && !registry.plugins.iter().any(|entry| {
                 entry
                     .object
                     .as_ref()
                     .is_some_and(|object| object.is(plugin))
-            }),
-            registry.mappings(py)?,
-        )
+            })
+        {
+            return Ok(false);
+        }
+        (same_name, registry.mappings(py)?)
     };
-    if blocked {
-        return Ok(true);
-    }
     if same_name {
         return Err(PyValueError::new_err(format!(
             "Plugin name already registered: {name}={}\n{}",
@@ -44,14 +45,11 @@ fn duplicate_name(
             mappings.repr()?
         )));
     }
-    if same_plugin {
-        return Err(PyValueError::new_err(format!(
-            "Plugin already registered under a different name: {name}={}\n{}",
-            plugin.str()?,
-            mappings.repr()?
-        )));
-    }
-    Ok(false)
+    Err(PyValueError::new_err(format!(
+        "Plugin already registered under a different name: {name}={}\n{}",
+        plugin.str()?,
+        mappings.repr()?
+    )))
 }
 
 fn replay_history(

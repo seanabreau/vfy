@@ -27,6 +27,44 @@ def main(arguments: list[str]) -> int:
     return result.returncode
 
 
+def test_public_version_loads_without_initializing_coverage(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    reference = importlib.metadata.version("vfy")
+    result = project.run_python(
+        "-c",
+        "import sys\n"
+        "import vfy\n"
+        "assert 'vfy._version' not in sys.modules\n"
+        "assert '__version__' in dir(vfy)\n"
+        "from vfy import __version__\n"
+        "assert vfy.__version__ == __version__\n"
+        "assert 'vfy._native' not in sys.modules\n"
+        "assert 'vfy.api' not in sys.modules\n"
+        "print(__version__)\n",
+    ).expect(0)
+    assert result.stdout == f"{reference}\n"
+
+
+@pytest.mark.parametrize("console", [False, True], ids=["module", "console-script"])
+def test_cli_version_does_not_load_command_implementations(tmp_path: Path, console: bool) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "sitecustomize.py",
+        "import sys\n"
+        "from pathlib import Path\n"
+        "class Guard:\n"
+        "    def find_spec(self, fullname, path=None, target=None):\n"
+        "        if fullname in {'vfy.cli_coverage', 'vfy.cli_diagnostics', 'vfy.cli_explain'}:\n"
+        "            raise RuntimeError('unexpected command import: ' + fullname)\n"
+        "sys.meta_path.insert(0, Guard())\n"
+        "Path('guard-ready').touch()\n",
+    )
+    run = project.run_vfy_console if console else project.run_vfy
+    result = run("--version", env={"PYTHONPATH": str(tmp_path)}).expect(0)
+    assert (tmp_path / "guard-ready").is_file()
+    assert result.stdout == f"vfy {importlib.metadata.version('vfy')}\n"
+
+
 def _coverage_json_analysis(
     data_file: Path, source: Path, output_file: Path
 ) -> dict[str, list[int] | list[list[int]]]:

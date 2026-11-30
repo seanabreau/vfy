@@ -10,6 +10,7 @@ import contextvars
 import functools
 import importlib
 import inspect
+import sys
 import warnings
 from collections.abc import (
     AsyncIterator,
@@ -20,8 +21,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from dataclasses import dataclass
-from types import FunctionType, MethodType
+from types import FunctionType, MethodType, ModuleType
 from typing import TYPE_CHECKING, Any, Literal, cast, override
 
 import pluggy
@@ -48,38 +48,35 @@ from .asyncio_runtime import (
 if TYPE_CHECKING:
     import asyncio
 
+    from _pytest.fixtures import FixtureFunctionDefinition
+
 _ScopeName = Literal["function", "class", "module", "package", "session"]
 _CallableKind = Literal["coroutine", "asyncgen", "sync"]
 _CollectedNodes = pytest.Item | pytest.Collector | Sequence[pytest.Item | pytest.Collector] | None
 LoopFactory = Callable[[], "asyncio.AbstractEventLoop"]
 _SCOPES: tuple[_ScopeName, ...] = ("function", "class", "module", "package", "session")
-_SCOPE_PLANS = pytest.StashKey[dict[tuple[str | None, str | None, str], _ScopeName]]()
-_NATIVE_PLAIN_SYNC_FUNCTION = pytest.StashKey[bool]()
-_BUILTIN_ASYNCIO = pytest.StashKey[bool]()
+_SCOPE_PLANS: pytest.StashKey[dict[tuple[str | None, str | None, str], _ScopeName]] = (
+    pytest.StashKey()
+)
+_NATIVE_PLAIN_SYNC_FUNCTION: pytest.StashKey[bool] = pytest.StashKey()
+_BUILTIN_ASYNCIO: pytest.StashKey[bool] = pytest.StashKey()
 _UPSTREAM_NAMES = frozenset(("asyncio", "pytest_asyncio", "pytest_asyncio.plugin"))
 
 
-@dataclass(frozen=True)
-class _Settings:
-    mode: str
-    debug: bool
-    fixture_scope: str | None
-    test_scope: str
+def _asyncio_mode(config: pytest.Config) -> str:
+    mode = config.getoption("asyncio_mode")
+    return cast("str", config.getini("asyncio_mode") if mode is None else mode)
 
-    @classmethod
-    def read(cls, config: pytest.Config) -> _Settings:
-        mode = config.getoption("asyncio_mode")
-        if mode is None:
-            mode = config.getini("asyncio_mode")
-        debug = config.getoption("asyncio_debug")
-        if debug is None:
-            debug = config.getini("asyncio_debug")
-        return cls(
-            mode,
-            debug is True or debug == "true",
-            config.getini("asyncio_default_fixture_loop_scope") or None,
-            config.getini("asyncio_default_test_loop_scope"),
-        )
+
+def _asyncio_debug(config: pytest.Config) -> bool:
+    debug = config.getoption("asyncio_debug")
+    if debug is None:
+        debug = config.getini("asyncio_debug")
+    return debug is True or debug == "true"
+
+
+def _default_fixture_loop_scope(config: pytest.Config) -> str | None:
+    return cast("str | None", config.getini("asyncio_default_fixture_loop_scope") or None)
 
 
 class VfyAsyncioSpecs:
@@ -105,6 +102,16 @@ def pytest_plugin_registered(
     for name in (plugin_name, getattr(plugin, "__name__", "")):
         if name and name.removeprefix("pytest-") in _UPSTREAM_NAMES:
             raise pytest.UsageError(_asyncio_plugin_conflict(name))
+    if plugin is sys.modules[__name__]:
+        # Register alongside the adapter so later plug-in fixtures can override it.
+        builtin = sys.modules.get("vfy._pytest.asyncio_builtin")
+        fixtures = (
+            _BUILTIN_POLICY_FIXTURES
+            if builtin is not None and manager.is_registered(builtin)
+            else _COMPAT_POLICY_FIXTURES
+        )
+        if manager.get_plugin(fixtures.__name__) is None:
+            manager.register(fixtures, fixtures.__name__)
 
 
 @pytest.hookimpl(trylast=True)
@@ -134,15 +141,19 @@ def pytest_load_initial_conftests(early_config: pytest.Config) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    settings = _Settings.read(config)
+    mode = _asyncio_mode(config)
+    # Parse the debug option during configuration so invalid INI values fail here.
+    _asyncio_debug(config)
+    fixture_scope = _default_fixture_loop_scope(config)
+    test_scope = config.getini("asyncio_default_test_loop_scope")
     from .native import validate_asyncio_config  # noqa: PLC0415 - decorators remain extension-free
 
     try:
-        validate_asyncio_config(settings.mode, settings.fixture_scope, settings.test_scope)
+        validate_asyncio_config(mode, fixture_scope, test_scope)
     except ValueError as error:
         raise pytest.UsageError(str(error)) from error
     config.addinivalue_line("markers", "asyncio(loop_scope, loop_factories): run with vfy asyncio")
-    if settings.fixture_scope is None and not config.stash.get(_BUILTIN_ASYNCIO, False):
+    if fixture_scope is None and not config.stash.get(_BUILTIN_ASYNCIO, False):
         warnings.warn(
             pytest.PytestDeprecationWarning(
                 "Set asyncio_default_fixture_loop_scope explicitly; an unset value uses "
@@ -153,11 +164,14 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 def pytest_report_header(config: pytest.Config) -> list[str]:
-    settings = _Settings.read(config)
+    mode = _asyncio_mode(config)
+    debug = _asyncio_debug(config)
+    fixture_scope = _default_fixture_loop_scope(config)
+    test_scope = config.getini("asyncio_default_test_loop_scope")
     return [
-        f"asyncio: mode={settings.mode}, debug={settings.debug}, "
-        f"asyncio_default_fixture_loop_scope={settings.fixture_scope}, "
-        f"asyncio_default_test_loop_scope={settings.test_scope}"
+        f"asyncio: mode={mode}, debug={debug}, "
+        f"asyncio_default_fixture_loop_scope={fixture_scope}, "
+        f"asyncio_default_test_loop_scope={test_scope}"
     ]
 
 
@@ -213,7 +227,11 @@ def _test_scope(item: pytest.Function) -> _ScopeName:
     # Collection validates marker options once. Live setup can replace its scope.
     explicit = marker.kwargs.get("loop_scope") or marker.kwargs.get("scope")
     return _plan_loop_scope(
-        explicit, _Settings.read(item.config).test_scope, "function", "loop_scope", item.config
+        explicit,
+        item.config.getini("asyncio_default_test_loop_scope"),
+        "function",
+        "loop_scope",
+        item.config,
     )
 
 
@@ -307,7 +325,7 @@ _PREDICATES = tuple(
 
 def _managed_marker(item: pytest.Function) -> pytest.Mark | None:
     marker = item.get_closest_marker("asyncio")
-    if marker is None and _Settings.read(item.config).mode == "auto":
+    if marker is None and _asyncio_mode(item.config) == "auto":
         item.add_marker("asyncio")
         marker = item.get_closest_marker("asyncio")
     return marker
@@ -375,7 +393,7 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
         ids=ids,
         indirect=True,
         scope=_plan_loop_scope(
-            scope, _Settings.read(item.config).test_scope, "function", "loop_scope"
+            scope, item.config.getini("asyncio_default_test_loop_scope"), "function", "loop_scope"
         ),
     )
 
@@ -437,7 +455,7 @@ def warn_asyncio_test(pyfuncitem: pytest.Function) -> None:
                 "remove the mark unless setup supplies a coroutine"
             )
         )
-    elif _Settings.read(pyfuncitem.config).mode == "strict":
+    elif _asyncio_mode(pyfuncitem.config) == "strict":
         for name, definitions in pyfuncitem._fixtureinfo.name2fixturedefs.items():
             if (
                 definitions
@@ -504,15 +522,19 @@ def pytest_fixture_setup(
         else:
             fixturedef.cached_result = (None, cache, (error, error.__traceback__))
         raise
+    mode = _asyncio_mode(request.config)
     function = fixturedef.func
-    explicit = bool(getattr(function, "_force_asyncio_fixture", False))
-    settings = _Settings.read(request.config)
-    kind = _callable_kind(request.config, function)
-    if not explicit and (settings.mode == "strict" or kind == "sync"):
-        return (yield)
+    marker_owner = getattr(function, "__func__", function)
+    if not getattr(marker_owner, "_force_asyncio_fixture", False):
+        if mode == "strict":
+            return (yield)
+        function = fixturedef.func
+        if not (inspect.iscoroutinefunction(function) or inspect.isasyncgenfunction(function)):
+            return (yield)
+    fixture_scope = _default_fixture_loop_scope(request.config)
     scope = _plan_loop_scope(
-        getattr(function, "_loop_scope", None) or None,
-        settings.fixture_scope,
+        getattr(fixturedef.func, "_loop_scope", None) or None,
+        fixture_scope,
         fixturedef.scope,
         "loop_scope",
         request.config,
@@ -567,7 +589,7 @@ def _runner_fixture(scope: _ScopeName) -> object:
         _asyncio_loop_factory: LoopFactory | None,
     ) -> Iterator[asyncio.Runner]:
         with _runner_lifetime(
-            event_loop_policy, _asyncio_loop_factory, _Settings.read(request.config).debug
+            event_loop_policy, _asyncio_loop_factory, _asyncio_debug(request.config)
         ) as runner:
             yield runner
 
@@ -579,10 +601,29 @@ def _asyncio_loop_factory(request: pytest.FixtureRequest) -> LoopFactory | None:
     return cast("LoopFactory | None", getattr(request, "param", None))
 
 
-@pytest.fixture(scope="session", autouse=True)
-def event_loop_policy() -> asyncio.AbstractEventLoopPolicy:
+def _default_event_loop_policy() -> asyncio.AbstractEventLoopPolicy:
     """Policy used by scoped runners, overridable for compatibility."""
     return _policy()
+
+
+class _EventLoopPolicyFixtures(ModuleType):
+    def __init__(self, *, autouse: bool) -> None:
+        super().__init__("_vfy_event_loop_policy")
+        self.event_loop_policy = pytest.fixture(
+            scope="session", autouse=autouse, name="event_loop_policy"
+        )(_default_event_loop_policy)
+
+
+_BUILTIN_POLICY_FIXTURES = _EventLoopPolicyFixtures(autouse=False)
+_COMPAT_POLICY_FIXTURES = _EventLoopPolicyFixtures(autouse=True)
+
+
+def __getattr__(name: str) -> FixtureFunctionDefinition:
+    # Keep direct fixture imports available without registering the autouse
+    # declaration when pytest scans this module for fixtures.
+    if name == "event_loop_policy":
+        return _COMPAT_POLICY_FIXTURES.event_loop_policy
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 unused_tcp_port = pytest.fixture(asyncio_runtime.unused_tcp_port)

@@ -248,6 +248,84 @@ def test_xdist_controller_persists_collection_failures_and_recovery(tmp_path: Pa
     assert observations[0] == observations[1]
 
 
+def test_xdist_collects_long_deselected_ids_and_recovers_failed_collector(tmp_path: Path) -> None:
+    for route in ("upstream", "native"):
+        project = VfyProject(tmp_path / route)
+        collector = "test_cases.py::TestCases"
+        project.write(".pytest_cache/v/cache/lastfailed", json.dumps({collector: True}))
+        project.write(
+            "test_cases.py",
+            dedent("""\
+                import unittest
+
+                class TestCases(unittest.TestCase):
+                    def test_recovered(self):
+                        pass
+
+                def deselected(self):
+                    raise AssertionError('keyword deselection was lost')
+
+                setattr(TestCases, 'test_deselected_' + 'x' * (2 ** 18), deselected)
+
+                def test_sibling():
+                    raise AssertionError('last-failed recovery was lost')
+                """),
+        )
+        project.write(
+            "conftest.py",
+            dedent("""\
+                import json
+                import os
+                from pathlib import Path
+
+                import pytest
+
+                @pytest.hookimpl(tryfirst=True)
+                def pytest_collection_modifyitems(items):
+                    worker = os.environ.get('PYTEST_XDIST_WORKER')
+                    if worker:
+                        lengths = [
+                            len(item.nodeid) for item in items
+                            if item.parent.nodeid == 'test_cases.py::TestCases'
+                        ]
+                        Path(f'{worker}-report.json').write_text(json.dumps(lengths))
+
+                def pytest_collection_finish(session):
+                    worker = os.environ.get('PYTEST_XDIST_WORKER')
+                    if worker:
+                        nodeids = [item.nodeid for item in session.items]
+                        receipt = {'pid': os.getpid(), 'parent': os.getppid(), 'ids': nodeids}
+                        Path(f'{worker}-collection.json').write_text(json.dumps(receipt))
+                """),
+        )
+        result = _run(
+            project,
+            route,
+            "--numprocesses=2",
+            "--dist=load",
+            "--lf",
+            "-k",
+            "not deselected",
+            "test_cases.py",
+        ).expect(0)
+        assert "1 passed" in result.stdout
+        recovered = f"{collector}::test_recovered"
+        long_id_length = len(f"{collector}::test_deselected_") + 2**18
+        receipts = []
+        for worker in ("gw0", "gw1"):
+            assert json.loads((project.root / f"{worker}-report.json").read_text()) == [
+                long_id_length,
+                len(recovered),
+            ]
+            receipt = json.loads((project.root / f"{worker}-collection.json").read_text())
+            assert receipt["ids"] == [recovered]
+            receipts.append(receipt)
+        assert receipts[0]["parent"] == receipts[1]["parent"]
+        assert len({receipts[0]["pid"], receipts[1]["pid"], receipts[0]["parent"]}) == 3
+        # Successful collection reports are handled privately by xdist workers.
+        assert _state(project)[0] == {collector: True}
+
+
 @pytest.mark.parametrize("workers", ["0", "2"])
 @pytest.mark.parametrize("maxfail", [None, "1"])
 def test_xdist_partial_collection_preserves_valid_bodies_and_reports(

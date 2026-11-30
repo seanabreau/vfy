@@ -661,12 +661,10 @@ pub(super) fn run_test<'a>(
             return Ok((executed, request_cleanup));
         }
     };
-    let mut phases = Vec::with_capacity(3);
-    phases.push(setup_phase);
     let mut case = CaseResult::new(
         plan.nodeid.clone(),
         started.elapsed().as_secs_f64() * 1_000.0,
-        phases,
+        [setup_phase],
     );
     if let Some(fixture) = services.fixture_subtests {
         retain_phase_subtests(&mut case, fixture.take_reports(), Vec::new());

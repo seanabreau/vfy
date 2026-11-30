@@ -124,7 +124,7 @@ class _XdistProtocolRoute:
     execute_native: bool
 
 
-_xdist_protocol_key = pytest.StashKey[_XdistProtocolRoute]()
+_xdist_protocol_key: pytest.StashKey[_XdistProtocolRoute] = pytest.StashKey()
 
 
 def _native_xdist_protocol(config: Config) -> bool:

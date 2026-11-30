@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
-from collections.abc import Generator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from functools import partial
 from types import ModuleType
 from typing import TYPE_CHECKING, cast
@@ -69,7 +69,6 @@ from .native_state import (
 from .native_warnings import _NativeSessionWarningRecorder, _publish_native_warnings
 from .platformdirs_support import trusted_platformdirs_plugin
 from .plugin_support import (
-    native_compatible_entry_points,
     restore_user_plugin_autoload,
     trusted_native_compatible_plugin,
     worker_seed_options,
@@ -78,6 +77,7 @@ from .plugin_validation import (
     _guard_plugin_registration,
     _validate_plugin_before_registration,
     _validate_timeout_configuration,
+    _validate_xdist_protocol_hooks,
 )
 from .run_preparation import (
     _adopt_worker_collection,
@@ -244,7 +244,8 @@ def pytest_plugin_registered(
     config = manager.get_plugin("pytestconfig")
     if plugin_name == "funcmanage" and isinstance(config, Config) and lazy_function.enabled(config):
         lazy_function.install_sorter(config, manager, plugin)
-    _validate_plugin_before_registration(plugin, plugin_name, manager)
+    if getattr(manager, "_native_guarded_registration", None) is not plugin:
+        _validate_plugin_before_registration(plugin, plugin_name, manager)
 
 
 @pytest.hookimpl(optionalhook=True)
@@ -260,20 +261,16 @@ def pytest_configure_node(node: WorkerController) -> None:
 @pytest.hookimpl(tryfirst=True)
 def pytest_configure(config: Config) -> None:
     compatibility_policy(config)
-    if is_native_xdist(config):
-        # Early registrations can precede parsing of pytest-xdist options.
-        for name, plugin in config.pluginmanager.list_name_plugin():
-            if plugin is not None:
-                _validate_plugin_before_registration(plugin, name, config.pluginmanager)
-    if is_native_xdist(config) and parallel.is_parallel():
+    xdist = is_native_xdist(config)
+    if xdist:
+        _validate_xdist_protocol_hooks(config)
+    if xdist and parallel.is_parallel():
         raise UnsupportedExtensionError(
             "native pytest cannot combine vfy's --workers/-j/-n with pytest-xdist; "
             "remove pytest-xdist options or plug-in requests"
         )
     parallel.prepare_worker(config)
-    config.stash[_native_collection_key] = not parallel.is_parallel() and not is_native_xdist(
-        config
-    )
+    config.stash[_native_collection_key] = not parallel.is_parallel() and not xdist
     compact_collection.native_mutation_controller(config)
     _validate_timeout_configuration(config)
     if not config.stash[_native_collection_key]:
@@ -332,7 +329,7 @@ def pytest_configure(config: Config) -> None:
         _NativeCacheCollectionReporter(cache),
         "_vfy_native_cache_collection_reporter",
     )
-    if is_native_xdist(config):
+    if xdist:
         config.pluginmanager.register(XdistCacheReporter(cache), "_vfy_native_xdist_cache_reporter")
     if config.option.xmlpath:
         collection_reports: list[tuple[str, str, str, str, int | None]] = []
@@ -435,52 +432,48 @@ def pytest_pycollect_makeitem(collector: object, name: str, obj: object) -> None
         compact_collection.bind(collector)
 
 
-@pytest.hookimpl(trylast=True)
-def pytest_sessionstart(session: Session) -> None:
-    parallel.silence_worker_terminal(session.config)
-    if parallel.is_worker():
-        disable_worker_benchmarks(session.config)
-    admitted = native_compatible_entry_points()
-    external = sorted(
-        {
-            distribution.metadata["Name"]
-            for plugin, distribution in session.config.pluginmanager.list_plugin_distinfo()
-            if distribution.metadata["Name"].lower()
-            not in ({"pytest", "vfy"} if _vfy_bridge_plugin_enabled(session.config) else {"pytest"})
-            and not (
-                distribution.metadata["Name"].lower() == "pytest-mock"
-                and isinstance(plugin, ModuleType)
-                and trusted_pytest_mock_plugin(plugin, plugin.__name__)
-            )
-            and not (
-                distribution.metadata["Name"].lower() == "pytest-benchmark"
-                and trusted_pytest_benchmark_plugin(plugin, getattr(plugin, "__name__", ""))
-            )
-            and not (
-                distribution.metadata["Name"].lower() == "pytest-timeout"
-                and isinstance(plugin, ModuleType)
-                and trusted_pytest_timeout_plugin(plugin, plugin.__name__)
-            )
-            and not (
-                distribution.metadata["Name"].lower() == "platformdirs"
-                and isinstance(plugin, ModuleType)
-                and trusted_platformdirs_plugin(plugin, plugin.__name__)
-            )
-            and not (
-                distribution.metadata["Name"].lower() == "pytest-xdist"
-                and isinstance(plugin, ModuleType)
-                and trusted_xdist_plugin(plugin, plugin.__name__)
-            )
-            and not trusted_native_compatible_plugin(plugin, admitted)
-        }
-    )
+_DISTRIBUTION_ADAPTERS: dict[str, Callable[[ModuleType, str], bool]] = {
+    "pytest-mock": trusted_pytest_mock_plugin,
+    "pytest-benchmark": trusted_pytest_benchmark_plugin,
+    "pytest-timeout": trusted_pytest_timeout_plugin,
+    "platformdirs": trusted_platformdirs_plugin,
+    "pytest-xdist": trusted_xdist_plugin,
+}
+
+
+def _validate_loaded_distributions(config: Config) -> None:
+    plugins = config.pluginmanager.list_plugin_distinfo()
+    if not plugins:
+        return
+    internal = {"pytest", "vfy"} if _vfy_bridge_plugin_enabled(config) else {"pytest"}
+    external: set[str] = set()
+    for plugin, distribution in plugins:
+        name = distribution.metadata["Name"]
+        normalized = name.lower()
+        if normalized in internal:
+            continue
+        if isinstance(plugin, ModuleType):
+            adapter = _DISTRIBUTION_ADAPTERS.get(normalized)
+            if adapter is not None and adapter(plugin, plugin.__name__):
+                continue
+            if trusted_native_compatible_plugin(plugin, name):
+                continue
+        external.add(name)
     if external:
-        names = ", ".join(external)
+        names = ", ".join(sorted(external))
         raise UnsupportedExtensionError(
             f"native pytest does not execute third-party pytest plugins: {names}; "
             "remove those plugins or run this workflow with pytest"
         )
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionstart(session: Session) -> None:
     config = session.config
+    parallel.silence_worker_terminal(config)
+    if parallel.is_worker():
+        disable_worker_benchmarks(config)
+    _validate_loaded_distributions(config)
     if is_xdist_worker(config):
         from .xdist_codec import install_encoder  # noqa: PLC0415 - optional execnet dependency
 

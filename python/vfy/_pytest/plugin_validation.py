@@ -168,13 +168,7 @@ def _validate_conftest(
             "remove the declaration or run this workflow with pytest"
         )
     config = manager.getplugin("pytestconfig")
-    xdist_enabled = isinstance(config, Config) and is_native_xdist(config)
-    if declarations_pending and supported_declarations:
-        # Pytest registers a conftest before importing its pytest_plugins. The
-        # registration guard validates those imports before their hooks run.
-        xdist_enabled |= any(
-            name in XDIST_PLUGIN_NAMES and not manager.is_blocked(name) for name in declarations
-        )
+    xdist_enabled: bool | None = None
     for name, value in vars(module).items():
         # Match pluggy's hook discovery: module globals such as Werkzeug's
         # context-local proxies are callable but raise on attribute access.
@@ -187,9 +181,20 @@ def _validate_conftest(
         if not name.startswith("pytest_") and not isinstance(options, dict):
             continue
         hook_name = (options.get("specname") if isinstance(options, dict) else None) or name
+        if xdist_enabled is None and (
+            hook_name == "pytest_runtest_protocol" or hook_name in XDIST_CONFTEST_HOOKS
+        ):
+            xdist_enabled = isinstance(config, Config) and is_native_xdist(config)
+            if declarations_pending and supported_declarations:
+                # Pytest registers the conftest before its declared plug-ins.
+                xdist_enabled |= any(
+                    name in XDIST_PLUGIN_NAMES and not manager.is_blocked(name)
+                    for name in declarations
+                )
         _validate_protocol_execution_scope(
             hook_name,
-            native_xdist=xdist_enabled
+            native_xdist=hook_name == "pytest_runtest_protocol"
+            and bool(xdist_enabled)
             and not (isinstance(config, Config) and is_serial_xdist(config)),
             origin="project",
         )
@@ -273,13 +278,7 @@ def _validated_platformdirs_plugin(
     return True
 
 
-def _validated_randomly_phase_hook(
-    plugin: object,
-    plugin_name: str,
-    hook_name: str,
-    options: Mapping[str, object],
-    manager: PytestPluginManager,
-) -> bool:
+def _validated_randomly_plugin(plugin: object, plugin_name: str) -> bool:
     if plugin_name not in PYTEST_RANDOMLY_PLUGIN_NAMES:
         return False
     if not trusted_native_randomly_plugin(plugin, plugin_name):
@@ -288,7 +287,14 @@ def _validated_randomly_phase_hook(
             "from a final 5.x release. Use --engine=pytest for other versions "
             "or project-local plug-ins"
         )
-    if hook_name not in PYTEST_RANDOMLY_PHASE_HOOKS:
+
+    return True
+
+
+def _validate_randomly_phase_hook(
+    is_randomly: bool, hook_name: str, options: Mapping[str, object], manager: PytestPluginManager
+) -> bool:
+    if not is_randomly or hook_name not in PYTEST_RANDOMLY_PHASE_HOOKS:
         return False
     if (
         options.get("wrapper")
@@ -301,42 +307,63 @@ def _validated_randomly_phase_hook(
     return True
 
 
-def _validate_plugin_before_registration(
-    plugin: object, plugin_name: str, manager: PytestPluginManager
-) -> None:
-    """Check every external hook before Pluggy can install or replay one."""
+def _trusted_native_adapter(plugin: object, plugin_name: str, manager: PytestPluginManager) -> bool:
     module = plugin.__name__ if isinstance(plugin, ModuleType) else type(plugin).__module__
     if module == "_pytest.cacheprovider":
         raise UnsupportedExtensionError(
             "native pytest uses its Rust cache service; the stock cacheprovider cannot be enabled"
         )
     if module.startswith("_pytest.") or module in _NATIVE_ADAPTER_MODULES:
-        return
-    if any(
-        (
-            _trusted_worker_completion_recorder(plugin),
-            _trusted_vfy_mutation_plugin(plugin, plugin_name),
-        )
+        return True
+    if _trusted_worker_completion_recorder(plugin) or _trusted_vfy_mutation_plugin(
+        plugin, plugin_name
     ):
-        return
+        return True
     if isinstance(plugin, ModuleType) and _trusted_vfy_asyncio_plugin(plugin, plugin_name):
-        return
+        return True
     if _trusted_execution_probe(plugin, plugin_name):
-        return
+        return True
     if _trusted_execution_recorder(plugin, plugin_name):
-        return
+        return True
     if _vfy_bridge_plugin(plugin, plugin_name, manager) or (
         type(plugin) is XdistCacheReporter and plugin_name == "_vfy_native_xdist_cache_reporter"
     ):
-        return
+        return True
     # The native lifecycle drives pytest-timeout's protocol and call wrappers;
     # pytest runs its options, configuration, report header, and timer hooks.
-    if (
+    return (
         _validated_xdist_plugin(plugin, plugin_name)
         or _validated_platformdirs_plugin(plugin, plugin_name, manager)
         or _validated_pytest_timeout_plugin(plugin, plugin_name)
         or trusted_pytest_benchmark_plugin(plugin, plugin_name)
-    ):
+    )
+
+
+def _validate_xdist_protocol_hooks(config: Config) -> None:
+    """Apply parsed xdist options to protocol hooks registered before configuration."""
+    if is_serial_xdist(config):
+        return
+    manager = config.pluginmanager
+    # A registration notification can change the attributes of its plug-in.
+    for hook in manager.hook.pytest_runtest_protocol.get_hookimpls():
+        if _trusted_native_adapter(hook.plugin, hook.plugin_name, manager):
+            continue
+        origin = (
+            "project"
+            if isinstance(hook.plugin, ModuleType)
+            and (getattr(hook.plugin, "__file__", "") or "").endswith("conftest.py")
+            else f"third-party plugin {hook.plugin_name!r}"
+        )
+        _validate_protocol_execution_scope(
+            "pytest_runtest_protocol", native_xdist=True, origin=origin
+        )
+
+
+def _validate_plugin_before_registration(
+    plugin: object, plugin_name: str, manager: PytestPluginManager
+) -> None:
+    """Check every external hook before Pluggy can install or replay one."""
+    if _trusted_native_adapter(plugin, plugin_name, manager):
         return
     if isinstance(plugin, ModuleType) and (getattr(plugin, "__file__", "") or "").endswith(
         "conftest.py"
@@ -350,10 +377,8 @@ def _validate_plugin_before_registration(
         return
 
     mock_plugin = _validated_pytest_mock_plugin(plugin, plugin_name)
+    randomly_plugin = _validated_randomly_plugin(plugin, plugin_name)
     config = manager.get_plugin("pytestconfig")
-    native_xdist = (
-        isinstance(config, Config) and is_native_xdist(config) and not is_serial_xdist(config)
-    )
 
     for attribute_name in dir(plugin):
         options = manager.parse_hookimpl_opts(plugin, attribute_name)
@@ -362,12 +387,17 @@ def _validate_plugin_before_registration(
         hook_name = options.get("specname") or attribute_name
         _validate_protocol_execution_scope(
             hook_name,
-            native_xdist=native_xdist,
+            native_xdist=(
+                hook_name == "pytest_runtest_protocol"
+                and isinstance(config, Config)
+                and not is_serial_xdist(config)
+                and is_native_xdist(config)
+            ),
             origin=f"third-party plugin {plugin_name!r}",
             execution_started=bool(getattr(manager, "_native_execution_started", False)),
         )
         if (
-            _validated_randomly_phase_hook(plugin, plugin_name, hook_name, options, manager)
+            _validate_randomly_phase_hook(randomly_plugin, hook_name, options, manager)
             or (mock_plugin and hook_name == "pytest_configure")
             or (
                 hook_name == "pytest_configure_node"
@@ -428,14 +458,11 @@ def _validated_xdist_plugin(plugin: object, plugin_name: str) -> bool:
 
 
 def _trusted_vfy_asyncio_plugin(plugin: ModuleType, plugin_name: str) -> bool:
+    if plugin_name != _VFY_ASYNCIO_PLUGIN_MODULE or plugin.__name__ != _VFY_ASYNCIO_PLUGIN_MODULE:
+        return False
     origin = getattr(plugin, "__file__", None)
     expected = Path(__file__).resolve().parents[1] / "asyncio_plugin.py"
-    return (
-        plugin_name == _VFY_ASYNCIO_PLUGIN_MODULE
-        and plugin.__name__ == _VFY_ASYNCIO_PLUGIN_MODULE
-        and isinstance(origin, str)
-        and Path(origin).resolve() == expected
-    )
+    return isinstance(origin, str) and Path(origin).resolve() == expected
 
 
 def _trusted_vfy_mutation_plugin(plugin: object, plugin_name: str) -> bool:
@@ -482,7 +509,18 @@ def _guard_plugin_registration(manager: PytestPluginManager) -> None:
             # Let Pluggy preserve its existing duplicate and blocked-name behavior.
             return original_register(current_manager, plugin, name)
         _validate_plugin_before_registration(plugin, plugin_name, current_manager)
-        return original_register(current_manager, plugin, name)
+        # Pytest announces this same registration synchronously. Only that
+        # notification can reuse the validation, including in nested registration.
+        state = current_manager.__dict__
+        previous = state.get("_native_guarded_registration")
+        state["_native_guarded_registration"] = plugin
+        try:
+            return original_register(current_manager, plugin, name)
+        finally:
+            if previous is None:
+                state.pop("_native_guarded_registration", None)
+            else:
+                state["_native_guarded_registration"] = previous
 
     manager.__dict__["_native_registration_guard_installed"] = True
     manager.__dict__["register"] = register

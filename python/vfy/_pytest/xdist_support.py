@@ -91,11 +91,10 @@ def trusted_xdist_plugin(plugin: object, plugin_name: str) -> bool:
             return False
         origin = function.__code__.co_filename
     installed = installed_plugin_distribution("pytest-xdist")
-    return (
-        installed is not None
-        and pytest_plugin_version_supported("xdist", installed.version)
-        and Path(origin).resolve() == Path(str(installed.locate_file(relative))).resolve()
-    )
+    if installed is None or not pytest_plugin_version_supported("xdist", installed.version):
+        return False
+    expected = str(installed.locate_file(relative))
+    return origin == expected or Path(origin).resolve() == Path(expected).resolve()
 
 
 def is_xdist_worker(config: Config) -> bool:
