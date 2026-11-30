@@ -20,7 +20,7 @@ from copy import deepcopy
 from functools import cached_property
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, Protocol, Self, cast, override
+from typing import TYPE_CHECKING, Any, Never, Protocol, Self, cast, override
 
 from vfy import native
 
@@ -30,6 +30,7 @@ from .facade import (
     ExitCode,
     Interrupted,
     MarkDecorator,
+    PytestDeprecationWarning,
     PytestRemovedIn10Warning,
     hookimpl,
     skip as skip_test,
@@ -58,6 +59,7 @@ _BUILTIN_INI: dict[str, IniDeclaration] = {
     "usefixtures": ("args", [], ()),
     "testpaths": ("args", [], ()),
     "pythonpath": ("paths", [], ()),
+    "consider_namespace_packages": ("bool", False, ()),
     "addopts": ("args", [], ()),
     "required_plugins": ("args", [], ()),
     "minversion": ("string", "", ()),
@@ -406,7 +408,7 @@ class Config:
     def get_verbosity(self, verbosity_type: str | None = None) -> int:
         return native._pytest.get_independent_verbosity(self, verbosity_type)
 
-    def _processopt(self, option: argparse.Action) -> None:
+    def _processopt(self, option: Argument) -> None:
         if not hasattr(self.option, option.dest):
             setattr(self.option, option.dest, option.default)
 
@@ -936,18 +938,54 @@ class OptionGroup:
         self.options: list[Argument] = []
 
     def addoption(self, *names: str, **attrs: Any) -> None:  # noqa: ANN401 - custom argparse Actions accept arbitrary keyword arguments
-        action = self._parser._add_argument(*names, **attrs)
-        self.options.append(Argument(action, attrs))
+        self.options.append(self._parser._add_argument(*names, **attrs))
 
     _addoption = addoption
+
+
+class _StandaloneArgumentParser(argparse.ArgumentParser):
+    """Translate errors raised when a consumer uses pytest.Parser directly."""
+
+    def __init__(self, usage: str | None, prog: str | None) -> None:
+        super().__init__(
+            usage=usage, prog=prog, add_help=False, allow_abbrev=False, fromfile_prefix_chars="@"
+        )
+        self.extra_info: dict[str, str] = {}
+
+    @override
+    def error(self, message: str) -> Never:
+        details = "".join(f"\n  {key}: {value}" for key, value in sorted(self.extra_info.items()))
+        raise native._pytest.IndependentUsageError(
+            f"{self.format_usage()}{self.prog}: error: {message}{details}"
+        )
 
 
 class Parser:
     """Adapt plugin option registration to CPython's argument parser."""
 
-    def __init__(self, parser: argparse.ArgumentParser | None = None) -> None:
+    def __init__(
+        self,
+        usage: str | None = None,
+        processopt: Callable[[Argument], None] | None = None,
+        *,
+        prog: str | None = None,
+        _ispytest: bool = False,
+    ) -> None:
+        if not _ispytest:
+            warnings.warn(
+                PytestDeprecationWarning("A private pytest class or function was used."),
+                stacklevel=2,
+            )
+        parser = _StandaloneArgumentParser(usage, prog)
+        parser.add_argument("file_or_dir", nargs="*")
+        self._initialize(parser)
+        self.extra_info = parser.extra_info
+        self._processopt = processopt
+
+    @classmethod
+    def _for_session(cls, parser: argparse.ArgumentParser | None = None) -> Self:
         if parser is None:
-            self._parser = argument_parser()
+            parser = argument_parser()
         else:
             # Isolate registrations while retaining caller-owned declaration values and callbacks.
             declarations = [
@@ -961,26 +999,33 @@ class Parser:
                 for registry in parser._registries.values()
                 for callback in registry.values()
             )
-            self._parser = deepcopy(parser, {id(value): value for value in declarations})
+            parser = deepcopy(parser, {id(value): value for value in declarations})
         # The bootstrap still recognizes native -n, including retained-session
         # validation. Defer only its owned fallback spelling until third-party
         # declarations have had their normal registration opportunity.
-        for option in tuple(self._parser._actions):
+        for option in tuple(parser._actions):
             if (
                 vars(option).get("_vfy_native_worker_alias") is True
                 and "-n" in option.option_strings
             ):
                 option.option_strings = [name for name in option.option_strings if name != "-n"]
-                del self._parser._option_string_actions["-n"]
+                del parser._option_string_actions["-n"]
                 if not option.option_strings:
-                    self._parser._remove_action(option)
-                    for group in self._parser._action_groups:
+                    parser._remove_action(option)
+                    for group in parser._action_groups:
                         if option in group._group_actions:
                             group._group_actions.remove(option)
+        session_parser = cls.__new__(cls)
+        session_parser._initialize(parser)
+        return session_parser
+
+    def _initialize(self, parser: argparse.ArgumentParser) -> None:
+        self._parser = parser
         self._opt2dest = {
-            name: action.dest for action in self._parser._actions for name in action.option_strings
+            name: action.dest for action in parser._actions for name in action.option_strings
         }
-        self._processopt: Callable[[argparse.Action], None] | None = None
+        self.extra_info: dict[str, str] = {}
+        self._processopt: Callable[[Argument], None] | None = None
         self._groups: dict[str, OptionGroup] = {}
         self._ini: dict[str, IniDeclaration] = {
             name: (kind, list(default) if isinstance(default, list) else default, aliases)
@@ -996,14 +1041,15 @@ class Parser:
     def addoption(self, *names: str, **attrs: Any) -> None:  # noqa: ANN401 - custom argparse Actions accept arbitrary keyword arguments
         self._add_argument(*names, **attrs)
 
-    def _add_argument(self, *names: str, **attrs: Any) -> argparse.Action:  # noqa: ANN401 - custom argparse Actions accept arbitrary keyword arguments
-        option = self._parser.add_argument(*names, **attrs)
-        for name in option.option_strings:
+    def _add_argument(self, *names: str, **attrs: Any) -> Argument:  # noqa: ANN401 - custom argparse Actions accept arbitrary keyword arguments
+        action = self._parser.add_argument(*names, **attrs)
+        option = Argument(action, attrs)
+        for name in action.option_strings:
             self._opt2dest[name] = option.dest
         self.processoption(option)
         return option
 
-    def processoption(self, option: argparse.Action) -> None:
+    def processoption(self, option: Argument) -> None:
         if self._processopt is not None and option.dest:
             self._processopt(option)
 
@@ -1024,18 +1070,57 @@ class Parser:
             default = NativePytestConfiguration.ini_default(type)
         self._ini[name] = ("string" if type is None else type, default, tuple(aliases))
 
-    def parse(self, arguments: Sequence[str], final: bool) -> dict[str, object]:
+    def parse(
+        self,
+        args: Sequence[str | os.PathLike[str]],
+        namespace: argparse.Namespace | None = None,
+    ) -> argparse.Namespace:
+        if namespace is None:
+            namespace = argparse.Namespace()
+        return self._parser.parse_intermixed_args(
+            [os.fspath(argument) for argument in args], namespace
+        )
+
+    def _parse_session_options(self, arguments: Sequence[str], final: bool) -> dict[str, object]:
         if final:
             namespace = self._parser.parse_intermixed_args(arguments)
-        elif sys.version_info < (3, 12, 8) or (3, 13) <= sys.version_info < (3, 13, 1):
-            # Match pytest's early-parser workaround for older argparse.
-            namespace, unknown = self._parser.parse_known_args(arguments)
-            namespace.paths.extend(argument for argument in unknown if not argument.startswith("-"))
         else:
-            namespace, _unknown = self._parser.parse_known_intermixed_args(arguments)
+            namespace, _ = self._parse_known(arguments)
         values: dict[str, object] = {}
         values.update(vars(namespace))
+        values["paths"] = namespace.file_or_dir
         return values
+
+    def _parse_known(
+        self, arguments: Sequence[str], namespace: argparse.Namespace | None = None
+    ) -> tuple[argparse.Namespace, list[str]]:
+        if namespace is None:
+            namespace = argparse.Namespace()
+        if sys.version_info < (3, 12, 8) or (3, 13) <= sys.version_info < (3, 13, 1):
+            # Older argparse leaves intermixed positionals in the unknown list.
+            parsed, unknown = self._parser.parse_known_args(arguments, namespace)
+            flags = []
+            for argument in unknown:
+                if argument.startswith("-"):
+                    flags.append(argument)
+                else:
+                    parsed.file_or_dir.append(argument)
+            return parsed, flags
+        return self._parser.parse_known_intermixed_args(arguments, namespace)
+
+    def parse_known_and_unknown_args(
+        self, args: Sequence[str | os.PathLike[str]], namespace: argparse.Namespace | None = None
+    ) -> tuple[argparse.Namespace, list[str]]:
+        """Update the plug-in's namespace and return the flags it cannot yet parse."""
+        arguments = [os.fspath(value) for value in args]
+        return self._parse_known(arguments, namespace)
+
+    def parse_known_args(
+        self, args: Sequence[str | os.PathLike[str]], namespace: argparse.Namespace | None = None
+    ) -> argparse.Namespace:
+        """Update the plug-in's namespace with the arguments it can parse."""
+        parsed, _ = self.parse_known_and_unknown_args(args, namespace=namespace)
+        return parsed
 
     def install_native_worker_alias(self) -> None:
         """Retain the native worker aliases when no plugin owns those spellings.

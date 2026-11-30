@@ -171,9 +171,12 @@ def collect_baseline(
         if override is not None
         else config
     )
-    parser = Parser()
+    parser = Parser._for_session()
     register_coverage_options(parser)
-    options = cast("CoverageOptions", argparse.Namespace(**parser.parse(coverage_arguments, False)))
+    options = cast(
+        "CoverageOptions",
+        argparse.Namespace(**parser._parse_session_options(coverage_arguments, False)),
+    )
     coverage = Coverage(
         data_file=data_file,
         source=(
