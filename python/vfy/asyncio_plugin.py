@@ -11,6 +11,7 @@ import functools
 import importlib
 import inspect
 import socket
+import sys
 import warnings
 from collections.abc import (
     AsyncIterator,
@@ -21,7 +22,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from types import FunctionType, MethodType
+from types import FunctionType, MethodType, ModuleType
 from typing import TYPE_CHECKING, Any, Literal, cast, override
 
 import pluggy
@@ -47,14 +48,18 @@ from .asyncio_runtime import (
 if TYPE_CHECKING:
     import asyncio
 
+    from _pytest.fixtures import FixtureFunctionDefinition
+
 _ScopeName = Literal["function", "class", "module", "package", "session"]
 _CallableKind = Literal["coroutine", "asyncgen", "sync"]
 _CollectedNodes = pytest.Item | pytest.Collector | Sequence[pytest.Item | pytest.Collector] | None
 LoopFactory = Callable[[], "asyncio.AbstractEventLoop"]
 _SCOPES: tuple[_ScopeName, ...] = ("function", "class", "module", "package", "session")
-_SCOPE_PLANS = pytest.StashKey[dict[tuple[str | None, str | None, str], _ScopeName]]()
-_NATIVE_PLAIN_SYNC_FUNCTION = pytest.StashKey[bool]()
-_BUILTIN_ASYNCIO = pytest.StashKey[bool]()
+_SCOPE_PLANS: pytest.StashKey[dict[tuple[str | None, str | None, str], _ScopeName]] = (
+    pytest.StashKey()
+)
+_NATIVE_PLAIN_SYNC_FUNCTION: pytest.StashKey[bool] = pytest.StashKey()
+_BUILTIN_ASYNCIO: pytest.StashKey[bool] = pytest.StashKey()
 _UPSTREAM_NAMES = frozenset(("asyncio", "pytest_asyncio", "pytest_asyncio.plugin"))
 
 
@@ -97,6 +102,16 @@ def pytest_plugin_registered(
     for name in (plugin_name, getattr(plugin, "__name__", "")):
         if name and name.removeprefix("pytest-") in _UPSTREAM_NAMES:
             raise pytest.UsageError(_asyncio_plugin_conflict(name))
+    if plugin is sys.modules[__name__]:
+        # Register alongside the adapter so later plug-in fixtures can override it.
+        builtin = sys.modules.get("vfy._pytest.asyncio_builtin")
+        fixtures = (
+            _BUILTIN_POLICY_FIXTURES
+            if builtin is not None and manager.is_registered(builtin)
+            else _COMPAT_POLICY_FIXTURES
+        )
+        if manager.get_plugin(fixtures.__name__) is None:
+            manager.register(fixtures, fixtures.__name__)
 
 
 @pytest.hookimpl(trylast=True)
@@ -583,10 +598,29 @@ def _asyncio_loop_factory(request: pytest.FixtureRequest) -> LoopFactory | None:
     return cast("LoopFactory | None", getattr(request, "param", None))
 
 
-@pytest.fixture(scope="session", autouse=True)
-def event_loop_policy() -> asyncio.AbstractEventLoopPolicy:
+def _default_event_loop_policy() -> asyncio.AbstractEventLoopPolicy:
     """Policy used by scoped runners, overridable for compatibility."""
     return _policy()
+
+
+class _EventLoopPolicyFixtures(ModuleType):
+    def __init__(self, *, autouse: bool) -> None:
+        super().__init__("_vfy_event_loop_policy")
+        self.event_loop_policy = pytest.fixture(
+            scope="session", autouse=autouse, name="event_loop_policy"
+        )(_default_event_loop_policy)
+
+
+_BUILTIN_POLICY_FIXTURES = _EventLoopPolicyFixtures(autouse=False)
+_COMPAT_POLICY_FIXTURES = _EventLoopPolicyFixtures(autouse=True)
+
+
+def __getattr__(name: str) -> FixtureFunctionDefinition:
+    # Keep direct fixture imports available without registering the autouse
+    # declaration when pytest scans this module for fixtures.
+    if name == "event_loop_policy":
+        return _COMPAT_POLICY_FIXTURES.event_loop_policy
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class _PortAllocator:

@@ -14,13 +14,9 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol
 
-from vfy._pytest.plugin_support import disable_plugin_autoload
 from vfy.errors import VfyError
 from vfy.native import record_test_execution
-
-from .confirmation import _confirmation_message, _confirmation_pytest_args
-from .engine import TestEngine
-from .reports import _controller_message
+from vfy.output import OutputPolicy
 
 if TYPE_CHECKING:
     from vfy.native_types import PytestConfigRecord, TestRunRecord
@@ -112,6 +108,9 @@ def _configure_native_bridge_environment(
     if native_scheduling is not None and route in {"pytest-native", "native"}:
         environment["VFY_NATIVE_SCHEDULING"] = native_scheduling
     if route == "pytest-native":
+        # Only the explicit pytest bridge needs plug-in admission.
+        from vfy._pytest.plugin_support import disable_plugin_autoload  # noqa: PLC0415
+
         environment["VFY_NATIVE_COVERAGE_BRIDGE"] = "1"
         environment["VFY_NATIVE_WORKERS"] = str(workers or 1)
         # Native runs load their explicit adapter set; arbitrary installed
@@ -169,7 +168,7 @@ def _record_execution_evidence(
     try:
         primary = _record_test_result(history_path, primary_result_path, run_id, "primary")
     except (VfyError, OSError, RuntimeError, ValueError) as exc:
-        _controller_message(args, f"Test result evidence could not be recorded: {exc}")
+        OutputPolicy.from_args(args).notice(f"Test result evidence could not be recorded: {exc}")
     if (
         args.confirm_failures
         and completed == 1
@@ -178,8 +177,14 @@ def _record_execution_evidence(
         and not primary.infrastructure_failed
         and not (obsolete_check is not None and obsolete_check())
     ):
-        _controller_message(
-            args,
+        from .confirmation import (  # noqa: PLC0415 - fresh failure confirmation only
+            _confirmation_message,
+            _confirmation_pytest_args,
+        )
+        from .engine import TestEngine  # noqa: PLC0415 - fresh failure confirmation only
+
+        output = OutputPolicy.from_args(args)
+        output.notice(
             f"Confirming {len(primary.failed)} failed "
             f"test{'s' if len(primary.failed) != 1 else ''} in a fresh serial process",
         )
@@ -211,13 +216,12 @@ def _record_execution_evidence(
                 "confirmation",
             )
         except (VfyError, OSError, RuntimeError, ValueError) as exc:
-            _controller_message(
-                args,
+            output.notice(
                 "Failure confirmation could not be recorded; "
                 f"the original run remains failed: {exc}",
             )
         else:
-            _controller_message(args, _confirmation_message(primary, confirmation))
+            output.notice(_confirmation_message(primary, confirmation))
     return primary is not None and not primary.infrastructure_failed
 
 
