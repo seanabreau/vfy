@@ -337,6 +337,7 @@ pub(super) fn read_document(path: &Path, max_bytes: u64) -> Result<Value, CoreEr
     let mut rows = statement
         .query([])
         .map_err(|error| sql_error(path, error))?;
+    let mut observation_statement = None;
     while let Some(row) = rows.next().map_err(|error| sql_error(path, error))? {
         budget.check_text(row, &[1])?;
         let (id, nodeid, duration, has_observations) = (|| {
@@ -361,9 +362,22 @@ pub(super) fn read_document(path: &Path, max_bytes: u64) -> Result<Value, CoreEr
         if has_observations && let Some(fields) = entry.as_object_mut() {
             budget.reserve(4)?; // Colon, comma, and array delimiters.
             budget.include(&"observations")?;
+            // Prepare on first use so earlier row or budget errors take precedence.
+            let statement = match observation_statement {
+                Some(ref mut statement) => statement,
+                None => observation_statement.insert(
+                    transaction
+                        .prepare(
+                            "SELECT runs.run_id,attempt,outcome,failed_phase,duration_ms,duration_negative_zero \
+                             FROM observations LEFT JOIN runs ON runs.id=observations.run_id \
+                             WHERE test_id=?1 ORDER BY position",
+                        )
+                        .map_err(|error| sql_error(path, error))?,
+                ),
+            };
             fields.insert(
                 "observations".to_owned(),
-                Value::Array(read_observations(path, &transaction, id, &mut budget)?),
+                Value::Array(read_observations(path, statement, id, &mut budget)?),
             );
         }
         tests.insert(nodeid, entry);
@@ -377,12 +391,10 @@ pub(super) fn read_document(path: &Path, max_bytes: u64) -> Result<Value, CoreEr
 
 fn read_observations(
     path: &Path,
-    connection: &Connection,
+    statement: &mut rusqlite::Statement<'_>,
     id: i64,
     budget: &mut HistoryDocumentBudget,
 ) -> Result<Vec<Value>, CoreError> {
-    let mut statement = connection.prepare("SELECT runs.run_id,attempt,outcome,failed_phase,duration_ms,duration_negative_zero FROM observations LEFT JOIN runs ON runs.id=observations.run_id WHERE test_id=?1 ORDER BY position")
-        .map_err(|error| sql_error(path, error))?;
     let values = statement
         .query_map([id], |row| {
             let budget_error = |error| rusqlite::Error::ToSqlConversionFailure(Box::new(error));

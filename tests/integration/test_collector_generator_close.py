@@ -271,3 +271,63 @@ def test_context_manager_throw_preserves_exit_arcs(tmp_path: Path, exception: st
     assert (7, -5) in contexts[delegated]
     assert (13, -8) in contexts[cleanup]
     assert snapshots["native"] == expected
+
+
+@pytest.mark.parametrize("workers", [0, 2])
+@pytest.mark.skipif(sys.platform == "win32", reason="native pytest execution requires Unix")
+def test_await_exception_preserves_context_exit_arc(tmp_path: Path, workers: int) -> None:
+    project = VfyProject(tmp_path)
+    project.write(".coveragerc", "[run]\ncore = ctrace\n")
+    source = project.write(
+        "product.py", "async def wait_for(awaitable):\n    return await awaitable\n"
+    )
+    project.write(
+        "test_product.py",
+        "import asyncio\n"
+        "import pytest\n"
+        "from product import wait_for\n"
+        "\n"
+        "def test_failure():\n"
+        "    async def run():\n"
+        "        loop = asyncio.get_running_loop()\n"
+        "        future = loop.create_future()\n"
+        "        loop.call_soon(future.set_exception, ValueError('failed await'))\n"
+        "        with pytest.raises(ValueError, match='failed await'):\n"
+        "            await wait_for(future)\n"
+        "    asyncio.run(run())\n"
+        "\n"
+        "def test_success():\n"
+        "    async def run():\n"
+        "        loop = asyncio.get_running_loop()\n"
+        "        future = loop.create_future()\n"
+        "        loop.call_soon(future.set_result, 42)\n"
+        "        assert await wait_for(future) == 42\n"
+        "    asyncio.run(run())\n",
+    )
+    arguments = ("-q", "--cov=product", "--cov-branch", "--cov-context=test", "--cov-report=")
+    distribution = ("--numprocesses=2", "--dist=load") if workers else ()
+    xdist_plugin = ("-p", "xdist.plugin") if workers else ()
+    reference = tmp_path / ".coverage.reference"
+    actual = tmp_path / ".coverage.actual"
+    project.run_python(
+        "-m",
+        "pytest",
+        "-p",
+        "pytest_cov.plugin",
+        *xdist_plugin,
+        *distribution,
+        *arguments,
+        env={"COVERAGE_FILE": str(reference)},
+    ).expect(0)
+    project.run_vfy(
+        "test",
+        "--engine=pytest-native",
+        "--no-replay",
+        *distribution,
+        *arguments,
+        env={"COVERAGE_FILE": str(actual)},
+    ).expect(0)
+
+    expected = _snapshot(source, reference)
+    assert (2, -1) in expected["context_arcs"]["test_product.py::test_failure|run"]
+    assert _snapshot(source, actual) == expected

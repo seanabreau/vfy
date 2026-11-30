@@ -110,6 +110,47 @@ def test_ci_baseline_selects_changed_tests_and_restores_complete_coverage(
     assert replayed == _coverage(project)
 
 
+def test_ci_baseline_imports_setup_skips_without_call_timing(tmp_path: Path, engine: str) -> None:
+    project = _project(tmp_path, engine)
+    project.write(
+        "tests/test_skipped.py",
+        "import pytest\n\n@pytest.mark.skip(reason='unavailable')\n"
+        "def test_skipped():\n    raise AssertionError('skipped test body ran')\n",
+    )
+    project.git_commit("add setup-skipped test")
+    baseline = ".vfy/baseline.json"
+    exported = _run(project, engine, "--all", "--export-baseline", baseline, workers="2")
+    exported.expect(0)
+    assert "1 skipped" in exported.stdout
+
+    changed = "tests/test_a.py::test_a"
+    unaffected = "tests/test_b.py::test_b"
+    skipped = "tests/test_skipped.py::test_skipped"
+    history = json.loads((tmp_path / baseline).read_text())["history"]["tests"]
+    assert "duration_ms" not in history[skipped]
+    assert history[skipped]["observations"][0]["outcome"] == "skipped"
+
+    project.write("pkg/a.py", "def value():\n    return 1 + 0\n")
+    project.git_commit("change a")
+    planned = _run(
+        project,
+        engine,
+        "--baseline",
+        baseline,
+        "--plan-only",
+        "--plan-output",
+        ".vfy/plan.json",
+        workers="2",
+    )
+    planned.expect(0)
+    plan = json.loads((tmp_path / ".vfy/plan.json").read_text())["selection"]
+    assert plan["selected"] == [changed, skipped]
+    assert plan["durations"] == {
+        nodeid: history[nodeid]["duration_ms"] for nodeid in (changed, unaffected)
+    }
+    assert not plan["fallback_full"]
+
+
 def test_unchanged_ci_baseline_replays_without_execution(tmp_path: Path, engine: str) -> None:
     project = _project(tmp_path, engine)
     exported = _run(project, engine, "--all", "--export-baseline", ".vfy/baseline.json")
