@@ -10,9 +10,14 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, TypedDict, cast
 
-from ._pytest.collection_readiness import MISSING_FIXTURES_PREFIX, UNSUPPORTED_ITEMS_PREFIX
+from ._pytest.collection_readiness import (
+    COLLECTION_COUNT_ENV,
+    MISSING_FIXTURES_PREFIX,
+    UNSUPPORTED_ITEMS_PREFIX,
+)
 from ._version import __version__
 from .errors import VfyError
 from .native import (
@@ -503,12 +508,19 @@ def _diagnostics_collect(pytest_args: list[str], *, engine: str) -> dict[str, ob
     ):
         environment.pop(name, None)
     try:
-        result = capture_command(
-            command,
-            cwd=Path.cwd(),
-            environment=environment,
-            timeout=120,
-        )
+        with TemporaryDirectory(prefix="vfy-diagnostics-") as temporary:
+            count_path = Path(temporary) / "collection-count"
+            environment[COLLECTION_COUNT_ENV] = str(count_path)
+            result = capture_command(
+                command,
+                cwd=Path.cwd(),
+                environment=environment,
+                timeout=120,
+            )
+            try:
+                collected_count = int(count_path.read_text(encoding="ascii"))
+            except FileNotFoundError:
+                collected_count = None
     except subprocess.TimeoutExpired as error:
         return {
             "status": "timed_out",
@@ -519,8 +531,8 @@ def _diagnostics_collect(pytest_args: list[str], *, engine: str) -> dict[str, ob
             "unsupported_items": False,
             "missing_fixtures": False,
         }
-    # Projects such as humanize set `--color=yes` in `addopts`; the captured
-    # summary is reparsed and reprinted, so terminal markup must not survive.
+    # Projects can set `--color=yes` in `addopts`. Keep terminal markup out of
+    # the captured diagnostic, which is reprinted in both output formats.
     stdout, stderr = (_ANSI_ESCAPE.sub("", output) for output in (result.stdout, result.stderr))
     # Quiet collection lists one node ID per line; an ID that merely contains
     # "error", such as a test named for the error it checks, is not a finding.
@@ -534,16 +546,6 @@ def _diagnostics_collect(pytest_args: list[str], *, engine: str) -> dict[str, ob
         line.startswith(UNSUPPORTED_ITEMS_PREFIX) for line in stdout.splitlines()
     )
     missing_fixtures = any(line.startswith(MISSING_FIXTURES_PREFIX) for line in stdout.splitlines())
-    collected_count: int | None = None
-    for output in (stdout, stderr):
-        matches = re.findall(
-            r"(?m)^\s*(\d+)\s+(?:tests?|items?)\s+collected\b[^\n]*$",
-            output,
-        )
-        if matches:
-            collected_count = int(matches[-1])
-        elif re.search(r"(?m)^\s*no tests collected\b", output):
-            collected_count = 0
     return {
         "status": "collected" if result.returncode == 0 else "failed",
         "returncode": result.returncode,
