@@ -342,6 +342,7 @@ def _diagnostics_pytest_conflicts(
         xdist_supported_version,
     )
     from .run.engine import (  # noqa: PLC0415 - diagnostics only; other commands skip the engine modules
+        PYTEST_COV_PLUGIN_NAMES,
         _conflicting_asyncio_plugin_names,
         _native_packaged_pytest_plugins,
     )
@@ -376,6 +377,7 @@ def _diagnostics_pytest_conflicts(
     explicit = [
         (name, "resolved pytest addopts or diagnostics arguments")
         for name in plugin_names
+        if name not in PYTEST_COV_PLUGIN_NAMES
         if name == "no:vfy._pytest.native_pytest"
         or (not name.startswith(("no:", "_pytest.")) and name not in packaged)
     ]

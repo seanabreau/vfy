@@ -143,6 +143,7 @@ def _assert_owned(project: VfyProject) -> None:
         "_pytest.config",
         "_pytest.config.argparsing",
         "_pytest.outcomes",
+        "_pytest.capture",
         "_pytest.fixtures",
         "_pytest.compat",
         "_pytest.monkeypatch",
