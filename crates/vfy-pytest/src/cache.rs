@@ -5,11 +5,11 @@ use pyo3::exceptions::{PyOSError, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedStr;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyFloat, PyInt, PyList, PyString};
-use pyo3::{PyTraverseError, PyVisit};
+use pyo3::{Borrowed, PyTraverseError, PyVisit};
 use rustix::fs::{CWD, Mode, OFlags, RenameFlags, open, renameat_with};
 use serde::Deserializer as _;
-use serde::Serialize;
 use serde::de::{Deserialize, Visitor};
+use serde::{Serialize, Serializer};
 use serde_json::{Deserializer, Value};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, hash_map::Entry};
@@ -122,7 +122,47 @@ enum StepwiseCacheFormat {
 struct CacheCollectionReport {
     nodeid: String,
     outcome: CacheOutcome,
-    child_nodeids: Vec<String>,
+    child_nodeids: Vec<CollectionChildId>,
+}
+
+enum CollectionChildId {
+    Owned(String),
+    Python(PyBackedStr),
+}
+
+impl CollectionChildId {
+    fn as_str(&self) -> &str {
+        match self {
+            Self::Owned(value) => value,
+            Self::Python(value) => value.as_str(),
+        }
+    }
+}
+
+impl FromPyObject<'_, '_> for CollectionChildId {
+    type Error = PyErr;
+
+    fn extract(value: Borrowed<'_, '_, PyAny>) -> PyResult<Self> {
+        // Only exact strings can be retained without extending a subclass's
+        // lifetime or introducing a Python reference cycle.
+        if value.is_exact_instance_of::<PyString>() {
+            value.extract::<PyBackedStr>().map(Self::Python)
+        } else {
+            value.extract::<String>().map(Self::Owned)
+        }
+    }
+}
+
+impl Serialize for CollectionChildId {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for CollectionChildId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(Self::Owned)
+    }
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -502,7 +542,7 @@ impl NativeCacheSession {
         &mut self,
         nodeid: String,
         outcome: &str,
-        child_nodeids: Vec<String>,
+        child_nodeids: Vec<CollectionChildId>,
     ) -> PyResult<()> {
         let outcome = CacheOutcome::parse(outcome).ok_or_else(|| {
             PyValueError::new_err(format!("unknown pytest collection outcome {outcome:?}"))
@@ -1045,8 +1085,7 @@ fn apply_collection_reports(
                         report
                             .child_nodeids
                             .iter()
-                            .cloned()
-                            .map(|nodeid| (nodeid, Value::Bool(true))),
+                            .map(|nodeid| (nodeid.as_str().to_owned(), Value::Bool(true))),
                     );
                 }
             }
