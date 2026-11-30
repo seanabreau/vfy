@@ -8,12 +8,11 @@ import sys
 from collections.abc import Callable
 from typing import TYPE_CHECKING, TypedDict
 
-from ._cli_arguments import escape_arguments, restore_arguments
+from ._cli_arguments import escape_arguments, is_test_command, restore_arguments
 from ._version import __version__
 from .errors import VfyError
 from .native import (
     NativeTestInvocation,
-    is_test_cli,
     rewrite_serial_xdist,
     test_cli_schema,
     validate_vfy_options_json,
@@ -724,14 +723,6 @@ def _rewrite_serial_xdist_arguments(raw: list[str]) -> list[str] | None:
         return None if result is None else restore_arguments(result, marker)
 
 
-def _is_test_command(raw: list[str]) -> bool:
-    try:
-        return is_test_cli(raw)
-    except UnicodeEncodeError:
-        escaped, _ = escape_arguments(raw)
-        return is_test_cli(escaped)
-
-
 def _parse_mutation_arguments(raw: list[str], command_index: int) -> argparse.Namespace:
     if "--" in raw[command_index + 1 :]:
         raise VfyError("vfy mutate accepts pytest options directly; remove the `--` separator")
@@ -759,7 +750,7 @@ def _parse_mutation_arguments(raw: list[str], command_index: int) -> argparse.Na
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse vfy arguments and suggest valid commands for unsupported forms."""
     raw = list(sys.argv[1:] if argv is None else argv)
-    if _is_test_command(raw):
+    if is_test_command(raw):
         from .run.entry import parse  # noqa: PLC0415 - run.entry imports this module
 
         return parse(raw)

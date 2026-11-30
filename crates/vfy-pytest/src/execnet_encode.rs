@@ -1,14 +1,14 @@
 //! Execnet serialization for values whose encoding matches the upstream serializer.
 
-use std::collections::HashSet;
-
-use pyo3::exceptions::PyUnicodeEncodeError;
+use pyo3::exceptions::{PyOverflowError, PyUnicodeEncodeError};
+use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::pyclass::{PyTraverseError, PyVisit};
 use pyo3::types::{
     PyBool, PyBytes, PyCFunction, PyComplex, PyDict, PyFloat, PyFrozenSet, PyFunction, PyInt,
     PyList, PySet, PyString, PyTuple, PyType,
 };
+use rustc_hash::FxHashSet;
 
 const MAX_DEPTH: usize = 128;
 const MAX_VISITS: usize = 1_000_000;
@@ -21,13 +21,13 @@ enum Admission {
 
 struct WatchedAttribute {
     owner: Py<PyAny>,
-    name: &'static str,
+    name: Py<PyString>,
     value: Py<PyAny>,
     code: Option<Py<PyAny>>,
 }
 
 struct GraphAdmission {
-    ancestors: HashSet<usize>,
+    ancestors: FxHashSet<usize>,
     visits: usize,
 }
 
@@ -38,7 +38,7 @@ pub(crate) struct NativeExecnetEncoder {
     methods: Vec<(Py<PyType>, Py<PyAny>)>,
     watched: Vec<WatchedAttribute>,
     namespace: Py<PyDict>,
-    globals: Vec<(&'static str, Py<PyAny>)>,
+    globals: Vec<(Py<PyString>, Py<PyAny>)>,
     initial_admission: Admission,
 }
 
@@ -81,7 +81,7 @@ impl NativeExecnetEncoder {
             if self
                 .namespace
                 .bind(py)
-                .get_item(name)?
+                .get_item(name.bind(py))?
                 .is_none_or(|value| !value.is(expected.bind(py)))
             {
                 return Ok(Admission::Upstream);
@@ -98,12 +98,12 @@ impl NativeExecnetEncoder {
             }
         }
         for watched in &self.watched {
-            let current = watched.owner.bind(py).getattr(watched.name)?;
+            let current = watched.owner.bind(py).getattr(watched.name.bind(py))?;
             if !current.is(watched.value.bind(py)) {
                 return Ok(Admission::Upstream);
             }
             if let Some(code) = &watched.code
-                && !current.getattr("__code__")?.is(code.bind(py))
+                && !current.getattr(intern!(py, "__code__"))?.is(code.bind(py))
             {
                 return Ok(Admission::Upstream);
             }
@@ -182,14 +182,14 @@ impl NativeExecnetEncoder {
                 }
                 self.watched.push(WatchedAttribute {
                     owner: value.clone().unbind(),
-                    name: "__defaults__",
+                    name: intern!(py, "__defaults__").clone().unbind(),
                     value: defaults.unbind(),
                     code: None,
                 });
             }
             self.watched.push(WatchedAttribute {
                 owner: serializer.clone().unbind(),
-                name,
+                name: PyString::intern(py, name).unbind(),
                 value: value.unbind(),
                 code: Some(code.unbind()),
             });
@@ -221,7 +221,10 @@ impl NativeExecnetEncoder {
             {
                 self.initial_admission = Admission::Upstream;
             }
-            self.globals.push((name, value.unbind()));
+            self.globals.push((
+                PyString::intern(namespace.py(), name).unbind(),
+                value.unbind(),
+            ));
         }
         let struct_module = namespace.get_item("struct")?.ok_or_else(|| {
             pyo3::exceptions::PyValueError::new_err("execnet struct module is missing")
@@ -241,7 +244,7 @@ impl NativeExecnetEncoder {
             }
             self.watched.push(WatchedAttribute {
                 owner: owner.unbind(),
-                name,
+                name: PyString::intern(namespace.py(), name).unbind(),
                 value: value.unbind(),
                 code: None,
             });
@@ -279,7 +282,7 @@ impl NativeExecnetEncoder {
             }
             self.watched.push(WatchedAttribute {
                 owner: opcodes.clone().unbind(),
-                name,
+                name: PyString::intern(namespace.py(), name).unbind(),
                 value: value.unbind(),
                 code: None,
             });
@@ -316,18 +319,21 @@ fn encode(
     match kind(value) {
         Some("NoneType") => bytes.push(b'L'),
         Some("bool") => bytes.push(if value.extract::<bool>()? { b'R' } else { b'C' }),
-        Some("int") => {
-            if !value.ge(i32::MIN)? {
-                return Ok(Admission::Upstream);
-            }
-            if value.le(i32::MAX)? {
+        Some("int") => match value.extract::<i32>() {
+            Ok(integer) => {
                 bytes.push(b'F');
-                bytes.extend_from_slice(&value.extract::<i32>()?.to_be_bytes());
-            } else {
+                bytes.extend_from_slice(&integer.to_be_bytes());
+            }
+            Err(error) if error.is_instance_of::<PyOverflowError>(value.py()) => {
+                if !value.ge(i32::MIN)? {
+                    // Execnet uses struct.pack for values below the signed limit.
+                    return Ok(Admission::Upstream);
+                }
                 bytes.push(b'H');
                 return byte_sequence(bytes, value.str()?.to_str()?.as_bytes());
             }
-        }
+            Err(error) => return Err(error),
+        },
         Some("str") => {
             let text = match value.cast::<PyString>()?.to_str() {
                 Ok(text) => text,
@@ -430,10 +436,12 @@ impl NativeExecnetEncoder {
         }
         for watched in &self.watched {
             visit.call(&watched.owner)?;
+            visit.call(&watched.name)?;
             visit.call(&watched.value)?;
             visit.call(&watched.code)?;
         }
-        for (_, value) in &self.globals {
+        for (name, value) in &self.globals {
+            visit.call(name)?;
             visit.call(value)?;
         }
         Ok(())
@@ -485,7 +493,7 @@ impl NativeExecnetEncoder {
         let filename = upstream.getattr("__code__")?.getattr("co_filename")?;
         encoder.watched.push(WatchedAttribute {
             owner: upstream.clone().unbind(),
-            name: "__code__",
+            name: intern!(py, "__code__").clone().unbind(),
             value: upstream.getattr("__code__")?.unbind(),
             code: None,
         });
@@ -511,7 +519,7 @@ impl NativeExecnetEncoder {
             &mut bytes,
             0,
             &mut GraphAdmission {
-                ancestors: HashSet::new(),
+                ancestors: FxHashSet::default(),
                 visits: 0,
             },
         )? == Admission::Upstream

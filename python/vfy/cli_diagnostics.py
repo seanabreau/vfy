@@ -94,17 +94,19 @@ def _diagnostics_command(args: argparse.Namespace, config: Config) -> int:
         from .run.engine import (  # noqa: PLC0415 - diagnostics only; other commands skip the engine modules
             TestEngine,
             _installed_pytest_version,
-            _native_plugin_inventory,
             _native_runner_unavailability_reason,
             _pytest_plugin_names,
             _resolve_pytest_configuration,
             _select_test_engine,
+            native_plugin_plan,
         )
 
         pytest_version = _installed_pytest_version()[0]
         configuration = _resolve_pytest_configuration(pytest_args, engine=TestEngine(args.engine))
         record = configuration.projection
-        plugin_inventory = _native_plugin_inventory(configuration) if native_engine else []
+        plugin_inventory = (
+            native_plugin_plan(configuration, (), describe=True)[1] if native_engine else []
+        )
         if not native_engine:
             _select_test_engine(args, pytest_args, configuration)
         configured_args = list(record["configured_args"])
