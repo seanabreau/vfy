@@ -12,6 +12,54 @@ from tests.support.platforms import requires_native_pytest
 from tests.support.vfy_project import VfyProject
 
 
+def test_asyncio_cli_and_live_runner_options_match_upstream(tmp_path: Path) -> None:
+    for plugin in ("pytest_asyncio.plugin", "vfy.asyncio_plugin"):
+        project = VfyProject(tmp_path / plugin)
+        project.write(
+            "pytest.ini",
+            "[pytest]\n"
+            "asyncio_mode = strict\n"
+            "asyncio_debug = false\n"
+            "asyncio_default_fixture_loop_scope = function\n"
+            "asyncio_default_test_loop_scope = module\n",
+        )
+        project.write(
+            "conftest.py",
+            dedent("""\
+                import pytest
+
+                @pytest.hookimpl(tryfirst=True)
+                def pytest_runtest_setup(item):
+                    if item.name == "test_explicit_function_scope":
+                        item.config.option.asyncio_debug = False
+            """),
+        )
+        project.write(
+            "test_options.py",
+            dedent("""\
+                import asyncio
+
+                import pytest
+
+                async def test_default_module_scope():
+                    loop = asyncio.get_running_loop()
+                    assert loop.get_debug() is True
+
+                @pytest.mark.asyncio(loop_scope="function")
+                async def test_explicit_function_scope():
+                    assert asyncio.get_running_loop().get_debug() is False
+
+                async def test_module_runner_retains_its_debug_setting():
+                    assert asyncio.get_running_loop().get_debug() is True
+            """),
+        )
+        result = project.run_pytest(
+            "-p", plugin, "--asyncio-mode=auto", "--asyncio-debug", "-q", load_xdist=False
+        )
+        result.expect(0)
+        assert "3 passed" in result.stdout
+
+
 def test_skipped_parameter_does_not_add_a_runner_to_other_parameters(tmp_path: Path) -> None:
     results = []
     for plugin in ("pytest_asyncio.plugin", "vfy.asyncio_plugin"):

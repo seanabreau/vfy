@@ -22,7 +22,6 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from dataclasses import dataclass
 from types import FunctionType, MethodType, ModuleType
 from typing import TYPE_CHECKING, Any, Literal, cast, override
 
@@ -64,27 +63,20 @@ _BUILTIN_ASYNCIO: pytest.StashKey[bool] = pytest.StashKey()
 _UPSTREAM_NAMES = frozenset(("asyncio", "pytest_asyncio", "pytest_asyncio.plugin"))
 
 
-@dataclass(frozen=True)
-class _Settings:
-    mode: str
-    debug: bool
-    fixture_scope: str | None
-    test_scope: str
+def _asyncio_mode(config: pytest.Config) -> str:
+    mode = config.getoption("asyncio_mode")
+    return cast("str", config.getini("asyncio_mode") if mode is None else mode)
 
-    @classmethod
-    def read(cls, config: pytest.Config) -> _Settings:
-        mode = config.getoption("asyncio_mode")
-        if mode is None:
-            mode = config.getini("asyncio_mode")
-        debug = config.getoption("asyncio_debug")
-        if debug is None:
-            debug = config.getini("asyncio_debug")
-        return cls(
-            mode,
-            debug is True or debug == "true",
-            config.getini("asyncio_default_fixture_loop_scope") or None,
-            config.getini("asyncio_default_test_loop_scope"),
-        )
+
+def _asyncio_debug(config: pytest.Config) -> bool:
+    debug = config.getoption("asyncio_debug")
+    if debug is None:
+        debug = config.getini("asyncio_debug")
+    return debug is True or debug == "true"
+
+
+def _default_fixture_loop_scope(config: pytest.Config) -> str | None:
+    return cast("str | None", config.getini("asyncio_default_fixture_loop_scope") or None)
 
 
 class VfyAsyncioSpecs:
@@ -149,15 +141,19 @@ def pytest_load_initial_conftests(early_config: pytest.Config) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    settings = _Settings.read(config)
+    mode = _asyncio_mode(config)
+    # Parse the debug option during configuration so invalid INI values fail here.
+    _asyncio_debug(config)
+    fixture_scope = _default_fixture_loop_scope(config)
+    test_scope = config.getini("asyncio_default_test_loop_scope")
     from .native import validate_asyncio_config  # noqa: PLC0415 - decorators remain extension-free
 
     try:
-        validate_asyncio_config(settings.mode, settings.fixture_scope, settings.test_scope)
+        validate_asyncio_config(mode, fixture_scope, test_scope)
     except ValueError as error:
         raise pytest.UsageError(str(error)) from error
     config.addinivalue_line("markers", "asyncio(loop_scope, loop_factories): run with vfy asyncio")
-    if settings.fixture_scope is None and not config.stash.get(_BUILTIN_ASYNCIO, False):
+    if fixture_scope is None and not config.stash.get(_BUILTIN_ASYNCIO, False):
         warnings.warn(
             pytest.PytestDeprecationWarning(
                 "Set asyncio_default_fixture_loop_scope explicitly; an unset value uses "
@@ -168,11 +164,14 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 def pytest_report_header(config: pytest.Config) -> list[str]:
-    settings = _Settings.read(config)
+    mode = _asyncio_mode(config)
+    debug = _asyncio_debug(config)
+    fixture_scope = _default_fixture_loop_scope(config)
+    test_scope = config.getini("asyncio_default_test_loop_scope")
     return [
-        f"asyncio: mode={settings.mode}, debug={settings.debug}, "
-        f"asyncio_default_fixture_loop_scope={settings.fixture_scope}, "
-        f"asyncio_default_test_loop_scope={settings.test_scope}"
+        f"asyncio: mode={mode}, debug={debug}, "
+        f"asyncio_default_fixture_loop_scope={fixture_scope}, "
+        f"asyncio_default_test_loop_scope={test_scope}"
     ]
 
 
@@ -228,7 +227,11 @@ def _test_scope(item: pytest.Function) -> _ScopeName:
     # Collection validates marker options once. Live setup can replace its scope.
     explicit = marker.kwargs.get("loop_scope") or marker.kwargs.get("scope")
     return _plan_loop_scope(
-        explicit, _Settings.read(item.config).test_scope, "function", "loop_scope", item.config
+        explicit,
+        item.config.getini("asyncio_default_test_loop_scope"),
+        "function",
+        "loop_scope",
+        item.config,
     )
 
 
@@ -322,7 +325,7 @@ _PREDICATES = tuple(
 
 def _managed_marker(item: pytest.Function) -> pytest.Mark | None:
     marker = item.get_closest_marker("asyncio")
-    if marker is None and _Settings.read(item.config).mode == "auto":
+    if marker is None and _asyncio_mode(item.config) == "auto":
         item.add_marker("asyncio")
         marker = item.get_closest_marker("asyncio")
     return marker
@@ -390,7 +393,7 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
         ids=ids,
         indirect=True,
         scope=_plan_loop_scope(
-            scope, _Settings.read(item.config).test_scope, "function", "loop_scope"
+            scope, item.config.getini("asyncio_default_test_loop_scope"), "function", "loop_scope"
         ),
     )
 
@@ -452,7 +455,7 @@ def warn_asyncio_test(pyfuncitem: pytest.Function) -> None:
                 "remove the mark unless setup supplies a coroutine"
             )
         )
-    elif _Settings.read(pyfuncitem.config).mode == "strict":
+    elif _asyncio_mode(pyfuncitem.config) == "strict":
         for name, definitions in pyfuncitem._fixtureinfo.name2fixturedefs.items():
             if (
                 definitions
@@ -521,13 +524,14 @@ def pytest_fixture_setup(
         raise
     function = fixturedef.func
     explicit = bool(getattr(function, "_force_asyncio_fixture", False))
-    settings = _Settings.read(request.config)
+    mode = _asyncio_mode(request.config)
+    fixture_scope = _default_fixture_loop_scope(request.config)
     kind = _callable_kind(request.config, function)
-    if not explicit and (settings.mode == "strict" or kind == "sync"):
+    if not explicit and (mode == "strict" or kind == "sync"):
         return (yield)
     scope = _plan_loop_scope(
         getattr(function, "_loop_scope", None) or None,
-        settings.fixture_scope,
+        fixture_scope,
         fixturedef.scope,
         "loop_scope",
         request.config,
@@ -582,7 +586,7 @@ def _runner_fixture(scope: _ScopeName) -> object:
         _asyncio_loop_factory: LoopFactory | None,
     ) -> Iterator[asyncio.Runner]:
         with _runner_lifetime(
-            event_loop_policy, _asyncio_loop_factory, _Settings.read(request.config).debug
+            event_loop_policy, _asyncio_loop_factory, _asyncio_debug(request.config)
         ) as runner:
             yield runner
 
