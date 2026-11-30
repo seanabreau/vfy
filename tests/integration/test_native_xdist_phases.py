@@ -238,7 +238,7 @@ def test_report_hooks_keep_custom_sections_and_phase_clock_bounds(
     assert sections["native"] == sections["upstream"]
 
 
-@pytest.mark.parametrize("workers", ["0", "1"])
+@pytest.mark.parametrize("workers", ["0", "1", "2"])
 def test_dispatched_cases_retain_their_own_html_attachment_assets(
     tmp_path: Path, workers: str
 ) -> None:
@@ -251,6 +251,7 @@ def test_dispatched_cases_retain_their_own_html_attachment_assets(
             dedent("""\
                 import os
                 from importlib import import_module
+                from pathlib import Path
                 import pytest
 
                 html_extras = import_module(os.environ['HTML_EXTRAS']).extras
@@ -262,8 +263,11 @@ def test_dispatched_cases_retain_their_own_html_attachment_assets(
                     extras.append(html_extras.text(value + ' teardown', name='teardown'))
 
                 @pytest.mark.parametrize('value', ['alpha', 'beta', 'gamma'])
-                def test_attachment(value, attachment, extras):
-                    extras.append(html_extras.text(value + ' call', name='call'))
+                def test_attachment(value, attachment, extras, request):
+                    worker_input = getattr(request.config, "workerinput", {})
+                    worker = worker_input.get("workerid", "controller")
+                    Path(f'seen-{worker}').touch()
+                    extras.append(html_extras.text(value + ' call é & "', name='call'))
                 """),
         )
         arguments = (f"--numprocesses={workers}", "--html=results.html", "-q")
@@ -292,6 +296,8 @@ def test_dispatched_cases_retain_their_own_html_attachment_assets(
             )
         result.expect(0)
         assert "3 passed" in result.stdout
+        if workers == "2":
+            assert {path.name for path in project.root.glob("seen-*")} == {"seen-gw0", "seen-gw1"}
         document = (project.root / "results.html").read_text()
         if route == "upstream":
             blob = re.search(r'data-jsonblob="([^"]+)"', document)
@@ -314,7 +320,7 @@ def test_dispatched_cases_retain_their_own_html_attachment_assets(
         assert evidence[route] == {
             f"test_attachments.py::test_attachment[{value}]": [
                 f"{value} setup",
-                f"{value} call",
+                f'{value} call é & "',
                 *([f"{value} teardown"] if route == "native" else []),
             ]
             for value in ("alpha", "beta", "gamma")
