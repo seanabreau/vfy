@@ -593,6 +593,7 @@ def _asyncio_loop_factory(request: pytest.FixtureRequest) -> LoopFactory | None:
 
 
 def _default_event_loop_policy() -> asyncio.AbstractEventLoopPolicy:
+    """Policy used by scoped runners, overridable for compatibility."""
     return _policy()
 
 
