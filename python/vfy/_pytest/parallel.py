@@ -18,7 +18,7 @@ from functools import partial
 from io import TextIOWrapper
 from pathlib import Path
 from types import BuiltinFunctionType, CodeType, FunctionType, GeneratorType, MethodType, ModuleType
-from typing import TYPE_CHECKING, NoReturn, TextIO, cast
+from typing import TYPE_CHECKING, NoReturn, cast
 
 import pytest
 from _pytest import (
@@ -51,6 +51,8 @@ from . import compact_collection, lazy_function, parameter_family
 from .plugin_support import worker_seed_environment, worker_seeds
 
 if TYPE_CHECKING:
+    from typing import TextIO
+
     from vfy._pytest_native import (
         NativeExecutionSession,
         NativeParallelSession,
@@ -66,11 +68,11 @@ class ForkStart(Enum):
     AUTOMATIC = "automatic"
 
 
-_worker_terminal = pytest.StashKey[TextIO]()
-_worker_html = pytest.StashKey[bool]()
-_automatic_fork_candidate = pytest.StashKey[bool]()
-_collected_fork_child = pytest.StashKey[ForkStart]()
-_collected_fork_controller = pytest.StashKey["NativeRunResult"]()
+_worker_terminal: pytest.StashKey[TextIO] = pytest.StashKey()
+_worker_html: pytest.StashKey[bool] = pytest.StashKey()
+_automatic_fork_candidate: pytest.StashKey[bool] = pytest.StashKey()
+_collected_fork_child: pytest.StashKey[ForkStart] = pytest.StashKey()
+_collected_fork_controller: pytest.StashKey[NativeRunResult] = pytest.StashKey()
 _MONKEYPATCH_NOTSET: object = getattr(pytest_monkeypatch, "notset", NOTSET)
 
 _fork_os_functions = tuple(
