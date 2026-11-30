@@ -62,12 +62,47 @@ fn read_history(path: &Path, max_bytes: u64) -> Result<serde_json::Value, CoreEr
     }
 }
 
-fn write_json(path: &Path, value: &impl Serialize) -> Result<(), CoreError> {
-    let bytes = serde_json::to_vec_pretty(value).map_err(CoreError::Serialization)?;
-    if bytes.len() as u64 > MAX_ARTIFACT_BYTES {
-        return Err(invalid("artifact exceeds 128 MiB"));
+/// Collects serialized output and fails the write that would pass `limit`.
+struct BoundedBuffer {
+    bytes: Vec<u8>,
+    limit: u64,
+}
+
+impl std::io::Write for BoundedBuffer {
+    fn write(&mut self, chunk: &[u8]) -> std::io::Result<usize> {
+        if (self.bytes.len() + chunk.len()) as u64 > self.limit {
+            return Err(std::io::ErrorKind::FileTooLarge.into());
+        }
+        self.bytes.extend_from_slice(chunk);
+        Ok(chunk.len())
     }
-    atomic_write(path, &bytes).map_err(|source| CoreError::ArtifactIo {
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn write_json(path: &Path, value: &impl Serialize) -> Result<(), CoreError> {
+    write_json_bounded(path, value, MAX_ARTIFACT_BYTES)
+}
+
+fn write_json_bounded(
+    path: &Path,
+    value: &impl Serialize,
+    max_bytes: u64,
+) -> Result<(), CoreError> {
+    let mut buffer = BoundedBuffer {
+        bytes: Vec::new(),
+        limit: max_bytes,
+    };
+    serde_json::to_writer_pretty(&mut buffer, value).map_err(|error| {
+        if error.io_error_kind() == Some(std::io::ErrorKind::FileTooLarge) {
+            invalid("artifact exceeds 128 MiB")
+        } else {
+            CoreError::Serialization(error)
+        }
+    })?;
+    atomic_write(path, &buffer.bytes).map_err(|source| CoreError::ArtifactIo {
         path: path.to_path_buf(),
         operation: "write CI artifact",
         source,
