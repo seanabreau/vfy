@@ -51,6 +51,11 @@ effects, failure messages, and teardown. Reduce differences to a small case and
 check [Compatibility](../about/compatibility.md). For coverage, reports, workers,
 and the edit loop, use [Run tests with vfy](run-tests.md).
 
+If collection fails on a private `_pytest` import, look for a public pytest
+equivalent. For example, annotate capture fixtures with `pytest.CaptureFixture`.
+When collection needs a private import, try `--engine=pytest-native` and
+compare the full run with pytest.
+
 Check plug-in behavior with a test that needs it. The `native` and `pytest-native` engines admit different plug-ins, so run `vfy diagnostics --collect` and the
 comparison with the **same** engine. Pass `--engine=pytest-native` to check pytest collection with vfy execution.
 For example, supported Hypothesis releases
