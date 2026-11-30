@@ -8,6 +8,7 @@ mod compile;
 mod execute;
 mod fixture_lookup;
 mod fixture_setup;
+mod fixture_subtest;
 mod model;
 mod native_session;
 mod report;

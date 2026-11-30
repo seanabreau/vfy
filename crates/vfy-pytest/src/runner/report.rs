@@ -48,7 +48,7 @@ pub(super) fn render_item_failure(
     })
 }
 
-fn format_failure_representation(
+pub(super) fn format_failure_representation(
     py: Python<'_>,
     representation: &Bound<'_, PyAny>,
 ) -> PyResult<String> {

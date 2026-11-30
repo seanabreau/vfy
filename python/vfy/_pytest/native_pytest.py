@@ -93,6 +93,7 @@ from .run_retention import (
 )
 from .terminal_capture import (
     _capture_summary_chars,
+    _native_subtest_summary,
     _publish_terminal_capture_reports,
     _render_native_terminal_summary,
     _retains_native_capture_locations,
@@ -816,7 +817,8 @@ def pytest_terminal_summary(
     requested_durations = config.option.durations
     config.option.durations = None
     try:
-        yield
+        with _native_subtest_summary(terminalreporter, result):
+            yield
     finally:
         config.option.durations = requested_durations
     note = config.stash.get(_worker_benchmarks_note_key, None)

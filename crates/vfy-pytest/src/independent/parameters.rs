@@ -231,10 +231,26 @@ fn parameter_choices<'py>(
     } else {
         ValueShape::Sequence
     };
+    let py = args.py();
+    let parameter_set_type = py
+        .import("vfy.independent.facade")?
+        .getattr("ParameterSet")?;
     for values in args.get_item(1)?.try_iter()? {
         let values = values?;
-        let actual = parameter_values(values.clone(), names.len(), shape)?;
-        parameters.push((values, actual));
+        let (sequence, parameter_set) = if values.is_instance(&parameter_set_type)? {
+            (values.getattr("values")?, Some(values))
+        } else if matches!(shape, ValueShape::Single) {
+            (PyTuple::new(py, [&values])?.into_any(), None)
+        } else {
+            (values, None)
+        };
+        let actual = sequence.try_iter()?.collect::<PyResult<Vec<_>>>()?;
+        if actual.len() != names.len() {
+            return Err(PyValueError::new_err(
+                "parametrize names and values have different lengths",
+            ));
+        }
+        parameters.push((parameter_set, actual));
     }
     let source = kwargs.get_item("ids")?;
     if parameters.is_empty() {
@@ -246,9 +262,15 @@ fn parameter_choices<'py>(
     parameters
         .into_iter()
         .enumerate()
-        .map(|(index, (values, actual))| {
-            let explicit_id = metadata(&values, "id")?.filter(|value| !value.is_none());
-            let parameter_marks = parameter_marks(&values)?;
+        .map(|(index, (parameter_set, actual))| {
+            let (explicit_id, parameter_marks) = if let Some(set) = parameter_set {
+                (
+                    metadata(&set, "id")?.filter(|id| !id.is_none()),
+                    parameter_marks(&set)?,
+                )
+            } else {
+                (None, Vec::new())
+            };
             let id = ids.select(
                 &actual,
                 names,
@@ -361,31 +383,6 @@ enum ValueShape {
     /// Names given as a comma-separated string or a sequence: each value is
     /// a sequence of argument values.
     Sequence,
-}
-
-fn parameter_values(
-    values: Bound<'_, PyAny>,
-    name_count: usize,
-    shape: ValueShape,
-) -> PyResult<Vec<Bound<'_, PyAny>>> {
-    let py = values.py();
-    let values = if values.is_instance(
-        &py.import("vfy.independent.facade")?
-            .getattr("ParameterSet")?,
-    )? {
-        values.getattr("values")?
-    } else if matches!(shape, ValueShape::Single) {
-        PyTuple::new(py, [&values])?.into_any()
-    } else {
-        values
-    };
-    let values = values.try_iter()?.collect::<PyResult<Vec<_>>>()?;
-    if values.len() != name_count {
-        return Err(PyValueError::new_err(
-            "parametrize names and values have different lengths",
-        ));
-    }
-    Ok(values)
 }
 
 fn parameter_scope(kwargs: &Bound<'_, PyDict>) -> PyResult<Option<FixtureScope>> {

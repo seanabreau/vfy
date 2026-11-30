@@ -11,8 +11,8 @@ use std::fs;
 use std::io;
 use std::path::Path;
 use vfy_core::test_execution::{
-    CaseResult, CollectionOutcome, ExecutionOutcome, ExecutionPhase, PhaseResult, PythonText,
-    RunRecord, SubtestResult,
+    CaseReportEvent, CaseResult, CollectionOutcome, ExecutionOutcome, ExecutionPhase, PhaseResult,
+    PythonText, RunRecord, SubtestResult,
 };
 
 pub(crate) struct TerminalSummary {
@@ -744,11 +744,17 @@ impl JUnitCounts {
             } else {
                 1
             };
+            counts.tests += case.subtests().len();
+            for subtest in case.subtests() {
+                match subtest.outcome {
+                    ExecutionOutcome::Failed => counts.failures += 1,
+                    ExecutionOutcome::Skipped | ExecutionOutcome::XFailed => counts.skipped += 1,
+                    ExecutionOutcome::Passed
+                    | ExecutionOutcome::Error
+                    | ExecutionOutcome::XPassed => {}
+                }
+            }
             for phases in groups {
-                let has_call = phases
-                    .iter()
-                    .any(|phase| phase.phase == ExecutionPhase::Call);
-                counts.tests += usize::from(has_call) * case.subtests().len();
                 for phase in phases {
                     match phase.outcome {
                         ExecutionOutcome::Failed => counts.failures += 1,
@@ -757,19 +763,6 @@ impl JUnitCounts {
                             counts.skipped += 1;
                         }
                         ExecutionOutcome::Passed | ExecutionOutcome::XPassed => {}
-                    }
-                }
-                if has_call {
-                    for subtest in case.subtests() {
-                        match subtest.outcome {
-                            ExecutionOutcome::Failed => counts.failures += 1,
-                            ExecutionOutcome::Skipped | ExecutionOutcome::XFailed => {
-                                counts.skipped += 1;
-                            }
-                            ExecutionOutcome::Passed
-                            | ExecutionOutcome::Error
-                            | ExecutionOutcome::XPassed => {}
-                        }
                     }
                 }
             }
@@ -860,8 +853,12 @@ fn append_testcase(
     xml.push('>');
     append_properties(xml, properties);
     for phase in phases {
+        let split_teardown = phase.phase == ExecutionPhase::Teardown && phases.len() == 1;
+        if !(case.report_events().is_empty() || split_teardown) {
+            append_ordered_subtests(xml, case, phase.phase, options);
+        }
         append_phase(xml, case, phase, options);
-        if phase.phase == ExecutionPhase::Call {
+        if phase.phase == ExecutionPhase::Call && case.report_events().is_empty() {
             let setup_end = case
                 .phases
                 .iter()
@@ -904,8 +901,59 @@ fn append_testcase(
             append_captured_output(xml, prefix, options);
         }
     }
+    if phases
+        .last()
+        .is_some_and(|phase| phase.phase == ExecutionPhase::Call)
+        && case
+            .phases
+            .last()
+            .is_some_and(|phase| phase.phase == ExecutionPhase::Teardown)
+    {
+        // Pytest sees children emitted during cleanup before the failed teardown
+        // report closes the first testcase and starts the teardown testcase.
+        append_ordered_subtests(xml, case, ExecutionPhase::Teardown, options);
+    }
     xml.push_str("</testcase>");
     Ok(())
+}
+
+fn append_ordered_subtests(
+    xml: &mut String,
+    case: &CaseResult,
+    phase: ExecutionPhase,
+    options: &JUnitOptions,
+) {
+    let mut children = Vec::new();
+    for event in case.report_events() {
+        match event {
+            CaseReportEvent::Subtest(index) => children.push(&case.subtests()[index]),
+            CaseReportEvent::Phase(index) if case.phases[index].phase == phase => break,
+            CaseReportEvent::Phase(_) => children.clear(),
+        }
+    }
+    for child in children {
+        append_subtest(xml, child, options.message_style);
+        if child.outcome == ExecutionOutcome::Skipped
+            || (child.outcome == ExecutionOutcome::Failed && !options.log_passing_tests)
+        {
+            if let Some(report) = &child.report {
+                append_junit_capture(
+                    xml,
+                    options,
+                    [&*report.log],
+                    [&*report.stdout],
+                    [&*report.stderr],
+                );
+            } else {
+                let setup_end = case
+                    .phases
+                    .iter()
+                    .position(|phase| phase.phase == ExecutionPhase::Call)
+                    .unwrap_or(case.phases.len());
+                append_captured_output(xml, &case.phases[..setup_end], options);
+            }
+        }
+    }
 }
 
 fn append_collection_testcase(
@@ -1233,26 +1281,32 @@ fn captured<'a>(
 }
 
 fn append_captured_output(xml: &mut String, phases: &[PhaseResult], options: &JUnitOptions) {
+    append_junit_capture(
+        xml,
+        options,
+        captured(phases, "Captured log", |phase| &phase.log),
+        captured(phases, "Captured stdout", |phase| &phase.stdout),
+        captured(phases, "Captured stderr", |phase| &phase.stderr),
+    );
+}
+
+fn append_junit_capture<'a>(
+    xml: &mut String,
+    options: &JUnitOptions,
+    log: impl IntoIterator<Item = &'a str>,
+    stdout: impl IntoIterator<Item = &'a str>,
+    stderr: impl IntoIterator<Item = &'a str>,
+) {
     if options.logging == "no" {
         return;
     }
     let mut system_out = String::new();
     let mut system_err = String::new();
     if matches!(options.logging.as_str(), "log" | "all") {
-        append_captured_section(
-            &mut system_out,
-            "Captured Log",
-            captured(phases, "Captured log", |phase| &phase.log),
-            "\n",
-        );
+        append_captured_section(&mut system_out, "Captured Log", log, "\n");
     }
     if matches!(options.logging.as_str(), "system-out" | "out-err" | "all") {
-        append_captured_section(
-            &mut system_out,
-            "Captured Out",
-            captured(phases, "Captured stdout", |phase| &phase.stdout),
-            "",
-        );
+        append_captured_section(&mut system_out, "Captured Out", stdout, "");
         let _ = write!(
             xml,
             "<system-out>{}</system-out>",
@@ -1260,12 +1314,7 @@ fn append_captured_output(xml: &mut String, phases: &[PhaseResult], options: &JU
         );
     }
     if matches!(options.logging.as_str(), "system-err" | "out-err" | "all") {
-        append_captured_section(
-            &mut system_err,
-            "Captured Err",
-            captured(phases, "Captured stderr", |phase| &phase.stderr),
-            "",
-        );
+        append_captured_section(&mut system_err, "Captured Err", stderr, "");
         let _ = write!(
             xml,
             "<system-err>{}</system-err>",

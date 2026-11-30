@@ -47,6 +47,7 @@ _NATIVE_ADAPTER_MODULES = frozenset(
         "vfy._pytest.native_junit",
         "vfy._pytest.native_warnings",
         "vfy._pytest.run_preparation",
+        "vfy._pytest.subtest_support",
     }
 )
 _VFY_ASYNCIO_PLUGIN_MODULE = "vfy.asyncio_plugin"

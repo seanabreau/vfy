@@ -8,6 +8,7 @@ use super::compile::{
     case_item, case_user_properties, case_xml_attributes, prepare_builtin_teardown,
 };
 use super::fixture_lookup::executed_case_report_location;
+use super::fixture_subtest::{FixtureSubtestHook, retain_phase_subtests};
 use super::native_session::{
     DEMAND_INITIAL_CASES, ExecutionOutput, ExecutionRequest, ExecutionSchedule,
     MAXFAIL_INITIAL_CASE_CAPACITY, NativeExecutionState, PartialReportSnapshot, ReportProtocol,
@@ -127,6 +128,7 @@ pub(super) fn execute_native_session_output(
     let collect_html_attachments = retain_html_extras || html_reporter.is_some();
     let mut published_html_cases = 0;
     let mut setup_state = SetupStateGuard::install(py, runtime)?;
+    let fixture_subtest_hook = FixtureSubtestHook::install(items)?;
     let mut progress = if matches!(schedule, ExecutionSchedule::Suite) && pytest_reporter.is_none()
     {
         crate::progress::Progress::new(items, collected)?
@@ -293,6 +295,9 @@ pub(super) fn execute_native_session_output(
                 }
                 active_test = Some(test_index);
                 *last_test = Some(test_index);
+                let fixture_subtests = fixture_subtest_hook
+                    .as_ref()
+                    .map(|hook| hook.start(&nodeid));
                 let mut pending_setup_nodes = None;
                 let mut previous_nodes = {
                     let mut state = runtime.lock();
@@ -342,6 +347,7 @@ pub(super) fn execute_native_session_output(
                     test_index,
                     &mut capture_buffers,
                     TestPhaseServices {
+                        fixture_subtests: fixture_subtests.as_ref(),
                         logging: logging_service,
                         lifecycle: lifecycle_service,
                         setup_state_started: &mut setup_state_started,
@@ -601,6 +607,9 @@ pub(super) fn execute_native_session_output(
                     phase.set_skip_location(skip_location);
                     phase.set_terminal_lead(terminal_lead);
                     result.phases.push(phase);
+                    if let Some(fixture) = &fixture_subtests {
+                        retain_phase_subtests(result, fixture.take_reports(), Vec::new());
+                    }
                     representation
                 } else {
                     None
