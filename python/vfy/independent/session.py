@@ -73,7 +73,7 @@ class IndependentSession:
             self._facade = install_pytest_facade()
             self._facade.__dict__["_vfy_retained_session_owner"] = True
             self.native = native._pytest.NativeIndependentSession(
-                options.paths,
+                options.file_or_dir,
                 invocation_dir,
                 options.keyword,
                 options.basetemp,

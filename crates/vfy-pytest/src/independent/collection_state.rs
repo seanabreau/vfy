@@ -1,7 +1,7 @@
 //! Move a prepared collector across Python calls without retaining an interpreter token.
 
 use super::{Collector, FixtureBinding, TestBinding, collection, lifecycle};
-use crate::independent::imports::ImportMode;
+use crate::independent::imports::ImportOptions;
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 use std::collections::BTreeMap;
@@ -28,7 +28,7 @@ pub(super) struct OwnedCollector {
     collected_order: Vec<collection::arena::CollectionNodeId>,
     specification: Option<CollectionSpecification>,
     root: PathBuf,
-    import_mode: ImportMode,
+    import_options: ImportOptions,
     collection_scope: super::selection::CollectionScopeState,
 }
 
@@ -51,7 +51,7 @@ impl OwnedCollector {
             collected_order: collector.collected_order,
             specification: collector.specification,
             root: collector.root,
-            import_mode: collector.import_mode,
+            import_options: collector.import_options,
             collection_scope: collector.collection_scope,
         }
     }
@@ -75,7 +75,7 @@ impl OwnedCollector {
             collected_order: self.collected_order,
             specification: self.specification,
             root: self.root,
-            import_mode: self.import_mode,
+            import_options: self.import_options,
             collection_scope: self.collection_scope,
         }
     }
