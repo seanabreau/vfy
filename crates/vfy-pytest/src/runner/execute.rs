@@ -59,7 +59,11 @@ pub(super) fn execute_native_session_output(
     initial_failures: usize,
     parallel_worker: Option<&NativeParallelWorker>,
 ) -> PyResult<Option<NativeRunResult>> {
-    let ExecutionRequest { schedule, output } = request;
+    let ExecutionRequest {
+        schedule,
+        output,
+        logging,
+    } = request;
     let NativeExecutionState {
         items,
         vfy_coverage,
@@ -88,6 +92,7 @@ pub(super) fn execute_native_session_output(
         retain_success_output,
         retain_html_extras,
     } = state;
+    logging_service.set_announcements(logging);
     let items = items.bind(py);
     let vfy_coverage = vfy_coverage.as_ref().map(|value| value.bind(py));
     let vfy_results = vfy_results.as_ref().map(|value| value.bind(py));

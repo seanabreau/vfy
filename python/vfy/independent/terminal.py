@@ -446,3 +446,6 @@ class TerminalReporter:
     def section(self, title: str, sep: str = "=", **markup: bool) -> None:
         # pytest writes the separator without first ensuring a newline.
         self._tw.sep(sep, title, **markup)
+
+    def line(self, msg: str, **markup: bool) -> None:
+        self._tw.line(msg, **markup)

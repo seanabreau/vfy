@@ -35,6 +35,12 @@ pub(crate) enum ReportSectionRetention {
     Pytest,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum LoggingAnnouncements {
+    Native,
+    PytestHooks,
+}
+
 pub(crate) enum LoggingService {
     Disabled,
     Enabled {
@@ -45,6 +51,7 @@ pub(crate) enum LoggingService {
         caplog_handler_key: Py<PyAny>,
         active: Option<ActivePhase>,
         report_sections: ReportSectionRetention,
+        announcements: LoggingAnnouncements,
     },
 }
 
@@ -62,6 +69,7 @@ impl LoggingService {
             caplog_handler_key: logging.getattr("caplog_handler_key")?.unbind(),
             active: None,
             report_sections: ReportSectionRetention::Discard,
+            announcements: LoggingAnnouncements::Native,
         })
     }
 
@@ -74,8 +82,18 @@ impl LoggingService {
         }
     }
 
+    pub(crate) fn set_announcements(&mut self, ownership: LoggingAnnouncements) {
+        if let Self::Enabled { announcements, .. } = self {
+            *announcements = ownership;
+        }
+    }
+
     pub(crate) fn start_test(&mut self, py: Python<'_>) -> PyResult<()> {
-        if let Self::Enabled { manager, .. } = self
+        if let Self::Enabled {
+            manager,
+            announcements: LoggingAnnouncements::Native,
+            ..
+        } = self
             && let Some(plugin) = registered_plugin(manager.bind(py))?
         {
             let handler = plugin.getattr(pyo3::intern!(py, "log_cli_handler"))?;
@@ -86,7 +104,11 @@ impl LoggingService {
     }
 
     pub(crate) fn finish_test(&mut self, py: Python<'_>) -> PyResult<()> {
-        if let Self::Enabled { manager, .. } = self
+        if let Self::Enabled {
+            manager,
+            announcements: LoggingAnnouncements::Native,
+            ..
+        } = self
             && let Some(plugin) = registered_plugin(manager.bind(py))?
         {
             plugin
@@ -193,6 +215,7 @@ impl LoggingService {
             caplog_handler_key,
             active,
             report_sections,
+            announcements,
             ..
         } = self
         else {
@@ -236,7 +259,7 @@ impl LoggingService {
                 String::new()
             }
         };
-        if error.is_none() {
+        if error.is_none() && matches!(announcements, LoggingAnnouncements::Native) {
             error = plugin
                 .bind(py)
                 .getattr(pyo3::intern!(py, "log_cli_handler"))

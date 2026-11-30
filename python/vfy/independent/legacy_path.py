@@ -89,6 +89,14 @@ class LegacyPath:
     def isfile(self) -> bool:
         return self._path.is_file()
 
+    def chmod(self, mode: int, rec: int = 0) -> None:
+        """Change permissions on this path, following a symbolic link to its target."""
+        if not isinstance(mode, int):
+            raise TypeError(f"mode {mode!r} must be an integer")
+        if rec:
+            raise NotImplementedError("recursive legacy path chmod is unsupported")
+        self._path.chmod(mode)
+
     @property
     def dirname(self) -> str:
         return str(self._path.parent)
@@ -146,6 +154,25 @@ class LegacyPath:
 
     def islink(self) -> bool:
         return self._path.is_symlink()
+
+    def mksymlinkto(self, value: object, absolute: int = 1) -> None:
+        """Create this symlink using literal target text or a relative legacy path."""
+        if absolute:
+            target = str(value)
+        else:
+            if not isinstance(value, LegacyPath):
+                raise TypeError("mksymlinkto with absolute=0 requires a legacy path target")
+            common = None
+            for link_part, target_part in zip(self.parts(), value.parts(), strict=False):
+                if link_part != target_part:
+                    break
+                common = link_part
+            if common is None:
+                raise TypeError("mksymlinkto with absolute=0 requires paths with a common root")
+            # Keep pytest's lexical link text, including an empty ancestor suffix.
+            parent_count = self.relto(common).count(os.sep)
+            target = os.sep.join(("..",) * parent_count + (value.relto(common),))
+        os.symlink(target, self.strpath)
 
     def size(self) -> int:
         return self._path.stat().st_size

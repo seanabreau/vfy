@@ -99,7 +99,7 @@ pub(crate) use invocation::NativeIndependentInvocation;
 mod imports;
 mod plugin_fixtures;
 mod plugins;
-use imports::ImportMode;
+use imports::ImportOptions;
 use plugin_fixtures::FixtureOrigin;
 mod builtin_providers;
 pub(crate) use builtin_providers::register_temporary_paths;
@@ -218,7 +218,7 @@ struct Collector<'py> {
     collected_order: Vec<collection::arena::CollectionNodeId>,
     specification: Option<CollectionSpecification>,
     root: PathBuf,
-    import_mode: ImportMode,
+    import_options: ImportOptions,
     /// The selected run's collection scope, read at the first collected file.
     collection_scope: selection::CollectionScopeState,
 }
@@ -364,7 +364,7 @@ impl<'py> Collector<'py> {
             collected_order: Vec::new(),
             specification: None,
             root: PathBuf::new(),
-            import_mode: ImportMode::Prepend,
+            import_options: ImportOptions::default(),
             collection_scope: selection::CollectionScopeState::Unread,
         })
     }
@@ -407,7 +407,7 @@ impl<'py> Collector<'py> {
         self.install_unraisable_provider(&plugins.raw)?;
         self.install_runtime_providers(&plugins.raw)?;
         self.install_warning_provider(&plugins.raw)?;
-        self.refresh_import_mode()?;
+        self.refresh_import_options()?;
         if let Some(context) = &self.context {
             context
                 .stage
@@ -444,13 +444,13 @@ impl<'py> Collector<'py> {
         if let Some(module) = self.modules.get(path) {
             return Ok(module.clone_ref(self.py));
         }
-        self.refresh_import_mode()?;
+        self.refresh_import_options()?;
         let purpose = if path.file_name().is_some_and(|name| name == "conftest.py") {
             imports::ImportPurpose::Conftest
         } else {
             imports::ImportPurpose::TestModule
         };
-        let loaded = imports::load_module(self.py, path, &self.root, self.import_mode, purpose);
+        let loaded = imports::load_module(self.py, path, &self.root, self.import_options, purpose);
         let module = match loaded {
             Ok(module) => module,
             Err(error) => {
@@ -870,7 +870,24 @@ fn prepare_commandline_owned<'py>(
             .set(lifecycle::state::LifecycleStage::ConftestLoading);
         collection::preload(&mut collector, Path::new(root), &initial_paths)?;
         let context = collector.context.as_ref().expect("initialized context");
-        let final_paths = context.parse_options(py, paths, options, true)?;
+        let mut final_paths = context.parse_options(py, paths, options, true)?;
+        if final_paths.is_empty() {
+            let resolved = vfy_core::independent_collection::resolve_collection_paths(
+                &root_path,
+                Path::new(root),
+                &final_paths,
+                &context
+                    .config
+                    .bind(py)
+                    .call_method1("getini", ("testpaths",))?
+                    .extract::<Vec<String>>()?,
+            )
+            .map_err(crate::IndependentUsageError::new_err)?;
+            if resolved.missing_testpaths {
+                configuration::missing_testpaths(py, context)?;
+            }
+            final_paths = resolved.arguments;
+        }
         context.config.bind(py).setattr("args", final_paths)?;
         if let Some(basetemp) = explicit_basetemp {
             context
@@ -959,16 +976,6 @@ fn finish_collection(
         .clone_ref(py);
     let cleanup = lifecycle::cleanup::CleanupGuard::new(py, &context);
     let result = context.capture_warnings(py, "collect", || {
-        if let Some(specification) = &collector.specification {
-            for warning in specification.warnings() {
-                configuration::diagnostic(
-                    py,
-                    vfy_core::pytest_config::ConfigurationDiagnostic::ConfigWarning(
-                        warning.clone(),
-                    ),
-                )?;
-            }
-        }
         let keyword = match keyword {
             Some(keyword) => Some(keyword.to_owned()),
             None => context

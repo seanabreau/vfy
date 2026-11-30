@@ -1,6 +1,6 @@
 //! One collection arena owns the collector and executable item identities.
 
-use crate::independent::imports::{self, ImportMode};
+use crate::independent::imports::{self, ImportOptions};
 use crate::independent::lifecycle::Context;
 use crate::independent::reporting::NativeIndependentCollectReport;
 use pyo3::exceptions::{PyAttributeError, PyRuntimeError, PyValueError};
@@ -688,13 +688,14 @@ impl NativeCollectionArena {
             let arena = slf.borrow();
             (arena.node(id)?.path.clone(), arena.root.clone())
         };
-        let mode = module
-            .getattr("config")?
-            .call_method1("getoption", ("import_mode", "prepend"))?
-            .extract::<String>()?;
-        let mode = ImportMode::parse(&mode).map_err(crate::IndependentUsageError::new_err)?;
-        let imported =
-            imports::load_module(py, &path, &root, mode, imports::ImportPurpose::TestModule)?;
+        let options = ImportOptions::from_config(&module.getattr("config")?)?;
+        let imported = imports::load_module(
+            py,
+            &path,
+            &root,
+            options,
+            imports::ImportPurpose::TestModule,
+        )?;
         module.setattr("_obj", &imported)?;
         if module.getattr("_ALLOW_MARKERS")?.is_truthy()? {
             let markers = module.getattr("own_markers")?;

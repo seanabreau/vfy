@@ -10,7 +10,6 @@ import contextvars
 import functools
 import importlib
 import inspect
-import socket
 import warnings
 from collections.abc import (
     AsyncIterator,
@@ -30,6 +29,7 @@ import pytest
 from _pytest.fixtures import SubRequest, resolve_fixture_function
 from _pytest.python import FunctionDefinition
 
+from . import asyncio_runtime
 from .asyncio_adapter import run_async_fixture, run_async_test
 from .asyncio_facade import (
     _ASYNC_TEST_ADAPTER,
@@ -585,43 +585,10 @@ def event_loop_policy() -> asyncio.AbstractEventLoopPolicy:
     return _policy()
 
 
-class _PortAllocator:
-    def __init__(self, transport: int) -> None:
-        self.transport = transport
-        self.issued: set[int] = set()
-
-    def __call__(self) -> int:
-        while True:
-            with socket.socket(socket.AF_INET, self.transport) as connection:
-                connection.bind(("127.0.0.1", 0))
-                port = int(connection.getsockname()[1])
-            if port not in self.issued:
-                self.issued.add(port)
-                return port
-
-
-@pytest.fixture(scope="session")
-def unused_tcp_port_factory() -> Callable[[], int]:
-    """Allocate distinct available TCP port numbers within this session."""
-    return _PortAllocator(socket.SOCK_STREAM)
-
-
-@pytest.fixture(scope="session")
-def unused_udp_port_factory() -> Callable[[], int]:
-    """Allocate distinct available UDP port numbers within this session."""
-    return _PortAllocator(socket.SOCK_DGRAM)
-
-
-@pytest.fixture
-def unused_tcp_port() -> int:
-    """Allocate an available TCP port number without reserving it."""
-    return _PortAllocator(socket.SOCK_STREAM)()
-
-
-@pytest.fixture
-def unused_udp_port() -> int:
-    """Allocate an available UDP port number without reserving it."""
-    return _PortAllocator(socket.SOCK_DGRAM)()
+unused_tcp_port = pytest.fixture(asyncio_runtime.unused_tcp_port)
+unused_udp_port = pytest.fixture(asyncio_runtime.unused_udp_port)
+unused_tcp_port_factory = pytest.fixture(scope="session")(asyncio_runtime.unused_tcp_port_factory)
+unused_udp_port_factory = pytest.fixture(scope="session")(asyncio_runtime.unused_udp_port_factory)
 
 
 for _scope in _SCOPES:

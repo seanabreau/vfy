@@ -18,6 +18,57 @@ _SOURCE = isolated_vfy_path()
 
 
 @pytest.mark.parametrize("mode", ["prepend", "append", "importlib"])
+def test_namespace_package_import_keeps_doctest_and_test_module_identity(
+    tmp_path: Path, mode: str
+) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "pytest.ini",
+        "[pytest]\nconsider_namespace_packages = true\n"
+        f"addopts = --doctest-modules --import-mode={mode}\n"
+        "pythonpath = .\n",
+    )
+    project.write(
+        "example_namespace/functools/__init__.py",
+        '''"""Keep the qualified package name.
+
+>>> __name__
+'example_namespace.functools'
+"""
+''',
+    )
+    project.write(
+        "example_namespace/functools/conftest.py",
+        """import pytest
+
+@pytest.fixture
+def conftest_name():
+    return __name__
+""",
+    )
+    project.write(
+        "example_namespace/functools/test_example.py",
+        """def test_name(conftest_name):
+    assert __name__ == 'example_namespace.functools.test_example'
+    assert conftest_name == 'example_namespace.functools.conftest'
+""",
+    )
+    node_ids = [
+        "example_namespace/functools/__init__.py::example_namespace.functools",
+        "example_namespace/functools/test_example.py::test_name",
+    ]
+    for engine in ("stock", "native"):
+        collected = project.run_engine(engine, "--collect-only", "-q")
+        collected.expect(0)
+        assert [
+            line for line in collected.stdout.splitlines() if line.startswith("example_namespace/")
+        ] == node_ids
+        executed = project.run_engine(engine, "--strict-config", "-q")
+        executed.expect(0)
+        assert "2 passed" in executed.stdout
+
+
+@pytest.mark.parametrize("mode", ["prepend", "append", "importlib"])
 def test_package_initializer_execution_matches_each_import_mode(tmp_path: Path, mode: str) -> None:
     project = VfyProject(tmp_path)
     project.write("suite_pkg/__init__.py", "from . import test_case\n")
