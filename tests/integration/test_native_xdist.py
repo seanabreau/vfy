@@ -1105,6 +1105,200 @@ def test_native_xdist_subtests_preserve_protocol_order_context_and_capture(tmp_p
     assert cache_failures["native"] == cache_failures["upstream"]
 
 
+@pytest.mark.skipif(
+    int(pytest.version_tuple[0]) < 9, reason="pytest 9 provides the subtests fixture"
+)
+def test_native_xdist_subtest_observer_tracks_live_worker_report_hooks(tmp_path: Path) -> None:
+    reports: dict[str, list[tuple[str, str, str]]] = {}
+    junit: dict[str, list[JunitCase]] = {}
+    for route in ("upstream", "native"):
+        project = VfyProject(tmp_path / route)
+        project.write(
+            "conftest.py",
+            _PROBE_CONFTEST
+            + dedent("""\
+                from types import ModuleType
+                from late import conftest as mutator
+
+                private_name = '_vfy_fixture_subtest_hook'
+                observer_names = {private_name, 'late-report-mutator', 'subtests'}
+                config = None
+                producer = None
+                replacement = ModuleType('replacement')
+
+                class Notices:
+                    def __init__(self, event):
+                        self.event = event
+
+                    def pytest_plugin_registered(self, plugin, plugin_name, manager):
+                        if plugin_name in observer_names:
+                            record(config, {'event': self.event, 'plugin': plugin_name})
+
+                def pytest_configure(config):
+                    if not hasattr(config, 'workerinput'):
+                        return
+                    globals()['config'] = config
+                    manager = config.pluginmanager
+                    manager.register(Notices('registration'), 'live-notices')
+
+                    def check_cleanup():
+                        record(config, {'event': 'cleanup',
+                                        'replacement_retained':
+                                            manager.get_plugin(private_name) is replacement})
+
+                    config.add_cleanup(check_cleanup)
+
+                def pytest_runtest_logfinish(nodeid, location):
+                    global producer
+                    if config is None:
+                        return
+                    manager = config.pluginmanager
+                    if nodeid.endswith('::test_first'):
+                        producer = manager.unregister(name='subtests')
+                        assert producer is not None
+                    elif nodeid.endswith('::test_disabled'):
+                        manager.register(producer, 'subtests')
+                        manager.register(mutator, 'late-report-mutator')
+
+                @pytest.hookimpl(specname='pytest_sessionfinish')
+                def pytest_finish_observing(session):
+                    if config is None:
+                        return
+                    manager = session.config.pluginmanager
+                    notices = Notices('replay')
+                    manager.register(notices, 'late-notices')
+                    manager.unregister(notices)
+                    hook = manager.get_plugin(private_name)
+                    if hook is not None:
+                        manager.unregister(hook)
+                    manager.register(replacement, private_name)
+                """),
+        )
+        project.write("late/__init__.py", "")
+        project.write(
+            "late/conftest.py",
+            dedent("""\
+                from pathlib import Path
+                import pytest
+                from _pytest.subtests import SubtestContext, SubtestReport
+
+                @pytest.hookimpl(wrapper=True, tryfirst=True)
+                def pytest_runtest_logreport(report):
+                    result = yield
+                    if isinstance(report, SubtestReport) and report.context.msg == 'call':
+                        report.context = SubtestContext(msg='mutated call', kwargs={})
+                        Path('mutator-ran').touch()
+                    return result
+                """),
+        )
+        project.write(
+            "test_cases.py",
+            dedent("""\
+                import pytest
+
+                @pytest.fixture
+                def resource(subtests):
+                    with subtests.test('setup'):
+                        pytest.fail('failed setup child')
+                    yield
+                    with subtests.test('teardown'):
+                        pytest.fail('failed teardown child')
+
+                def test_first(subtests):
+                    with subtests.test('first'):
+                        assert pytest.main([
+                            'inner/test_inner.py', '--confcutdir=inner', '-p', 'no:xdist', '-q'
+                        ]) == 0
+
+                def test_disabled(request):
+                    assert not request.config.pluginmanager.hasplugin('subtests')
+
+                def test_late(resource, subtests):
+                    with subtests.test('call'):
+                        pytest.fail('failed call child')
+
+                @pytest.mark.parametrize('index', range(8))
+                def test_neighbor(index):
+                    pass
+                """),
+        )
+        project.write(
+            "inner/test_inner.py",
+            "def test_inner(subtests):\n    with subtests.test('embedded'):\n        pass\n",
+        )
+        project.write("test_other.py", "def test_other(): pass\n")
+        result = _run(
+            project,
+            route,
+            "--numprocesses=2",
+            "--dist=loadfile",
+            "--junitxml=results.xml",
+            "-q",
+            "test_cases.py",
+            "test_other.py",
+            env={"PYTEST_NATIVE_RESULT": str(project.root / "native.json")},
+        )
+        result.expect(1)
+        assert (project.root / "mutator-ran").is_file()
+        reports[route] = _reports(project)
+        junit[route] = _junit_cases(project)
+        assert [name for name, _, _ in junit[route]].count("test_late") >= 1
+        late_workers = 0
+        for worker in ("gw0", "gw1"):
+            events = _events(project, worker)
+            assert [event for event in events if event["event"] == "cleanup"] == [
+                {"event": "cleanup", "replacement_retained": True}
+            ]
+            public = [
+                event["plugin"]
+                for event in events
+                if event["event"] == "replay" and event["plugin"] != "_vfy_fixture_subtest_hook"
+            ]
+            late_mutator = "late-report-mutator" in public
+            late_workers += late_mutator
+            assert public == (
+                ["subtests", "subtests", "late-report-mutator"] if late_mutator else ["subtests"]
+            )
+            private_notices = 0 if route == "upstream" else (2 if late_mutator else 1)
+            for kind in ("registration", "replay"):
+                assert sum(
+                    event["event"] == kind and event["plugin"] == "_vfy_fixture_subtest_hook"
+                    for event in events
+                    if "plugin" in event
+                ) == private_notices + (kind == "registration")
+        assert late_workers == 1
+        if route == "native":
+            cases = {
+                case["nodeid"]: case
+                for path in project.root.glob("native.json.gw*")
+                for case in json.loads(path.read_text())["cases"]
+            }
+            assert {
+                nodeid: [
+                    (child["report"]["context"]["msg"], child["outcome"])
+                    for child in case.get("subtests", [])
+                ]
+                for nodeid, case in cases.items()
+            } == {
+                "test_cases.py::test_first": [("first", "passed")],
+                "test_cases.py::test_disabled": [],
+                "test_cases.py::test_late": [
+                    ("setup", "failed"),
+                    ("mutated call", "failed"),
+                    ("teardown", "failed"),
+                ],
+                **{f"test_cases.py::test_neighbor[{index}]": [] for index in range(8)},
+                "test_other.py::test_other": [],
+            }
+            assert cases["test_cases.py::test_late"]["report_events"] == [
+                {"kind": kind, "index": index}
+                for index in range(3)
+                for kind in ("subtest", "phase")
+            ]
+    assert reports["native"] == reports["upstream"]
+    assert junit["native"] == junit["upstream"]
+
+
 def test_native_xdist_late_session_finalizer_warnings_keep_configuration_attribution(
     tmp_path: Path,
 ) -> None:

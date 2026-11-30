@@ -117,7 +117,9 @@ fn invoke_unittest_test(
             original: report_callback,
             xfail: subtest_xfail,
             reset_xfail_match,
-            forwarding_depth: subtests.fixture.map(ActiveFixtureSubtests::legacy_depth),
+            forwarding_depth: subtests
+                .fixture
+                .and_then(ActiveFixtureSubtests::legacy_depth),
             reports: Mutex::new(Vec::new()),
         },
     )?;
