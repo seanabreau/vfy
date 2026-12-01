@@ -312,6 +312,7 @@ pub fn resolve_pytest_configuration_with_parser(
     configured_args.extend(env_arguments);
 
     let default_cache_dir = selected.values.cache_dir.unwrap_or_else(cache_dir_default);
+    let mut basetemp = None;
     let final_args = [expanded_configured_args, arguments.clone()].concat();
     let final_options = parse_arguments(
         &final_args,
@@ -346,7 +347,9 @@ pub fn resolve_pytest_configuration_with_parser(
         last_cache_dir_override(&initial.overrides)?
     };
     let cache_dir = cache_dir_override.unwrap_or(&default_cache_dir);
-    let basetemp = final_options.basetemp.as_deref().map(Path::new);
+    if let Some(value) = final_options.basetemp {
+        basetemp = Some(absolute_path(invocation_dir, Path::new(&value)));
+    }
 
     let mut ini_values = selected.values.ini_values;
     let overrides = if include_addopts_overrides {
@@ -372,7 +375,7 @@ pub fn resolve_pytest_configuration_with_parser(
         collect_only: final_options.collect_only,
         invocation_location: invocation_options.invocation_location().map(str::to_owned),
         cache_dir,
-        basetemp: basetemp.map(|path| absolute_path(invocation_dir, path)),
+        basetemp,
         ini_values,
     })
 }
