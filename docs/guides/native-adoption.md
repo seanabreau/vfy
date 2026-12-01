@@ -148,6 +148,13 @@ The `mocker`, `class_mocker`, `module_mocker`, `package_mocker`, and
 including failures and early stops. Patching, spying, stubbing, and assertion
 messages come from pytest-mock; each native worker has its own scoped fixtures.
 
+### Use pytest-env
+
+An installed pytest-env 1.8.8 autoloads in `--engine=pytest-native` and applies
+its environment settings before conftests load. Use `-p no:env` or disable
+plugin autoload to opt out. The reviewed plugin must come from the active
+installation; other versions and project-local copies are not supported.
+
 ### Use pytest-randomly
 
 The independent engine loads the installed pytest-randomly entry point.
