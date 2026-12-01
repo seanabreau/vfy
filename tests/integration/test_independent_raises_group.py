@@ -10,7 +10,7 @@ from tests.support.platforms import requires_native_pytest
 
 pytestmark = requires_native_pytest
 
-_EXERCISE = r'''import importlib
+_EXERCISE = r"""import importlib
 import json
 import sys
 
@@ -137,7 +137,7 @@ for label, error in [("context_ok", ExceptionGroup("x", [ValueError()])),
                      ("context_wrong", ExceptionGroup("x", [TypeError("bad")]))]:
     capture(label, lambda error=error: context(error))
 print(json.dumps(rows))
-'''
+"""
 
 
 def test_group_matcher_agrees_with_pinned_pytest(tmp_path: Path) -> None:
@@ -154,7 +154,7 @@ def test_group_context_with_async_task_group(tmp_path: Path) -> None:
     project = VfyProject(tmp_path)
     project.write(
         "test_group.py",
-        '''import asyncio
+        """import asyncio
 import pytest
 
 def test_task_group_exception():
@@ -170,7 +170,7 @@ def test_task_group_exception():
 @pytest.mark.xfail(raises=pytest.RaisesGroup(ValueError), strict=True)
 def test_xfail_group():
     raise ExceptionGroup("group", [ValueError("expected")])
-''',
+""",
     )
     stock = project.run_pytest("-q", env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}, load_xdist=False)
     candidate = project.run_vfy(
