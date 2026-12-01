@@ -163,10 +163,11 @@ def _unsupported_explicit_pytest_plugins(configured_plugins: Sequence[str]) -> t
     if not requested:
         return ()
     unknown = requested - _native_packaged_pytest_plugins(frozenset()) - PYTEST_COV_PLUGIN_NAMES
+    unknown = {name for name in unknown if not _pytest_builtin_plugin(name)}
     if not unknown:
         return ()
     admitted = native_compatible_plugin_names(native_compatible_entry_points())
-    return tuple(sorted(name for name in unknown - admitted if not _pytest_builtin_plugin(name)))
+    return tuple(sorted(unknown - admitted))
 
 
 def _without_pytest_cov_loads(arguments: Sequence[str]) -> tuple[list[str], bool]:
@@ -413,24 +414,22 @@ def native_plugin_plan(
     inventory: Literal["all", "omissions", "none"],
 ) -> tuple[tuple[str, ...], list[NativePluginRecord]]:
     """Resolve the arguments and diagnostic inventory from one discovery pass."""
-    installed = installed_pytest_plugins()
+    autoload = not (
+        os.environ.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD")
+        or "--disable-plugin-autoload" in configuration.effective_args
+    )
+    installed = installed_pytest_plugins() if autoload or inventory == "all" else []
     admitted = native_compatible_entry_points(installed)
     adapter_args = (
         *_native_xdist_plugin_args(configuration, plugin_names),
         *native_adapter_plugin_args(configuration, plugin_names, admitted),
     )
-    if inventory == "none":
+    if inventory == "none" or (inventory == "omissions" and not autoload):
         return adapter_args, []
     requested = set(configuration.plugins)
     packaged = _native_packaged_pytest_plugins(admitted)
     compatible = native_compatible_plugin_names(admitted)
     adapters = requested | set(plugin_names) | set(_pytest_plugin_names(adapter_args))
-    autoload = not (
-        os.environ.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD")
-        or "--disable-plugin-autoload" in configuration.effective_args
-    )
-    if inventory == "omissions" and not autoload:
-        return adapter_args, []
     statuses: dict[tuple[str, str], NativePluginStatus] = {}
     declarations = {(entry.name, entry.value) for _, entries in installed for entry in entries}
     for name, module in declarations:
