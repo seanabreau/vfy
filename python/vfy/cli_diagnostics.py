@@ -10,9 +10,14 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, TypedDict, cast
 
-from ._pytest.collection_readiness import MISSING_FIXTURES_PREFIX, UNSUPPORTED_ITEMS_PREFIX
+from ._pytest.collection_readiness import (
+    COLLECTION_COUNT_ENV,
+    MISSING_FIXTURES_PREFIX,
+    UNSUPPORTED_ITEMS_PREFIX,
+)
 from ._version import __version__
 from .errors import VfyError
 from .native import (
@@ -94,17 +99,19 @@ def _diagnostics_command(args: argparse.Namespace, config: Config) -> int:
         from .run.engine import (  # noqa: PLC0415 - diagnostics only; other commands skip the engine modules
             TestEngine,
             _installed_pytest_version,
-            _native_plugin_inventory,
             _native_runner_unavailability_reason,
             _pytest_plugin_names,
             _resolve_pytest_configuration,
             _select_test_engine,
+            native_plugin_plan,
         )
 
         pytest_version = _installed_pytest_version()[0]
         configuration = _resolve_pytest_configuration(pytest_args, engine=TestEngine(args.engine))
         record = configuration.projection
-        plugin_inventory = _native_plugin_inventory(configuration) if native_engine else []
+        plugin_inventory = (
+            native_plugin_plan(configuration, (), describe=True)[1] if native_engine else []
+        )
         if not native_engine:
             _select_test_engine(args, pytest_args, configuration)
         configured_args = list(record["configured_args"])
@@ -337,6 +344,7 @@ def _diagnostics_pytest_conflicts(
         xdist_supported_version,
     )
     from .run.engine import (  # noqa: PLC0415 - diagnostics only; other commands skip the engine modules
+        PYTEST_COV_PLUGIN_NAMES,
         _conflicting_asyncio_plugin_names,
         _native_packaged_pytest_plugins,
     )
@@ -371,6 +379,7 @@ def _diagnostics_pytest_conflicts(
     explicit = [
         (name, "resolved pytest addopts or diagnostics arguments")
         for name in plugin_names
+        if name not in PYTEST_COV_PLUGIN_NAMES
         if name == "no:vfy._pytest.native_pytest"
         or (not name.startswith(("no:", "_pytest.")) and name not in packaged)
     ]
@@ -501,12 +510,19 @@ def _diagnostics_collect(pytest_args: list[str], *, engine: str) -> dict[str, ob
     ):
         environment.pop(name, None)
     try:
-        result = capture_command(
-            command,
-            cwd=Path.cwd(),
-            environment=environment,
-            timeout=120,
-        )
+        with TemporaryDirectory(prefix="vfy-diagnostics-") as temporary:
+            count_path = Path(temporary) / "collection-count"
+            environment[COLLECTION_COUNT_ENV] = str(count_path)
+            result = capture_command(
+                command,
+                cwd=Path.cwd(),
+                environment=environment,
+                timeout=120,
+            )
+            try:
+                collected_count = int(count_path.read_text(encoding="ascii"))
+            except FileNotFoundError:
+                collected_count = None
     except subprocess.TimeoutExpired as error:
         return {
             "status": "timed_out",
@@ -517,8 +533,8 @@ def _diagnostics_collect(pytest_args: list[str], *, engine: str) -> dict[str, ob
             "unsupported_items": False,
             "missing_fixtures": False,
         }
-    # Projects such as humanize set `--color=yes` in `addopts`; the captured
-    # summary is reparsed and reprinted, so terminal markup must not survive.
+    # Projects can set `--color=yes` in `addopts`. Keep terminal markup out of
+    # the captured diagnostic, which is reprinted in both output formats.
     stdout, stderr = (_ANSI_ESCAPE.sub("", output) for output in (result.stdout, result.stderr))
     # Quiet collection lists one node ID per line; an ID that merely contains
     # "error", such as a test named for the error it checks, is not a finding.
@@ -532,16 +548,6 @@ def _diagnostics_collect(pytest_args: list[str], *, engine: str) -> dict[str, ob
         line.startswith(UNSUPPORTED_ITEMS_PREFIX) for line in stdout.splitlines()
     )
     missing_fixtures = any(line.startswith(MISSING_FIXTURES_PREFIX) for line in stdout.splitlines())
-    collected_count: int | None = None
-    for output in (stdout, stderr):
-        matches = re.findall(
-            r"(?m)^\s*(\d+)\s+(?:tests?|items?)\s+collected\b[^\n]*$",
-            output,
-        )
-        if matches:
-            collected_count = int(matches[-1])
-        elif re.search(r"(?m)^\s*no tests collected\b", output):
-            collected_count = 0
     return {
         "status": "collected" if result.returncode == 0 else "failed",
         "returncode": result.returncode,

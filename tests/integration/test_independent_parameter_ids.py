@@ -64,6 +64,68 @@ def test_duplicate_ids(value):
     ]
 
 
+def test_raw_values_do_not_supply_parameter_set_metadata(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_parameters.py",
+        """import pytest
+
+class Resource:
+    def id(self):
+        return 'domain identifier'
+
+class RawPair(tuple):
+    @property
+    def marks(self):
+        raise AssertionError('raw parameter attributes must not be inspected')
+
+@pytest.mark.parametrize('value', [Resource])
+def test_auto(value):
+    assert value is Resource
+
+@pytest.mark.parametrize('value', [Resource], ids=['list'])
+def test_list(value):
+    assert value is Resource
+
+@pytest.mark.parametrize('value', [Resource], ids=lambda value: 'callable')
+def test_callable(value):
+    assert value is Resource
+
+@pytest.mark.parametrize('left,right', [RawPair((Resource, 1))])
+def test_pair(left, right):
+    assert (left, right) == (Resource, 1)
+
+@pytest.mark.parametrize('value', [pytest.param(Resource, id='wrapped',
+                                                marks=pytest.mark.skip(reason='wrapper mark'))],
+                         ids=['list'])
+def test_wrapper(value):
+    raise AssertionError('wrapper mark must skip this test')
+""",
+    )
+    expected = [
+        "test_parameters.py::test_auto[Resource]",
+        "test_parameters.py::test_list[list]",
+        "test_parameters.py::test_callable[callable]",
+        "test_parameters.py::test_pair[Resource-1]",
+        "test_parameters.py::test_wrapper[wrapped]",
+    ]
+    for engine, seed in (("stock", "0"), ("native", "0"), ("native", "1")):
+        collected = project.run_engine(engine, "--collect-only", "-q", env={"PYTHONHASHSEED": seed})
+        collected.expect(0)
+        assert [line for line in collected.stdout.splitlines() if "::" in line] == expected
+    for engine in ("stock", "native"):
+        selected = project.run_engine(engine, "-q", expected[0])
+        selected.expect(0)
+        assert "1 passed" in selected.stdout
+        missing = project.run_engine(engine, "-q", "test_parameters.py::test_auto[unknown]")
+        missing.expect(4)
+        assert "not found" in missing.stderr.lower()
+        marked = project.run_engine(engine, "-q", "-rs", expected[-1])
+        marked.expect(0)
+        assert "1 skipped" in marked.stdout
+        assert "wrapper mark" in marked.stdout
+
+
 def test_stacked_mixed_parameters_preserve_ids_marks_and_call_order(tmp_path: Path) -> None:
     project = VfyProject(tmp_path)
     project.write("pytest.ini", "[pytest]\nmarkers = label(value): parameter label\n")

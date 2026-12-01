@@ -38,7 +38,7 @@ def test_two_portable_supervisors_keep_file_workers_and_body_progress(
         os.mkfifo(tmp_path / name)
     project.write(
         "tests/test_a_value.py",
-        "import app\n\n"
+        "from pathlib import Path\n\nimport app\n\n"
         "def test_value():\n"
         "    if app.first.__defaults__ == (2,):\n"
         "        with open('peer-ready') as peer:\n"
@@ -48,6 +48,7 @@ def test_two_portable_supervisors_keep_file_workers_and_body_progress(
         "    elif app.body() == 2:\n"
         "        with open('body-ready') as body:\n"
         "            assert body.read() == 'go'\n"
+        "        Path('body-released').touch()\n"
         "    assert app.first.__defaults__ == (1,)\n"
         "    assert app.second.__defaults__ == (1,)\n"
         "    assert app.third.__defaults__ == (1,)\n"
@@ -85,7 +86,10 @@ def test_two_portable_supervisors_keep_file_workers_and_body_progress(
         "            live.append(current)\n"
         "        assert 1 <= len(live) <= 3, live\n"
         "        state = {'live': live, 'peak': max(state['peak'], len(live))}\n"
-        "        path.write_text(json.dumps(state))\n"
+        "        # Cancellation can kill a file worker during the write.\n"
+        "        staged = path.with_suffix(f'.{os.getpid()}.tmp')\n"
+        "        staged.write_text(json.dumps(state))\n"
+        "        staged.replace(path)\n"
         "@pytest.fixture(autouse=True)\n"
         "def count_workers():\n"
         "    record_worker()\n\n"
@@ -144,11 +148,13 @@ def test_two_portable_supervisors_keep_file_workers_and_body_progress(
     completed = project.run(sys.executable, "driver.py", env={"VFY_MUTATION_ENGINE": "auto"})
     assert completed.stdout, completed
     report = json.loads(completed.stdout)
-    assert completed.returncode == 0, (report, completed.stderr)
+    assert completed.returncode == 0, f"{completed.stdout}\n{completed.stderr}"
     assert report["summary"] == {"protected": 4}, report
     assert report["metrics"]["portable_fallbacks"] == 3, report
     assert report["metrics"]["fast_results"] == 1, report
+    assert {mutation.get("phase") for mutation in report["mutations"]} == {"call"}, completed.stdout
     assert (tmp_path / "observed-supervisors").read_text() == "2"
+    assert (tmp_path / "body-released").is_file()
     counter = json.loads((tmp_path / "worker-counter.json").read_text())
     assert 2 <= counter["peak"] <= 3, counter
 

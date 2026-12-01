@@ -1,6 +1,6 @@
 //! One collection arena owns the collector and executable item identities.
 
-use crate::independent::imports::{self, ImportMode};
+use crate::independent::imports::{self, ImportOptions};
 use crate::independent::lifecycle::Context;
 use crate::independent::reporting::NativeIndependentCollectReport;
 use pyo3::exceptions::{PyAttributeError, PyRuntimeError, PyValueError};
@@ -65,7 +65,7 @@ struct CollectionNode {
     kind: CollectionNodeKind,
     parent: Option<CollectionNodeId>,
     object: Py<PyAny>,
-    path: PathBuf,
+    path: Arc<Path>,
     class_factory: ClassFactoryState,
     unittest: bool,
     collection: CollectionState,
@@ -78,7 +78,7 @@ impl CollectionNode {
         kind: CollectionNodeKind,
         parent: Option<CollectionNodeId>,
         object: Py<PyAny>,
-        path: PathBuf,
+        path: Arc<Path>,
     ) -> Self {
         Self {
             kind,
@@ -131,7 +131,7 @@ pub(in crate::independent) fn install(
                 CollectionNodeKind::Session,
                 None,
                 session.clone().unbind(),
-                root,
+                root.into(),
             )],
             objects: BTreeMap::from([(
                 session.as_ptr() as usize,
@@ -472,7 +472,7 @@ impl NativeCollectionArena {
                     if matches!(
                         node.kind,
                         CollectionNodeKind::Function | CollectionNodeKind::FunctionDefinition
-                    ) && node.path == path
+                    ) && node.path.as_ref() == path
                     {
                         Some(arena.conftests_loaded(path.parent().unwrap_or(path)))
                     } else {
@@ -645,7 +645,7 @@ impl NativeCollectionArena {
         kind: CollectionNodeKind,
         parent: CollectionNodeId,
         object: Py<PyAny>,
-        path: PathBuf,
+        path: Arc<Path>,
         asynchronous: bool,
     ) -> PyResult<CollectionNodeId> {
         self.node(parent)?;
@@ -686,15 +686,16 @@ impl NativeCollectionArena {
         }
         let (path, root) = {
             let arena = slf.borrow();
-            (arena.node(id)?.path.clone(), arena.root.clone())
+            (Arc::clone(&arena.node(id)?.path), arena.root.clone())
         };
-        let mode = module
-            .getattr("config")?
-            .call_method1("getoption", ("import_mode", "prepend"))?
-            .extract::<String>()?;
-        let mode = ImportMode::parse(&mode).map_err(crate::IndependentUsageError::new_err)?;
-        let imported =
-            imports::load_module(py, &path, &root, mode, imports::ImportPurpose::TestModule)?;
+        let options = ImportOptions::from_config(&module.getattr("config")?)?;
+        let imported = imports::load_module(
+            py,
+            &path,
+            &root,
+            options,
+            imports::ImportPurpose::TestModule,
+        )?;
         module.setattr("_obj", &imported)?;
         if module.getattr("_ALLOW_MARKERS")?.is_truthy()? {
             let markers = module.getattr("own_markers")?;

@@ -80,6 +80,11 @@ Don't load the adapter alongside pytest-asyncio.
 
 ## Fixtures and loop scopes
 
+Use `unused_tcp_port` or `unused_udp_port` to ask for an available IPv4 loopback
+port for a test. The fixture releases the port before returning its number. The
+`unused_tcp_port_factory` and `unused_udp_port_factory` session fixtures return
+distinct port numbers across calls to each factory in a worker.
+
 vfy finishes async-generator teardown before it closes the loop, then cancels any
 remaining tasks during runner cleanup:
 
@@ -126,10 +131,10 @@ fixture's caching scope when its declaration omits `loop_scope`. This works
 with vfy’s native engine regardless of the installed pytest-asyncio version.
 When running stock pytest, the explicit setting requires pytest-asyncio 1.5 or later.
 
-vfy's adapter acquires the `event_loop_policy` fixture only when a runner needs it,
-so synchronous tests do not use it. Override this session fixture to supply a
-custom policy. A pytest-asyncio compatibility alias activated before vfy's adapter
-keeps pytest-asyncio's autouse policy behavior.
+The built-in adapter acquires the `event_loop_policy` fixture when a runner needs it
+or a test requests it. Override this session fixture to supply a custom policy.
+The explicitly loaded `vfy.asyncio_plugin` adapter and pytest-asyncio compatibility
+activation keep the autouse policy behavior.
 
 To run each test on custom event loops with `vfy test --engine=pytest-native` or direct
 pytest, add a hook to `conftest.py`. Each test runs once per factory, and

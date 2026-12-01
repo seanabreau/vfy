@@ -182,6 +182,10 @@ impl Progress {
                         self.phase(py, case, phase)?;
                     }
                     CaseReportEvent::Subtest(index) => {
+                        if self.order == CaseOrder::Collection {
+                            // Installed pytest has already delivered this event to its terminal.
+                            continue;
+                        }
                         let subtest = case.subtests().get(index).ok_or_else(|| {
                             pyo3::exceptions::PyValueError::new_err(
                                 "case subtest event is outside its report array",

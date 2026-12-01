@@ -1,12 +1,13 @@
 //! Owns the subtest collector.
 
+use super::fixture_subtest::LegacySubtestForwarding;
 use super::model::XfailPlan;
 use super::test_call::classify_call_result;
 use pyo3::prelude::{
     Bound, Py, PyAnyMethods, PyErr, PyResult, PyTupleMethods, Python, pyclass, pymethods,
 };
 use pyo3::types::{PyAny, PyTuple};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, atomic::AtomicUsize};
 use vfy_core::test_execution::SubtestResult;
 
 #[pyclass]
@@ -15,6 +16,7 @@ pub(super) struct NativeSubtestCollector {
     pub(super) original: Py<PyAny>,
     pub(super) xfail: Option<XfailPlan>,
     pub(super) reset_xfail_match: Option<Py<PyAny>>,
+    pub(super) forwarding_depth: Option<Arc<AtomicUsize>>,
     pub(super) reports: Mutex<Vec<SubtestResult>>,
 }
 
@@ -31,7 +33,13 @@ impl NativeSubtestCollector {
         if let Some(reset) = &self.reset_xfail_match {
             reset.bind(py).call0()?;
         }
-        self.original.bind(py).call1((test_case, test, exc_info))?;
+        {
+            let _forwarding = self
+                .forwarding_depth
+                .as_deref()
+                .map(LegacySubtestForwarding::start);
+            self.original.bind(py).call1((test_case, test, exc_info))?;
+        }
         if !exc_info.is_none() {
             let exceptions = self.item.bind(py).getattr("_excinfo")?;
             if !exceptions.is_none() && exceptions.len()? > 0 {

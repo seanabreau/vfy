@@ -270,7 +270,7 @@ impl CollectorCore {
             registry.prepare_instruction_monitoring(py)?;
         }
         if strategy.derives_arcs_from_lines() {
-            registry.prepare_generator_exit_tracking(py)?;
+            registry.prepare_suspension_exit_tracking(py)?;
         }
         Ok(Self {
             context: context.to_owned(),
@@ -552,11 +552,14 @@ impl CollectorCore {
             collector.trace.resume_frame(code_id, suspended_line);
             if collector.strategy.derives_arcs_from_lines()
                 && collector.suppress_plain_yield_exit
-                && !collector.registry.is_delegated_yield(code_id, offset)
+                && suspended_line.is_some()
             {
-                // Throwing through a plain yield has no exit arc until another
-                // source line runs. Delegation unwinds through its cleanup instruction.
-                collector.trace.suppress_frame_exit(code_id);
+                collector.registry.cache_bytecode(code)?;
+                if !collector.registry.is_delegated_suspension(code_id, offset) {
+                    // A plain yield has no exit arc until another source line runs.
+                    // Both `yield from` and `await` unwind through cleanup.
+                    collector.trace.suppress_frame_exit(code_id);
+                }
             }
             if collector.strategy.decisions() {
                 collector.trace.clear_semantic_frame(code_id);

@@ -57,6 +57,71 @@ def test_legacy_path_methods(tmpdir):
 """
 
 
+_CHMOD_TESTS = """\
+import os
+from stat import S_IMODE
+
+import pytest
+
+
+def test_chmod_updates_file_and_symlink_target(tmpdir):
+    root = tmpdir.mkdir("bin")
+    shim = root.join("node")
+    shim.write("#!/bin/sh\\nexit 0\\n")
+    assert shim.chmod(0o755) is None
+    assert S_IMODE(os.stat(shim).st_mode) == 0o755
+
+    link = root.join("node-alias")
+    os.symlink(str(shim), str(link))
+    assert link.chmod(0o711, rec=0) is None
+    assert link.islink()
+    assert S_IMODE(os.stat(shim).st_mode) == 0o711
+
+    assert root.chmod(0o750) is None
+    assert S_IMODE(os.stat(root).st_mode) == 0o750
+    assert S_IMODE(os.stat(shim).st_mode) == 0o711
+
+    with pytest.raises(TypeError, match="must be an integer"):
+        shim.chmod("0755")
+    assert S_IMODE(os.stat(shim).st_mode) == 0o711
+
+
+def test_chmod_limits(tmpdir):
+    root = tmpdir.mkdir("bin")
+    shim = root.ensure("node")
+    os.chmod(root, 0o750)
+    os.chmod(shim, 0o640)
+
+    with pytest.raises(NotImplementedError, match="recursive"):
+        root.chmod(0o700, rec=1)
+    assert S_IMODE(os.stat(root).st_mode) == 0o750
+    assert S_IMODE(os.stat(shim).st_mode) == 0o640
+
+    with pytest.raises(FileNotFoundError):
+        root.join("missing").chmod(0o755)
+    assert not root.join("missing").check()
+"""
+
+
+def test_legacy_path_chmod_matches_stock_success(tmp_path: Path) -> None:
+    for engine in ("stock", "native"):
+        project = VfyProject(tmp_path / engine)
+        project.write("test_permissions.py", _CHMOD_TESTS)
+        result = project.run_engine(
+            engine, "-q", "test_permissions.py::test_chmod_updates_file_and_symlink_target"
+        )
+        result.expect(0)
+        assert "1 passed" in result.stdout
+
+
+def test_legacy_path_chmod_reports_native_limits(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write("test_permissions.py", _CHMOD_TESTS)
+    result = project.run_engine("native", "-q", "test_permissions.py::test_chmod_limits")
+    result.expect(0)
+    assert "1 passed" in result.stdout
+
+
 def test_legacy_path_methods_match_stock(tmp_path: Path) -> None:
     observed = []
     for engine in ("stock", "native"):

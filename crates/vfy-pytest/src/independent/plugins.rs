@@ -17,6 +17,7 @@ type EntryPoint = (String, Py<PyAny>, Py<PyAny>);
 
 enum PluginSource {
     Explicit(PluginOrigin),
+    Replacement,
     Autoload {
         entry: Py<PyAny>,
         distribution: Py<PyAny>,
@@ -518,9 +519,11 @@ impl<'py> Collector<'py> {
         let name = canonical_name(requested);
         let origin = match &source {
             PluginSource::Explicit(origin) => *origin,
+            PluginSource::Replacement => PluginOrigin::Internal,
             PluginSource::Autoload { .. } => PluginOrigin::Autoload,
         };
         let owned_reporting = requested == REPORTING_ADAPTER;
+        let replacement = matches!(source, PluginSource::Replacement);
         // vfy-owned modules cannot be replaced by same-named entry points.
         let owned_plugin = matches!(requested, COVERAGE_PLUGIN | CONTROLLER_EVIDENCE_PLUGIN)
             || REPLACEMENTS.iter().any(|replacement| {
@@ -535,7 +538,9 @@ impl<'py> Collector<'py> {
                         entry,
                         distribution,
                     } if requested == name => Some((name.to_owned(), entry, distribution)),
-                    PluginSource::Explicit(_) | PluginSource::Autoload { .. } => {
+                    PluginSource::Explicit(_)
+                    | PluginSource::Replacement
+                    | PluginSource::Autoload { .. } => {
                         entrypoints(self.py)?
                             .into_iter()
                             .find(|(entry_name, _, _)| entry_name == name)
@@ -600,13 +605,21 @@ impl<'py> Collector<'py> {
             } else {
                 name
             };
-            self.py
-                .import("vfy.independent.imports")?
-                .call_method1("register_assert_rewrite", (import_name,))?;
+            if !replacement {
+                self.py
+                    .import("vfy.independent.imports")?
+                    .call_method1("register_assert_rewrite", (import_name,))?;
+            }
             let plugin = self
                 .py
                 .import(import_name)
-                .map_err(|error| import_errors::for_module(error, self.py, import_name, origin))?;
+                .map_err(|error| {
+                    if replacement || owned_plugin {
+                        error
+                    } else {
+                        import_errors::for_module(error, self.py, import_name, origin)
+                    }
+                })?;
             (plugin.into_any(), None)
         };
         Ok((plugin, distribution))
@@ -702,7 +715,9 @@ impl<'py> Collector<'py> {
             {
                 continue;
             }
-            self.load_plugin(replacement.module)?;
+            // Built-in replacement modules contain fixture and hook adapters.
+            // Only a user-requested plugin import needs assertion registration.
+            self.load_plugin_from(replacement.module, PluginSource::Replacement)?;
             for alias in replacement.aliases {
                 let modules = self.py.import("sys")?.getattr("modules")?;
                 if !modules.contains(*alias)?

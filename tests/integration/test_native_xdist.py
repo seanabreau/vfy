@@ -995,8 +995,9 @@ def test_native_xdist_without_html_preserves_upstream_serialized_report_fields(
         "import pytest\n"
         "@pytest.mark.parametrize('value', [1, 2])\n"
         "def test_pass(value, request):\n"
-        "    request.node.user_properties.append(('wire', {'unicode': 'é🙂',\n"
+        "    request.node.user_properties.append(('wire', {'unicode': 'é\\x00🙂',\n"
         "        'bytes': b'\\x00\\xff', 'long': 2**200, 'negative': -42,\n"
+        "        'int_limits': [-(2**31), 2**31-1, 2**31],\n"
         "        'nested': [None, True, False, 3.5, (value, 'tuple')],\n"
         "        'complex': complex(2.5, -4.5), 'set': {1, 2}}))\n"
         "    assert value\n",
@@ -1103,6 +1104,334 @@ def test_native_xdist_subtests_preserve_protocol_order_context_and_capture(tmp_p
     assert junit["native"] == junit["upstream"]
     assert summaries["native"] == summaries["upstream"]
     assert cache_failures["native"] == cache_failures["upstream"]
+
+
+@pytest.mark.skipif(
+    int(pytest.version_tuple[0]) < 9, reason="pytest 9 provides the subtests fixture"
+)
+def test_native_xdist_subtest_observer_tracks_live_worker_report_hooks(tmp_path: Path) -> None:
+    reports: dict[str, list[tuple[str, str, str]]] = {}
+    junit: dict[str, list[JunitCase]] = {}
+    for route in ("upstream", "native"):
+        project = VfyProject(tmp_path / route)
+        project.write(
+            "conftest.py",
+            _PROBE_CONFTEST
+            + dedent("""\
+                from types import ModuleType
+                from late import conftest as mutator
+
+                private_name = '_vfy_fixture_subtest_hook'
+                observer_names = {private_name, 'late-report-mutator', 'subtests'}
+                config = None
+                producer = None
+                replacement = ModuleType('replacement')
+
+                class Notices:
+                    def __init__(self, event):
+                        self.event = event
+
+                    def pytest_plugin_registered(self, plugin, plugin_name, manager):
+                        if plugin_name in observer_names:
+                            record(config, {'event': self.event, 'plugin': plugin_name})
+
+                def pytest_configure(config):
+                    if not hasattr(config, 'workerinput'):
+                        return
+                    globals()['config'] = config
+                    manager = config.pluginmanager
+                    manager.register(Notices('registration'), 'live-notices')
+
+                    def check_cleanup():
+                        record(config, {'event': 'cleanup',
+                                        'replacement_retained':
+                                            manager.get_plugin(private_name) is replacement})
+
+                    config.add_cleanup(check_cleanup)
+
+                def pytest_runtest_logfinish(nodeid, location):
+                    global producer
+                    if config is None:
+                        return
+                    manager = config.pluginmanager
+                    if nodeid.endswith('::test_first'):
+                        producer = manager.unregister(name='subtests')
+                        assert producer is not None
+                    elif nodeid.endswith('::test_disabled'):
+                        manager.register(producer, 'subtests')
+                        manager.register(mutator, 'late-report-mutator')
+
+                @pytest.hookimpl(specname='pytest_sessionfinish')
+                def pytest_finish_observing(session):
+                    if config is None:
+                        return
+                    manager = session.config.pluginmanager
+                    notices = Notices('replay')
+                    manager.register(notices, 'late-notices')
+                    manager.unregister(notices)
+                    hook = manager.get_plugin(private_name)
+                    if hook is not None:
+                        manager.unregister(hook)
+                    manager.register(replacement, private_name)
+                """),
+        )
+        project.write("late/__init__.py", "")
+        project.write(
+            "late/conftest.py",
+            dedent("""\
+                from pathlib import Path
+                import pytest
+                from _pytest.subtests import SubtestContext, SubtestReport
+
+                @pytest.hookimpl(wrapper=True, tryfirst=True)
+                def pytest_runtest_logreport(report):
+                    result = yield
+                    if isinstance(report, SubtestReport) and report.context.msg == 'call':
+                        report.context = SubtestContext(msg='mutated call', kwargs={})
+                        Path('mutator-ran').touch()
+                    return result
+                """),
+        )
+        project.write(
+            "test_cases.py",
+            dedent("""\
+                import pytest
+
+                @pytest.fixture
+                def resource(subtests):
+                    with subtests.test('setup'):
+                        pytest.fail('failed setup child')
+                    yield
+                    with subtests.test('teardown'):
+                        pytest.fail('failed teardown child')
+
+                def test_first(subtests):
+                    with subtests.test('first'):
+                        assert pytest.main([
+                            'inner/test_inner.py', '--confcutdir=inner', '-p', 'no:xdist', '-q'
+                        ]) == 0
+
+                def test_disabled(request):
+                    assert not request.config.pluginmanager.hasplugin('subtests')
+
+                def test_late(resource, subtests):
+                    with subtests.test('call'):
+                        pytest.fail('failed call child')
+
+                @pytest.mark.parametrize('index', range(8))
+                def test_neighbor(index):
+                    pass
+                """),
+        )
+        project.write(
+            "inner/test_inner.py",
+            "def test_inner(subtests):\n    with subtests.test('embedded'):\n        pass\n",
+        )
+        project.write("test_other.py", "def test_other(): pass\n")
+        result = _run(
+            project,
+            route,
+            "--numprocesses=2",
+            "--dist=loadfile",
+            "--junitxml=results.xml",
+            "-q",
+            "test_cases.py",
+            "test_other.py",
+            env={"PYTEST_NATIVE_RESULT": str(project.root / "native.json")},
+        )
+        result.expect(1)
+        assert (project.root / "mutator-ran").is_file()
+        reports[route] = _reports(project)
+        junit[route] = _junit_cases(project)
+        assert [name for name, _, _ in junit[route]].count("test_late") >= 1
+        late_workers = 0
+        for worker in ("gw0", "gw1"):
+            events = _events(project, worker)
+            assert [event for event in events if event["event"] == "cleanup"] == [
+                {"event": "cleanup", "replacement_retained": True}
+            ]
+            public = [
+                event["plugin"]
+                for event in events
+                if event["event"] == "replay" and event["plugin"] != "_vfy_fixture_subtest_hook"
+            ]
+            late_mutator = "late-report-mutator" in public
+            late_workers += late_mutator
+            assert public == (
+                ["subtests", "subtests", "late-report-mutator"] if late_mutator else ["subtests"]
+            )
+            private_notices = 0 if route == "upstream" else (2 if late_mutator else 1)
+            for kind in ("registration", "replay"):
+                assert sum(
+                    event["event"] == kind and event["plugin"] == "_vfy_fixture_subtest_hook"
+                    for event in events
+                    if "plugin" in event
+                ) == private_notices + (kind == "registration")
+        assert late_workers == 1
+        if route == "native":
+            cases = {
+                case["nodeid"]: case
+                for path in project.root.glob("native.json.gw*")
+                for case in json.loads(path.read_text())["cases"]
+            }
+            assert {
+                nodeid: [
+                    (child["report"]["context"]["msg"], child["outcome"])
+                    for child in case.get("subtests", [])
+                ]
+                for nodeid, case in cases.items()
+            } == {
+                "test_cases.py::test_first": [("first", "passed")],
+                "test_cases.py::test_disabled": [],
+                "test_cases.py::test_late": [
+                    ("setup", "failed"),
+                    ("mutated call", "failed"),
+                    ("teardown", "failed"),
+                ],
+                **{f"test_cases.py::test_neighbor[{index}]": [] for index in range(8)},
+                "test_other.py::test_other": [],
+            }
+            assert cases["test_cases.py::test_late"]["report_events"] == [
+                {"kind": kind, "index": index}
+                for index in range(3)
+                for kind in ("subtest", "phase")
+            ]
+    assert reports["native"] == reports["upstream"]
+    assert junit["native"] == junit["upstream"]
+
+
+@pytest.mark.parametrize("fail_finalizer", [False, True], ids=["cleanup", "cleanup-error"])
+def test_native_xdist_log_hooks_keep_live_fixture_owners(
+    tmp_path: Path, fail_finalizer: bool
+) -> None:
+    reports: dict[str, list[tuple[str, str | None]]] = {}
+    for route in ("upstream", "native"):
+        project = VfyProject(tmp_path / route)
+        project.write(
+            "conftest.py",
+            dedent("""\
+                import json
+                from pathlib import Path
+                import pytest
+
+                worker_session = None
+                original_setup_state = None
+                module_owner = None
+
+                def record(event, owner, phase):
+                    worker = owner.config.workerinput['workerid']
+                    with Path(f'{worker}.jsonl').open('a') as stream:
+                        stream.write(json.dumps([event, type(owner).__name__, phase]) + '\\n')
+
+                @pytest.hookimpl(trylast=True)
+                def pytest_sessionstart(session):
+                    global worker_session, original_setup_state
+                    if hasattr(session.config, 'workerinput'):
+                        worker_session = session
+                        original_setup_state = session._setupstate
+
+                def pytest_sessionfinish(session):
+                    if worker_session is not None:
+                        assert session._setupstate is original_setup_state
+                        record('restored', session, 'sessionfinish')
+
+                @pytest.fixture(scope='module', autouse=True)
+                def resource(request):
+                    global module_owner
+                    module_owner = request.node
+                    record('setup', module_owner, 'fixture')
+                    yield
+                    record('finalized', module_owner, 'fixture')
+
+                def register(owner, phase):
+                    def finalize():
+                        record('finalized', owner, phase)
+                        if phase == 'second-start' and Path('fail-finalizer').exists():
+                            raise RuntimeError('module logstart finalizer failed')
+                    owner.addfinalizer(finalize)
+                    record('registered', owner, phase)
+
+                def pytest_runtest_logfinish(nodeid, location):
+                    if worker_session is not None and nodeid.endswith('::test_first'):
+                        register(worker_session, 'first-finish')
+
+                def pytest_runtest_logstart(nodeid, location):
+                    if worker_session is None:
+                        return
+                    if nodeid.endswith('::test_first'):
+                        with pytest.raises(AssertionError):
+                            worker_session.addfinalizer(lambda: pytest.fail('inactive owner ran'))
+                        record('rejected', worker_session, 'first-start')
+                    elif nodeid.endswith('::test_second'):
+                        register(module_owner, 'second-start')
+                """),
+        )
+        project.write(
+            "test_boundary.py",
+            dedent("""\
+                import pytest
+
+                def test_first(): pass
+
+                def test_second():
+                    assert pytest.main([
+                        'inner/test_inner.py', '--confcutdir=inner', '-p', 'no:xdist', '-q'
+                    ]) == 0
+                """),
+        )
+        project.write(
+            "inner/test_inner.py",
+            "from pathlib import Path\n"
+            "def test_inner(request):\n"
+            "    request.node.addfinalizer(lambda: Path('nested-finalized').touch())\n",
+        )
+        if fail_finalizer:
+            project.write("fail-finalizer", "")
+        result = _run(
+            project,
+            route,
+            "--numprocesses=2",
+            "--dist=loadfile",
+            "--junitxml=results.xml",
+            "-q",
+            "test_boundary.py",
+        )
+        result.expect(int(fail_finalizer))
+        assert (project.root / "nested-finalized").is_file()
+        observations = [
+            [json.loads(line) for line in path.read_text().splitlines()]
+            for path in sorted(project.root.glob("gw*.jsonl"))
+        ]
+        assert sorted(observations, key=len) == [
+            [["restored", "Session", "sessionfinish"]],
+            [
+                ["rejected", "Session", "first-start"],
+                ["setup", "Module", "fixture"],
+                ["registered", "Session", "first-finish"],
+                ["registered", "Module", "second-start"],
+                ["finalized", "Module", "second-start"],
+                ["finalized", "Module", "fixture"],
+                ["finalized", "Session", "first-finish"],
+                ["restored", "Session", "sessionfinish"],
+            ],
+        ]
+        reports[route] = [
+            (name, dict(attributes).get("message"))
+            for name, _, children in _junit_cases(project)
+            for tag, attributes, _ in children
+            if tag == "error"
+        ]
+    assert reports["native"] == reports["upstream"]
+    assert reports["upstream"] == (
+        [
+            (
+                "test_second",
+                'failed on teardown with "RuntimeError: module logstart finalizer failed"',
+            )
+        ]
+        if fail_finalizer
+        else []
+    )
 
 
 def test_native_xdist_late_session_finalizer_warnings_keep_configuration_attribution(

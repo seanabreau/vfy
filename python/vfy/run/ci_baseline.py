@@ -313,11 +313,11 @@ def _export_ci_baseline(
     invocation: _TestInvocation,
     evidence: _ReplayEvidence,
     *,
-    fresh: CoverageStore | None,
+    has_fresh_coverage: bool,
     collection_path: Path,
     fingerprint: str,
 ) -> None:
-    if fresh is None:
+    if not has_fresh_coverage:
         raise VfyError(
             "--export-baseline requires fresh coverage; pytest produced no coverage data"
         )

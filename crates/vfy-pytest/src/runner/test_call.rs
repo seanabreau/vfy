@@ -5,6 +5,7 @@ use super::capture::{
 };
 use super::compile::{case_item, prepare_case_callable};
 use super::fixture_lookup::refresh_xfail;
+use super::fixture_subtest::{ActiveFixtureSubtests, retain_call_subtests, retain_phase_subtests};
 use super::model::{XfailPlan, asyncio_mode, test_async_loop_scope};
 use super::native_session::PytestReporter;
 use super::report::{
@@ -64,12 +65,18 @@ fn publish_unittest_xfail(
         .set_item(skipping.getattr("xfailed_key")?, upstream_xfail)
 }
 
+#[derive(Default)]
+pub(super) struct CallSubtests<'a> {
+    pub(super) legacy: Vec<SubtestResult>,
+    fixture: Option<&'a ActiveFixtureSubtests<'a>>,
+}
+
 fn invoke_unittest_test(
     py: Python<'_>,
     item: &Bound<'_, PyAny>,
     callable: &Py<PyAny>,
     xfail: Option<&XfailPlan>,
-    subtests: &mut Vec<SubtestResult>,
+    subtests: &mut CallSubtests<'_>,
 ) -> PyResult<()> {
     if !item.hasattr("addSubTest")? {
         callable.bind(py).call0()?;
@@ -110,6 +117,9 @@ fn invoke_unittest_test(
             original: report_callback,
             xfail: subtest_xfail,
             reset_xfail_match,
+            forwarding_depth: subtests
+                .fixture
+                .and_then(ActiveFixtureSubtests::legacy_depth),
             reports: Mutex::new(Vec::new()),
         },
     )?;
@@ -118,7 +128,7 @@ fn invoke_unittest_test(
     let result = callable.bind(py).call0().map(|_| ());
     let restore = item.setattr("addSubTest", original.bind(py));
     let restore_xfail = publish_unittest_xfail(py, item, xfail);
-    subtests.extend(collector.borrow(py).take_reports());
+    subtests.legacy.extend(collector.borrow(py).take_reports());
     if let Err(error) = result {
         let _ = restore;
         let _ = restore_xfail;
@@ -139,7 +149,7 @@ pub(super) fn invoke_test_body(
     item: &Bound<'_, PyAny>,
     kwargs: Option<&Bound<'_, PyDict>>,
     plan: &TestExecutionPlan,
-    subtests: &mut Vec<SubtestResult>,
+    subtests: &mut CallSubtests<'_>,
 ) -> PyResult<()> {
     clear_last_exception(py)?;
     let result = run_test_body(py, runtime, test_index, item, kwargs, plan, subtests);
@@ -156,7 +166,7 @@ fn run_test_body(
     item: &Bound<'_, PyAny>,
     kwargs: Option<&Bound<'_, PyDict>>,
     plan: &TestExecutionPlan,
-    subtests: &mut Vec<SubtestResult>,
+    subtests: &mut CallSubtests<'_>,
 ) -> PyResult<()> {
     match plan.body {
         TestBody::Unittest => {
@@ -229,6 +239,7 @@ struct TestCallContext<'a, 'py> {
     plan: &'a mut TestExecutionPlan,
     item: &'a Bound<'py, PyAny>,
     kwargs: Option<&'a Bound<'py, PyDict>>,
+    subtests: CallSubtests<'a>,
 }
 
 struct TestCallResult {
@@ -263,9 +274,9 @@ fn execute_test_call(py: Python<'_>, context: TestCallContext<'_, '_>) -> TestCa
         plan,
         item,
         kwargs,
+        mut subtests,
     } = context;
     let call_started = PhaseClock::start();
-    let mut subtests = Vec::new();
     let completion = logging_service.with_phase(py, item, "call", || {
         let capture_state = start_capture(
             py,
@@ -347,7 +358,7 @@ fn execute_test_call(py: Python<'_>, context: TestCallContext<'_, '_>) -> TestCa
         stderr,
         log,
         timing: call_started.finish(),
-        subtests,
+        subtests: subtests.legacy,
     }
 }
 
@@ -642,18 +653,22 @@ pub(super) fn run_test<'a>(
     )? {
         TestSetupOutcome::Prepared(prepared) => prepared,
         TestSetupOutcome::Failed(failed) => {
-            let executed =
+            let mut executed =
                 failed.publish(py, services.pytest_reporter, capture_buffers.as_ref())?;
+            if let Some(fixture) = services.fixture_subtests {
+                retain_phase_subtests(&mut executed.case, fixture.take_reports(), Vec::new());
+            }
             return Ok((executed, request_cleanup));
         }
     };
-    let mut phases = Vec::with_capacity(3);
-    phases.push(setup_phase);
     let mut case = CaseResult::new(
         plan.nodeid.clone(),
         started.elapsed().as_secs_f64() * 1_000.0,
-        phases,
+        [setup_phase],
     );
+    if let Some(fixture) = services.fixture_subtests {
+        retain_phase_subtests(&mut case, fixture.take_reports(), Vec::new());
+    }
     publish_pytest_phase(
         py,
         services.pytest_reporter,
@@ -678,6 +693,10 @@ pub(super) fn run_test<'a>(
             plan: &mut plan,
             item: item.bind(py),
             kwargs: kwargs.as_ref().map(|kwargs| kwargs.bind(py)),
+            subtests: CallSubtests {
+                legacy: Vec::new(),
+                fixture: services.fixture_subtests,
+            },
         },
     );
     let CallPhase {
@@ -686,8 +705,7 @@ pub(super) fn run_test<'a>(
         timing: call_timing,
         representation,
     } = call_result_phase(py, &plan, item.bind(py), call)?;
-    case.phases.push(call_phase);
-    case.set_subtests(subtests.into_boxed_slice());
+    retain_call_subtests(&mut case, call_phase, services.fixture_subtests, subtests);
     case.duration_ms = started.elapsed().as_secs_f64() * 1_000.0;
     let stop_requested = publish_pytest_phase(
         py,

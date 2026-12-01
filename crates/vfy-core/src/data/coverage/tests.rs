@@ -384,6 +384,31 @@ fn line_read_shares_repeated_sets_and_preserves_unique_sparse_partitions() {
 }
 
 #[test]
+fn remapping_preserves_shared_line_sets() {
+    let mut original = CoverageData::new(false);
+    for context in ["first", "second"] {
+        original.add_lines(context, "a.py", vec![1, 65]);
+    }
+    let mut connection = Connection::open_in_memory().expect("in-memory database");
+    original
+        .write_connection(&mut connection)
+        .expect("write line data");
+    let data = CoverageData::read_connection(&connection).expect("read line data");
+    let shared_lines = data.lines["a.py"]["first"].clone();
+    assert!(shared_lines.shares_allocation(&data.lines["a.py"]["second"]));
+
+    let remapped = data
+        .remapped_files(&BTreeMap::from([(
+            "a.py".to_owned(),
+            "renamed.py".to_owned(),
+        )]))
+        .expect("rename measured file");
+    let contexts = &remapped.lines["renamed.py"];
+    assert!(shared_lines.shares_allocation(&contexts["first"]));
+    assert!(shared_lines.shares_allocation(&contexts["second"]));
+}
+
+#[test]
 fn arc_rows_round_trip_across_insert_batch_boundaries() {
     let directory = tempfile::tempdir().expect("temporary data directory");
     let path = directory.path().join("coverage.sqlite");
