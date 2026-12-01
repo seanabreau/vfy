@@ -148,6 +148,14 @@ The `mocker`, `class_mocker`, `module_mocker`, `package_mocker`, and
 including failures and early stops. Patching, spying, stubbing, and assertion
 messages come from pytest-mock; each native worker has its own scoped fixtures.
 
+### Use pytest-examples
+
+`--engine=pytest-native` loads the installed pytest-examples 0.0.18 entry point.
+Use `-p examples` for explicit loading or `-p no:examples` to disable it.
+The `eval_example` fixture, `--update-examples`, and its summary options use the
+upstream plug-in. When several tests update examples in one file, use a serial
+run so the plug-in can apply those edits together.
+
 ### Use pytest-randomly
 
 The independent engine loads the installed pytest-randomly entry point.

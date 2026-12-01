@@ -25,6 +25,9 @@ if TYPE_CHECKING:
 
 # pytest's own pytester plug-ins, which native execution runs unchanged.
 PYTESTER_PLUGIN_NAMES = frozenset({"pytester", "pytester_assertions"})
+_PYTEST_EXAMPLES_ENTRY = ("examples", "pytest_examples")
+PYTEST_EXAMPLES_PLUGIN_NAMES = frozenset(_PYTEST_EXAMPLES_ENTRY)
+PYTEST_EXAMPLES_VERSION = "0.0.18"
 PYTEST_RANDOMLY_PLUGIN_NAMES = frozenset({"randomly", "pytest_randomly"})
 PYTEST_RANDOMLY_PHASE_HOOKS = frozenset(
     {"pytest_runtest_setup", "pytest_runtest_call", "pytest_runtest_teardown"}
@@ -201,6 +204,39 @@ def _reviewed_randomly_distribution(distribution: Distribution) -> bool:
     )
 
 
+def _reviewed_examples_distribution(distribution: Distribution) -> bool:
+    return (
+        distribution.metadata["Name"].lower() == "pytest-examples"
+        and distribution.version == PYTEST_EXAMPLES_VERSION
+        and [
+            (entry.name, entry.value)
+            for entry in distribution.entry_points
+            if entry.group == "pytest11"
+        ]
+        == [_PYTEST_EXAMPLES_ENTRY]
+    )
+
+
+def trusted_native_examples_plugin(plugin: object, plugin_name: str) -> bool:
+    """Recognize the reviewed provider before its summary hook registers."""
+    if (
+        plugin_name not in PYTEST_EXAMPLES_PLUGIN_NAMES
+        or not isinstance(plugin, ModuleType)
+        or plugin.__name__ != "pytest_examples"
+        or sys.modules.get("pytest_examples") is not plugin
+    ):
+        return False
+    origin = getattr(plugin, "__file__", None)
+    installed = installed_plugin_distribution("pytest-examples")
+    return (
+        isinstance(origin, str)
+        and installed is not None
+        and _reviewed_examples_distribution(installed)
+        and Path(origin).resolve()
+        == Path(str(installed.locate_file("pytest_examples/__init__.py"))).resolve()
+    )
+
+
 def trusted_native_randomly_plugin(plugin: object, plugin_name: str) -> bool:
     """Recognize the reviewed upstream module before its phase hooks register."""
     if (
@@ -258,7 +294,13 @@ def native_compatible_entry_points(
     operation and pass the result to the helpers below.
     """
     admitted = set()
-    for distribution, declared in installed_pytest_plugins() if plugins is None else plugins:
+    discovered = installed_pytest_plugins() if plugins is None else plugins
+    has_examples_distribution = any(
+        any(entry.name == "examples" for entry in declared)
+        and distribution.metadata["Name"].lower() == "pytest-examples"
+        for distribution, declared in discovered
+    )
+    for distribution, declared in discovered:
         entries = [
             entry
             for entry in declared
@@ -268,6 +310,14 @@ def native_compatible_entry_points(
             continue
         files = {str(path).replace("\\", "/"): path for path in distribution.files or ()}
         for entry in entries:
+            if entry.value == "pytest_examples" or (
+                entry.name == "examples" and has_examples_distribution
+            ):
+                if (entry.name, entry.value) == _PYTEST_EXAMPLES_ENTRY and (
+                    _reviewed_examples_distribution(distribution)
+                ):
+                    admitted.add(_PYTEST_EXAMPLES_ENTRY)
+                continue
             relative = entry.value.replace(".", "/")
             recorded = files.get(f"{relative}.py") or files.get(f"{relative}/__init__.py")
             source = (
