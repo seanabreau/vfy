@@ -216,12 +216,13 @@ def native_adapter_plugin_args(
         *_native_mock_plugin_args(configuration, plugin_names),
         *_native_timeout_plugin_args(configuration, plugin_names),
         *_native_benchmark_plugin_args(configuration, plugin_names),
+        # Generic plug-ins can import platformdirs before pytest marks it for rewriting.
+        *_native_platformdirs_plugin_args(configuration, plugin_names),
         *_native_compatible_plugin_args(
             configuration,
             plugin_names,
             native_compatible_entry_points() if admitted is None else admitted,
         ),
-        *_native_platformdirs_plugin_args(configuration, plugin_names),
     )
 
 

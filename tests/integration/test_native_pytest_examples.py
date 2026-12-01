@@ -132,3 +132,93 @@ def test_examples_updates_disjoint_files_on_real_xdist_workers(tmp_path: Path) -
         assert "pytest-examples:" not in result.stdout, transcript
         observations.append(contents)
     assert observations[0] == observations[1]
+
+
+@pytest.mark.parametrize("route", ["serial", "xdist"])
+def test_examples_and_platformdirs_autoload_with_strict_rewrite_warnings(
+    tmp_path: Path, route: str
+) -> None:
+    observations = []
+    for engine in ("stock", "pytest-native"):
+        project = VfyProject(tmp_path / engine)
+        project.write("pytest.ini", "[pytest]\n")
+        project.write("one.md", _ONE.replace("#> old", "#> one"))
+        source = _SOURCE.replace(
+            "def test_example(example, eval_example):",
+            "def test_example(example, eval_example, platformdirs_isolated, tmp_path):\n"
+            "    assert platformdirs_isolated == tmp_path",
+        )
+        for index in range(2):
+            project.write(f"test_examples_{index}.py", source)
+        arguments = [
+            "-q",
+            "-W",
+            "error::pytest.PytestAssertRewriteWarning",
+            "--junitxml=result.xml",
+            *_blocked_except("examples", "platformdirs", "xdist"),
+        ]
+        if route == "xdist":
+            arguments.extend(("--numprocesses=2", "--dist=loadfile"))
+        result = _run(project, engine, *arguments)
+        result.expect(0)
+        transcript = result.stdout + result.stderr
+        assert "2 passed" in result.stdout, transcript
+        assert "PytestAssertRewriteWarning" not in transcript
+        if route == "xdist":
+            assert {path.name for path in project.root.glob("worker-gw*")} == {
+                "worker-gw0",
+                "worker-gw1",
+            }, transcript
+        cases = ET.parse(project.root / "result.xml").getroot().iter("testcase")
+        outcomes = sorted(
+            (case.get("classname"), case.get("name"), tuple(child.tag for child in case))
+            for case in cases
+        )
+        assert len(outcomes) == 2, transcript
+        assert all(not children for _, _, children in outcomes), transcript
+        observations.append(outcomes)
+    assert observations[0] == observations[1]
+
+
+@pytest.mark.parametrize("first", ["platformdirs", "examples"])
+@pytest.mark.parametrize("opt_out", ["environment", "option"])
+def test_explicit_plugin_order_preserves_pytest_rewrite_behavior(
+    tmp_path: Path, first: str, opt_out: str
+) -> None:
+    second = "examples" if first == "platformdirs" else "platformdirs"
+    results = []
+    for engine in ("stock", "pytest-native"):
+        project = VfyProject(tmp_path / engine)
+        project.write(
+            "test_plugins.py",
+            "def test_plugins(eval_example, platformdirs_isolated, tmp_path):\n"
+            "    assert platformdirs_isolated == tmp_path\n",
+        )
+        arguments = [
+            "-q",
+            "-W",
+            "error::pytest.PytestAssertRewriteWarning",
+            "-p",
+            first,
+            "-p",
+            second,
+        ]
+        if opt_out == "option":
+            arguments.append("--disable-plugin-autoload")
+        environment = {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1" if opt_out == "environment" else None}
+        result = (
+            project.run_python("-m", "pytest", *arguments, env=environment)
+            if engine == "stock"
+            else project.run_vfy(
+                "test", "--engine=pytest-native", "--all", "--no-cov", *arguments, env=environment
+            )
+        )
+        transcript = result.stdout + result.stderr
+        if first == "platformdirs":
+            result.expect(0)
+            assert "1 passed" in result.stdout, transcript
+        else:
+            assert result.returncode != 0, transcript
+            assert "Module already imported so cannot be rewritten; platformdirs" in transcript
+        results.append(result.returncode)
+    assert results[0] == results[1]
