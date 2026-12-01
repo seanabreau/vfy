@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -50,11 +51,13 @@ def test_no_summary_does_not_revive_disabled_terminal(tmp_path: Path) -> None:
         "--engine=pytest-native",
         "--no-cov",
         "--no-summary",
+        "--durations=1",
         "-q",
         env=_ENV,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "1 passed" not in result.stdout
+    assert "slowest" not in result.stdout
 
 
 def test_no_terminal_plugin_without_terminal_options(tmp_path: Path) -> None:
@@ -80,12 +83,45 @@ def test_no_summary_preserves_junit_and_suppresses_details(tmp_path: Path, route
     assert result.returncode == 0, result.stdout + result.stderr
     assert "1 passed" in result.stdout
     assert "captured output" not in result.stdout
-    # Pytest 9.2 invokes the runner's durations hook even with --no-summary;
-    # pytest-native already suppresses those native duration details.
-    assert ("slowest" in result.stdout) == (
-        route == "stock" and tuple(map(int, pytest.version_tuple[:2])) >= (9, 2)
-    )
+    assert ("slowest" in result.stdout) == (tuple(map(int, pytest.version_tuple[:2])) >= (9, 2))
     assert (project.root / "report.xml").is_file()
+
+
+@pytest.mark.parametrize("route", ["serial", "native_parallel", "xdist"])
+@pytest.mark.parametrize(
+    "duration_options",
+    [("--durations=1", "--durations-min=0"), ("--durations=0", "--durations-min=60")],
+)
+def test_no_summary_duration_sections_match_pytest(
+    tmp_path: Path, route: str, duration_options: tuple[str, str]
+) -> None:
+    project = VfyProject(tmp_path)
+    project.write("test_slow.py", "import time\ndef test_slow(): time.sleep(0.1)\n")
+    project.write("test_fast.py", "def test_fast(): assert False, 'detailed failure'\n")
+    args = ("--no-summary", "-q", *duration_options)
+    xdist = ("-p", "xdist", "--numprocesses=2") if route == "xdist" else ()
+    workers = ("--workers=2",) if route == "native_parallel" else ()
+    stock = project.run_python("-m", "pytest", *xdist, *args, env=_ENV)
+    native = project.run_vfy(
+        "test", "--engine=pytest-native", "--no-cov", *xdist, *workers, *args, env=_ENV
+    )
+
+    def duration_section(stdout: str) -> list[str]:
+        return [
+            re.sub(r"^\d+\.\d+s\s+", "", line).strip("= ")
+            for line in stdout.splitlines()
+            if "slowest" in line or "durations <" in line or re.match(r"^\d+\.\d+s\s+", line)
+        ]
+
+    for result in (stock, native):
+        result.expect(1)
+        assert "1 failed, 1 passed" in result.stdout
+        assert "detailed failure" not in result.stdout
+        assert "short test summary info" not in result.stdout
+    expected = duration_section(stock.stdout)
+    if tuple(map(int, pytest.version_tuple[:2])) >= (9, 2):
+        assert sum(line.startswith("slowest") for line in expected) == 1
+    assert duration_section(native.stdout) == expected
 
 
 @pytest.mark.parametrize("route", ["stock", "native"])
