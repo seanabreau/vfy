@@ -118,5 +118,11 @@ For commands, see [Rust benchmarks and profiling](benchmarks/README.md#rust-engi
 2. Run the full Python/Rust suite and wheel smoke tests on all CI targets. Use [release validation](docs/about/testing.md#release-validation) for the exact platform matrix and native-engine criteria.
 3. Build the sdist and ABI3 wheels from a clean checkout.
 4. Install each artifact into a clean environment. Run `vfy --version` and a Coverage.py database and report smoke test.
-5. Review benchmark claims against the raw samples.
+5. Review benchmark claims against the raw samples. Rerun the
+   [README chart workloads](docs/about/benchmarks.md#readme-chart) for releases
+   with substantial changes to test execution, affected-test selection, or
+   mutation testing. Use the intended release commit on a quiet host and run
+   each workload's parity check before timing. Retain the build identity,
+   dependency locks, commands, environment, and all samples. Publish the chart,
+   methodology, and evidence together after validating the new results.
 6. Read the version from `Cargo.toml`'s `[workspace.package].version`. Check the intended tag with `python scripts/check_release_version.py --tag vVERSION`, replacing `VERSION` with that value. Tag the verified commit on `main`. The release workflow publishes verified artifacts to PyPI through trusted publishing, then creates the GitHub release.
