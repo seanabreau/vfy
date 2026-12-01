@@ -57,6 +57,8 @@ pub struct PytestConfigProjection {
     pub rootdir: PathBuf,
     /// Config `addopts`, then `PYTEST_ADDOPTS`; CLI arguments remain caller-owned.
     pub configured_args: Vec<String>,
+    /// Number of unexpanded tokens from config `addopts` before `PYTEST_ADDOPTS`.
+    pub config_addopts_len: usize,
     /// Config, environment, and CLI arguments after argument-file expansion.
     /// Plugin bootstrap and pytest launch still consume their original tokens.
     pub effective_args: Vec<String>,
@@ -302,6 +304,7 @@ pub fn resolve_pytest_configuration_with_parser(
         selected.values.addopts,
         selected.file.as_deref().unwrap_or(invocation_dir),
     )?;
+    let config_addopts_len = configured_args.len();
     let mut expanded_configured_args =
         expand_arguments(&configured_args, policy, &mut argument_files)?;
     let configured_len = expanded_configured_args.len();
@@ -309,7 +312,6 @@ pub fn resolve_pytest_configuration_with_parser(
     configured_args.extend(env_arguments);
 
     let default_cache_dir = selected.values.cache_dir.unwrap_or_else(cache_dir_default);
-    let mut basetemp = None;
     let final_args = [expanded_configured_args, arguments.clone()].concat();
     let final_options = parse_arguments(
         &final_args,
@@ -344,9 +346,7 @@ pub fn resolve_pytest_configuration_with_parser(
         last_cache_dir_override(&initial.overrides)?
     };
     let cache_dir = cache_dir_override.unwrap_or(&default_cache_dir);
-    if let Some(value) = final_options.basetemp {
-        basetemp = Some(absolute_path(invocation_dir, Path::new(&value)));
-    }
+    let basetemp = final_options.basetemp.as_deref().map(Path::new);
 
     let mut ini_values = selected.values.ini_values;
     let overrides = if include_addopts_overrides {
@@ -365,13 +365,14 @@ pub fn resolve_pytest_configuration_with_parser(
         config_file_sha256: selected.contents_sha256,
         rootdir,
         configured_args,
+        config_addopts_len,
         effective_args: final_args,
         cli_args: arguments,
         filtered_scope,
         collect_only: final_options.collect_only,
         invocation_location: invocation_options.invocation_location().map(str::to_owned),
         cache_dir,
-        basetemp,
+        basetemp: basetemp.map(|path| absolute_path(invocation_dir, path)),
         ini_values,
     })
 }

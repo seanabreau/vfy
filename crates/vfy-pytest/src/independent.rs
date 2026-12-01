@@ -369,21 +369,6 @@ impl<'py> Collector<'py> {
         })
     }
 
-    fn load_declared_plugins(&mut self, module: &Bound<'py, PyAny>) -> PyResult<()> {
-        let Some(plugins) = metadata(module, "pytest_plugins")? else {
-            return Ok(());
-        };
-        let names = if let Ok(name) = plugins.extract::<String>() {
-            vec![name]
-        } else {
-            plugins.extract::<Vec<String>>()?
-        };
-        for name in names {
-            self.load_plugin(&name)?;
-        }
-        Ok(())
-    }
-
     fn initialize(
         &mut self,
         root: &Path,
@@ -414,9 +399,7 @@ impl<'py> Collector<'py> {
                 .set(lifecycle::state::LifecycleStage::PluginLoading);
         }
         self.initialize_asyncio_imports()?;
-        for plugin in plugins.configured.into_iter().chain(plugins.raw) {
-            self.configure_plugin(&plugin)?;
-        }
+        self.configure_plugins(plugins)?;
         self.autoload_plugins()?;
         self.load_environment_plugins()?;
         self.load_replacements()?;

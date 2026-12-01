@@ -92,6 +92,7 @@ fn projection_record(
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(resolve_pytest_configuration, module)?)?;
     module.add_class::<NativePytestConfiguration>()?;
+    module.add_class::<PluginPreparseArgs>()?;
     Ok(())
 }
 
@@ -128,6 +129,15 @@ fn independent_configuration_error(py: Python<'_>, error: &vfy_core::PytestConfi
         Ok(PyErr::from_value(value))
     })();
     exception.unwrap_or_else(|error| error)
+}
+
+/// Original plug-in arguments and the boundaries between their sources.
+#[pyclass(module = "vfy._native", name = "_PluginPreparseArgs", frozen, get_all)]
+struct PluginPreparseArgs {
+    cli_args: Vec<String>,
+    configured_args: Vec<String>,
+    config_addopts_len: usize,
+    configured_addopts_len: usize,
 }
 
 /// Parsed immutable settings used by the independent pytest protocol adapter.
@@ -188,7 +198,7 @@ impl NativePytestConfiguration {
     }
 
     /// Plugin bootstrap scans original tokens, independently of argparse expansion.
-    fn plugin_preparse_args(&self) -> (Vec<String>, Vec<String>) {
+    fn plugin_preparse_args(&self) -> PluginPreparseArgs {
         let configured = self
             .projection
             .configured_args
@@ -196,7 +206,12 @@ impl NativePytestConfiguration {
             .chain(&self.plugin_cli_args)
             .cloned()
             .collect();
-        (self.plugin_cli_args.clone(), configured)
+        PluginPreparseArgs {
+            cli_args: self.plugin_cli_args.clone(),
+            configured_args: configured,
+            config_addopts_len: self.projection.config_addopts_len,
+            configured_addopts_len: self.projection.configured_args.len(),
+        }
     }
 
     #[expect(

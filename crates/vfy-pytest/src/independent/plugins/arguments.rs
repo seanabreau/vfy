@@ -21,14 +21,22 @@ fn trim_operand(argument: &str) -> &str {
 }
 
 pub(super) fn plugin_arguments(arguments: &[String]) -> impl Iterator<Item = &str> {
-    let mut arguments = arguments.iter();
+    indexed_plugin_arguments(arguments).map(|(_, value)| value)
+}
+
+pub(super) fn indexed_plugin_arguments(
+    arguments: &[String],
+) -> impl Iterator<Item = (usize, &str)> {
+    let mut arguments = arguments.iter().enumerate();
     std::iter::from_fn(move || {
-        while let Some(argument) = arguments.next() {
+        while let Some((index, argument)) = arguments.next() {
             if argument == "-p" {
-                return arguments.next().map(|value| trim_operand(value));
+                return arguments
+                    .next()
+                    .map(|(_, value)| (index, trim_operand(value)));
             }
             if let Some(value) = argument.strip_prefix("-p") {
-                return Some(trim_operand(value));
+                return Some((index, trim_operand(value)));
             }
         }
         None
