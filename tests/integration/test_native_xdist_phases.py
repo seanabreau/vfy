@@ -371,6 +371,7 @@ def test_report_hooks_keep_custom_sections_and_phase_clock_bounds(
                         return
                     event = {
                         'nodeid': report.nodeid, 'when': report.when,
+                        'outcome': report.outcome,
                         'sections': report.sections,
                         'start': report.start, 'stop': report.stop,
                         'duration': report.duration, 'published': time.time(),
@@ -404,11 +405,19 @@ def test_report_hooks_keep_custom_sections_and_phase_clock_bounds(
                 "test", "--engine=pytest-native", "--no-replay", "--no-cov", *arguments
             )
         result.expect(1)
-        assert "1 failed, 1 passed, 1 error" in result.stdout
         reports = [
             json.loads(line) for line in (project.root / "reports.jsonl").read_text().splitlines()
         ]
         assert len(reports) == 8
+        assert [
+            (report["nodeid"], report["when"])
+            for report in reports
+            if report["outcome"] == "failed"
+        ] == [
+            ("test_phases.py::test_call_failure", "call"),
+            ("test_phases.py::test_setup_failure", "setup"),
+        ]
+        assert sum(report["outcome"] == "passed" for report in reports) == 6
         previous_stop = 0.0
         for report in reports:
             assert previous_stop <= report["start"] < report["stop"] <= report["published"], report
