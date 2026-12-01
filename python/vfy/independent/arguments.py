@@ -27,7 +27,7 @@ def argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="vfy test --engine=native", allow_abbrev=False)
     # Cache-aware plugins inspect this disabled mode even without requesting --ff.
     parser.set_defaults(failedfirst=False)
-    parser.add_argument("paths", nargs="*")
+    parser.add_argument("file_or_dir", metavar="paths", nargs="*")
     parser.add_argument("-q", "--quiet", action="count", default=0)
     parser.add_argument("-v", "--verbose", action="count", default=0)
     parser.add_argument("--verbosity", dest="verbose", type=int, default=0)

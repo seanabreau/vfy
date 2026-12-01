@@ -1,9 +1,10 @@
-"""Shared stdlib loop and runner lifetime adapters for both native frontends."""
+"""Shared stdlib asyncio fixture operations for both native frontends."""
 
 from __future__ import annotations
 
 import contextlib
 import functools
+import socket
 import sys
 import warnings
 from collections.abc import Callable, Generator, Iterator
@@ -13,6 +14,45 @@ if TYPE_CHECKING:
     import asyncio
 
 type LoopFactory = Callable[[], "asyncio.AbstractEventLoop"]
+
+
+def _unused_port(transport: int) -> int:
+    with socket.socket(socket.AF_INET, transport) as connection:
+        connection.bind(("127.0.0.1", 0))
+        return int(connection.getsockname()[1])
+
+
+class _PortAllocator:
+    def __init__(self, transport: int) -> None:
+        self.transport = transport
+        self.issued: set[int] = set()
+
+    def __call__(self) -> int:
+        while True:
+            port = _unused_port(self.transport)
+            if port not in self.issued:
+                self.issued.add(port)
+                return port
+
+
+def unused_tcp_port() -> int:
+    """Return a TCP port available on IPv4 loopback without reserving it."""
+    return _unused_port(socket.SOCK_STREAM)
+
+
+def unused_udp_port() -> int:
+    """Return a UDP port available on IPv4 loopback without reserving it."""
+    return _unused_port(socket.SOCK_DGRAM)
+
+
+def unused_tcp_port_factory() -> Callable[[], int]:
+    """Allocate distinct available TCP port numbers within this session."""
+    return _PortAllocator(socket.SOCK_STREAM)
+
+
+def unused_udp_port_factory() -> Callable[[], int]:
+    """Allocate distinct available UDP port numbers within this session."""
+    return _PortAllocator(socket.SOCK_DGRAM)
 
 
 def _sync_metadata[**P, T](

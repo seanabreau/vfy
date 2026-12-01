@@ -69,6 +69,46 @@ def test_datadir_fixtures_match_stock_pytest(tmp_path: Path, route: str) -> None
         assert "2 passed" in completed.stdout
 
 
+@pytest.mark.parametrize("load_datadir", [True, False])
+def test_real_xdist_workers_agree_on_installed_entry_point(
+    tmp_path: Path, *, load_datadir: bool
+) -> None:
+    blocked = _blocked_except("pytest-datadir", "xdist")
+    if not load_datadir:
+        blocked.extend(("-p", "no:pytest-datadir"))
+    for engine in ("stock", "pytest-native"):
+        project = _datadir_project(tmp_path / engine)
+        project.write(
+            "test_data.py",
+            f"EXPECTED = {load_datadir!r}\n"
+            + textwrap.dedent("""\
+                from pathlib import Path
+                import pytest
+
+                @pytest.mark.parametrize('case', range(4))
+                def test_plugin(request, worker_id, case):
+                    assert worker_id in {'gw0', 'gw1'}
+                    if EXPECTED:
+                        fixture = request.getfixturevalue('shared_datadir')
+                        assert (fixture / 'greeting.txt').read_text() == 'hello\\n'
+                    else:
+                        with pytest.raises(pytest.FixtureLookupError):
+                            request.getfixturevalue('shared_datadir')
+                    Path(f'worker-{worker_id}').touch()
+                """),
+        )
+        arguments = ("-p", "xdist", "--numprocesses=2", "-q", *blocked)
+        if engine == "stock":
+            completed = project.run_python("-m", "pytest", *arguments, env=_ENVIRONMENT)
+        else:
+            completed = project.run_vfy(
+                "test", "--engine=pytest-native", "--all", "--no-cov", *arguments, env=_ENVIRONMENT
+            )
+        completed.expect(0)
+        assert "4 passed" in completed.stdout
+        assert {path.name for path in project.root.glob("worker-*")} == {"worker-gw0", "worker-gw1"}
+
+
 @pytest.mark.parametrize("blocked", ["pytest-datadir", "pytest_datadir.plugin"])
 def test_blocking_compatible_plugin_matches_stock(tmp_path: Path, blocked: str) -> None:
     outcomes = []

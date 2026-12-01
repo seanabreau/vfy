@@ -80,6 +80,11 @@ Don't load the adapter alongside pytest-asyncio.
 
 ## Fixtures and loop scopes
 
+Use `unused_tcp_port` or `unused_udp_port` to ask for an available IPv4 loopback
+port for a test. The fixture releases the port before returning its number. The
+`unused_tcp_port_factory` and `unused_udp_port_factory` session fixtures return
+distinct port numbers across calls to each factory in a worker.
+
 vfy finishes async-generator teardown before it closes the loop, then cancels any
 remaining tasks during runner cleanup:
 

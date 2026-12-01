@@ -156,12 +156,67 @@ fn history_json_limit_precedes_parsing_with_a_small_limit() {
 }
 
 #[test]
+fn baseline_timing_history_accepts_observations_without_call_timing() {
+    let history = serde_json::json!({"tests": {
+        "previous_test": {"duration_ms": 1.5},
+        "setup_skipped": {"observations": [{
+            "attempt": "primary", "duration_ms": 0.5, "outcome": "skipped", "run_id": "current"
+        }]}
+    }});
+    validate_timing_history(&history).expect("history without call timing for a setup skip");
+}
+
+#[test]
+fn baseline_timing_history_rejects_malformed_entries_and_present_durations() {
+    for entry in [
+        "null",
+        "[]",
+        r#"{"duration_ms":null}"#,
+        r#"{"duration_ms":true}"#,
+        r#"{"duration_ms":"1"}"#,
+        r#"{"duration_ms":-0.5}"#,
+        r#"{"duration_ms":1e999}"#,
+    ] {
+        let document = format!(r#"{{"tests":{{"test_a":{entry}}}}}"#);
+        let result = serde_json::from_str(&document)
+            .map_err(invalid)
+            .and_then(|history| validate_timing_history(&history));
+        assert!(result.is_err(), "accepted {document}");
+    }
+}
+
+#[test]
 fn baseline_coverage_round_trip_preserves_lines() {
     let mut data = CoverageData::new(false);
     data.add_lines("test_a", "source.py", vec![1, 4]);
-    let bytes = coverage_bytes(&data).expect("encode baseline coverage");
+    let expected = data.line_records();
+    let bytes = coverage_bytes(data).expect("encode baseline coverage");
     let restored = read_coverage(&bytes).expect("decode baseline coverage");
-    assert_eq!(restored.line_records(), data.line_records());
+    assert_eq!(restored.line_records(), expected);
+}
+
+#[test]
+fn bounded_json_write_keeps_the_destination_when_the_artifact_exceeds_the_limit() {
+    let directory = tempfile::tempdir().expect("temporary artifact directory");
+    let destination = directory.path().join("artifact.json");
+    let value = serde_json::json!({"coverage": [0, 1, 9]});
+    let expected = serde_json::to_vec_pretty(&value).expect("pretty JSON");
+    let size = u64::try_from(expected.len()).expect("artifact size");
+    std::fs::write(&destination, "previous").expect("previous artifact");
+
+    let error = write_json_bounded(&destination, &value, size - 1)
+        .expect_err("artifact one byte over the limit");
+    assert_eq!(error.to_string(), "CI selection: artifact exceeds 128 MiB");
+    assert_eq!(
+        std::fs::read_to_string(&destination).expect("previous artifact"),
+        "previous"
+    );
+
+    write_json_bounded(&destination, &value, size).expect("artifact at the limit");
+    assert_eq!(
+        std::fs::read(&destination).expect("written artifact"),
+        expected
+    );
 }
 
 fn scoped_request(directory: &Path) -> std::path::PathBuf {

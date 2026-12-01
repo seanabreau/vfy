@@ -6,6 +6,7 @@ use super::capture::{
 use super::compile::case_item;
 use super::fixture_lookup::{prepare_unittest_item, refresh_xfail, setup_package_owners};
 use super::fixture_setup::{FixtureResolution, live_callspec_parameter, resolve_named_fixture};
+use super::fixture_subtest::ActiveFixtureSubtests;
 use super::model::{FixtureStack, XfailMode, XfailPlan};
 use super::native_session::PytestReporter;
 use super::report::{
@@ -297,6 +298,7 @@ struct SetupFailure {
 }
 
 pub(super) struct TestPhaseServices<'a> {
+    pub(super) fixture_subtests: Option<&'a ActiveFixtureSubtests<'a>>,
     pub(super) logging: &'a mut LoggingService,
     pub(super) lifecycle: &'a LifecycleService,
     pub(super) setup_state_started: &'a mut bool,
@@ -488,13 +490,11 @@ fn setup_failure_case(
     phase.set_exception(exception);
     phase.set_log(failure.log);
     phase.set_terminal_lead(terminal_lead);
-    let mut phases = Vec::with_capacity(2);
-    phases.push(phase);
     Ok(FailedSetup {
         case: CaseResult::new(
             plan.nodeid.clone(),
             failure.started.elapsed().as_secs_f64() * 1_000.0,
-            phases,
+            [phase],
         ),
         timing: failure.setup_timing,
         representation,

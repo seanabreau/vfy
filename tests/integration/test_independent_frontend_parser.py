@@ -16,6 +16,108 @@ from tests.support.platforms import requires_native_pytest
 pytestmark = requires_native_pytest
 
 
+def test_plugin_early_parser_preserves_namespace_and_positionals(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "probe.py",
+        """import argparse
+import json
+from pathlib import Path
+
+
+def pytest_addoption(parser):
+    parser.addoption('--probe-count', type=int, default=7)
+
+
+def pytest_load_initial_conftests(early_config, parser, args):
+    initial = early_config.known_args_namespace.file_or_dir
+    carry = ['keep']
+    namespace = argparse.Namespace(
+        probe_count=3, file_or_dir=['stale'], paths=['caller paths'], carry=carry,
+    )
+    parsed, unknown = parser.parse_known_and_unknown_args(
+        ['one.py', '--probe-count=12', Path('two.py'), '--unregistered=on', 'three.py'],
+        namespace=namespace,
+    )
+    first = [parsed.file_or_dir, parsed.probe_count]
+    reparsed = parser.parse_known_args(['--probe-count', '21'], namespace=parsed)
+    fresh = parser.parse_known_args([Path('four.py'), '--probe-count=10'])
+    Path('probe.json').write_text(json.dumps({
+        'initial': initial,
+        'identity': parsed is reparsed is namespace,
+        'carry': parsed.carry is carry,
+        'paths': parsed.paths,
+        'unknown': unknown,
+        'first': first,
+        'fresh': [fresh.file_or_dir, fresh.probe_count, hasattr(fresh, 'paths')],
+        'next': [reparsed.file_or_dir, reparsed.probe_count],
+    }))
+    args.append('--probe-count=13')
+""",
+    )
+    project.write(
+        "test_probe.py",
+        "def test_probe(pytestconfig):\n    assert pytestconfig.getoption('probe_count') == 13\n",
+    )
+    expected = {
+        "initial": ["test_probe.py"],
+        "identity": True,
+        "carry": True,
+        "paths": ["caller paths"],
+        "unknown": ["--unregistered=on"],
+        "first": [["one.py", "two.py", "three.py"], 12],
+        "fresh": [["four.py"], 10, False],
+        "next": [[], 21],
+    }
+    for engine in ("stock", "native"):
+        result = project.run_engine(engine, "-p", "probe", "test_probe.py", "-q")
+        result.expect(0)
+        receipt = tmp_path / "probe.json"
+        assert json.loads(receipt.read_text()) == expected
+        receipt.unlink()
+
+
+def test_standalone_pytest_parser_matches_stock_namespace(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_standalone.py",
+        """
+import argparse
+import json
+from pathlib import Path
+
+import pytest
+
+
+def test_settings_options():
+    registrations = []
+    parser = pytest.Parser(
+        "settings [options]", lambda option: registrations.append(option.names()),
+        _ispytest=True, prog="settings",
+    )
+    with pytest.warns(pytest.PytestDeprecationWarning, match="A private pytest class"):
+        pytest.Parser()
+    parser.getgroup("settings").addoption("--pet", choices=("cat", "bird"), default="bird")
+    parser.addoption("--number", action="append", type=int)
+    namespace = argparse.Namespace(existing="preserved")
+    parsed = parser.parse(
+        [Path("before.py"), "--pet", "cat", "--number", "2", Path("after.py")],
+        namespace=namespace,
+    )
+    assert parsed is namespace
+    with pytest.raises(pytest.UsageError, match="settings: error: unrecognized arguments"):
+        parser.parse(["--unknown"])
+    Path("observed.json").write_text(json.dumps([vars(parsed), registrations]))
+""",
+    )
+    project.run_pytest("test_standalone.py", "-q").expect(0)
+    expected = json.loads((tmp_path / "observed.json").read_text())
+    (tmp_path / "observed.json").unlink()
+
+    project.run_vfy("test", "--engine=native", "--no-cov", "test_standalone.py", "-q").expect(0)
+    assert json.loads((tmp_path / "observed.json").read_text()) == expected
+
+
 def test_global_color_abbreviation_reaches_the_independent_session(tmp_path: Path) -> None:
     project = VfyProject(tmp_path)
     project.write(

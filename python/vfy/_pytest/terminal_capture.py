@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from typing import Literal, override
 
 import pytest
@@ -157,6 +158,31 @@ def _retains_native_success_output(config: Config) -> bool:
     return _junit_retains_passing_output(config) or _terminal_reports_success_capture(config)
 
 
+def _is_forwarded_subtest(report: object) -> bool:
+    return (
+        isinstance(report, TestReport)
+        and hasattr(report, "context")
+        and not isinstance(report, _NativeSubtestCaptureReport)
+    )
+
+
+@contextmanager
+def _native_subtest_summary(terminal: TerminalReporter, result: NativeRunResult) -> Iterator[None]:
+    """Keep live progress and render fixture subtests with their parent failures."""
+    live = {}
+    if result.has_fixture_subtests:
+        for status in ("failed", "skipped", "xfailed"):
+            if (reports := terminal.stats.get(status)) and any(
+                _is_forwarded_subtest(report) for report in reports
+            ):
+                live[status] = reports
+                terminal.stats[status] = [r for r in reports if not _is_forwarded_subtest(r)]
+    try:
+        yield
+    finally:
+        terminal.stats.update(live)
+
+
 def _render_native_terminal_summary(
     terminalreporter: TerminalReporter, config: Config, result: NativeRunResult
 ) -> None:
@@ -166,12 +192,8 @@ def _render_native_terminal_summary(
     stats = terminalreporter.stats
     # Serial unittest callbacks already give pytest its subtest reports. Worker
     # reports stay private, so the merged Rust result owns their rendering.
-    subtests_forwarded = any(
-        isinstance(report, TestReport)
-        and hasattr(report, "context")
-        and not isinstance(report, _NativeSubtestCaptureReport)
-        for reports in stats.values()
-        for report in reports
+    subtests_forwarded = not result.has_fixture_subtests and any(
+        _is_forwarded_subtest(report) for reports in stats.values() for report in reports
     )
     subtest_verbosity = config.get_verbosity("subtests")
     if config.option.tbstyle != "no":

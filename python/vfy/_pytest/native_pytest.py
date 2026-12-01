@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
-from collections.abc import Generator, Sequence
+from collections.abc import Callable, Generator, Sequence
 from functools import partial
 from types import ModuleType
 from typing import TYPE_CHECKING, cast
@@ -26,6 +26,7 @@ from .benchmark_support import (
     worker_benchmarks_note,
 )
 from .case_counts import _expanded_count, _ExpandedDeselectedItems, _item_case_count
+from .collection_readiness import publish_collection_count
 from .execution_record import (
     _execution_record_identity,
     _native_record_environment as _native_record_environment,
@@ -68,7 +69,6 @@ from .native_state import (
 from .native_warnings import _NativeSessionWarningRecorder, _publish_native_warnings
 from .platformdirs_support import trusted_platformdirs_plugin
 from .plugin_support import (
-    native_compatible_entry_points,
     restore_user_plugin_autoload,
     trusted_native_compatible_plugin,
     worker_seed_options,
@@ -77,6 +77,7 @@ from .plugin_validation import (
     _guard_plugin_registration,
     _validate_plugin_before_registration,
     _validate_timeout_configuration,
+    _validate_xdist_protocol_hooks,
 )
 from .run_preparation import (
     _adopt_worker_collection,
@@ -92,6 +93,7 @@ from .run_retention import (
 )
 from .terminal_capture import (
     _capture_summary_chars,
+    _native_subtest_summary,
     _publish_terminal_capture_reports,
     _render_native_terminal_summary,
     _retains_native_capture_locations,
@@ -194,6 +196,8 @@ def pytest_collection(session: Session) -> Generator[None, object, object]:
     """Restore the expanded count after pytest finalizes the collected items."""
     result = yield
     session.testscollected = _expanded_count(session.items)
+    if session.config.option.collectonly:
+        publish_collection_count(session.testscollected)
     return result
 
 
@@ -259,10 +263,7 @@ def pytest_configure(config: Config) -> None:
     compatibility_policy(config)
     xdist = is_native_xdist(config)
     if xdist:
-        # Early registrations can precede parsing of pytest-xdist options.
-        for name, plugin in config.pluginmanager.list_name_plugin():
-            if plugin is not None:
-                _validate_plugin_before_registration(plugin, name, config.pluginmanager)
+        _validate_xdist_protocol_hooks(config)
     if xdist and parallel.is_parallel():
         raise UnsupportedExtensionError(
             "native pytest cannot combine vfy's --workers/-j/-n with pytest-xdist; "
@@ -431,46 +432,35 @@ def pytest_pycollect_makeitem(collector: object, name: str, obj: object) -> None
         compact_collection.bind(collector)
 
 
+_DISTRIBUTION_ADAPTERS: dict[str, Callable[[ModuleType, str], bool]] = {
+    "pytest-mock": trusted_pytest_mock_plugin,
+    "pytest-benchmark": trusted_pytest_benchmark_plugin,
+    "pytest-timeout": trusted_pytest_timeout_plugin,
+    "platformdirs": trusted_platformdirs_plugin,
+    "pytest-xdist": trusted_xdist_plugin,
+}
+
+
 def _validate_loaded_distributions(config: Config) -> None:
     plugins = config.pluginmanager.list_plugin_distinfo()
     if not plugins:
         return
     internal = {"pytest", "vfy"} if _vfy_bridge_plugin_enabled(config) else {"pytest"}
-    admitted = native_compatible_entry_points()
-    external = sorted(
-        {
-            distribution.metadata["Name"]
-            for plugin, distribution in plugins
-            if distribution.metadata["Name"].lower() not in internal
-            and not (
-                distribution.metadata["Name"].lower() == "pytest-mock"
-                and isinstance(plugin, ModuleType)
-                and trusted_pytest_mock_plugin(plugin, plugin.__name__)
-            )
-            and not (
-                distribution.metadata["Name"].lower() == "pytest-benchmark"
-                and trusted_pytest_benchmark_plugin(plugin, getattr(plugin, "__name__", ""))
-            )
-            and not (
-                distribution.metadata["Name"].lower() == "pytest-timeout"
-                and isinstance(plugin, ModuleType)
-                and trusted_pytest_timeout_plugin(plugin, plugin.__name__)
-            )
-            and not (
-                distribution.metadata["Name"].lower() == "platformdirs"
-                and isinstance(plugin, ModuleType)
-                and trusted_platformdirs_plugin(plugin, plugin.__name__)
-            )
-            and not (
-                distribution.metadata["Name"].lower() == "pytest-xdist"
-                and isinstance(plugin, ModuleType)
-                and trusted_xdist_plugin(plugin, plugin.__name__)
-            )
-            and not trusted_native_compatible_plugin(plugin, admitted)
-        }
-    )
+    external: set[str] = set()
+    for plugin, distribution in plugins:
+        name = distribution.metadata["Name"]
+        normalized = name.lower()
+        if normalized in internal:
+            continue
+        if isinstance(plugin, ModuleType):
+            adapter = _DISTRIBUTION_ADAPTERS.get(normalized)
+            if adapter is not None and adapter(plugin, plugin.__name__):
+                continue
+            if trusted_native_compatible_plugin(plugin, name):
+                continue
+        external.add(name)
     if external:
-        names = ", ".join(external)
+        names = ", ".join(sorted(external))
         raise UnsupportedExtensionError(
             f"native pytest does not execute third-party pytest plugins: {names}; "
             "remove those plugins or run this workflow with pytest"
@@ -820,7 +810,8 @@ def pytest_terminal_summary(
     requested_durations = config.option.durations
     config.option.durations = None
     try:
-        yield
+        with _native_subtest_summary(terminalreporter, result):
+            yield
     finally:
         config.option.durations = requested_durations
     note = config.stash.get(_worker_benchmarks_note_key, None)

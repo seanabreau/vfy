@@ -475,17 +475,16 @@ def native_plugin_plan(
         }
     if inventory == "omissions":
         # Execution emits omission notices. Only diagnostics describes every distribution.
-        installed = [
-            (distribution, omitted)
-            for distribution, entries in installed
-            if (
-                omitted := [
-                    entry
-                    for entry in entries
-                    if statuses[entry.name, entry.value]["differs_from_pytest"]
-                ]
-            )
-        ]
+        reported = []
+        for distribution, entries in installed:
+            omitted = [
+                entry
+                for entry in entries
+                if statuses[entry.name, entry.value]["differs_from_pytest"]
+            ]
+            if omitted:
+                reported.append((distribution, omitted))
+        installed = reported
     records: list[NativePluginRecord] = [
         {
             "name": name,

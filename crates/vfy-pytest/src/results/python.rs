@@ -3,8 +3,8 @@
 use super::capture::{
     CaptureScope, CaptureStream, CaptureSummary, FailureEntry, FailureKind, PytestPhaseReport,
     TerminalCaptureProjection, TerminalCaseSections, append_phase_capture_sections,
-    collection_failure_entries, extend_capture_sections, internal_failure_entries,
-    nodeid_head_line, pytest_phase_report, terminal_detail,
+    collection_failure_entries, extend_capture_sections, extend_subtest_capture_sections,
+    internal_failure_entries, nodeid_head_line, pytest_phase_report, terminal_detail,
 };
 use super::execution_record::{
     parse_execution_record_identity, parse_execution_record_warnings, warning_records,
@@ -17,6 +17,7 @@ use super::warnings::merge_session_warnings;
 use super::{NativeRunResult, native_run_result};
 use crate::reporting;
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use std::cell::LazyCell;
@@ -106,6 +107,15 @@ impl NativeRunResult {
     #[getter]
     fn failed(&self) -> usize {
         self.record.counts.failed
+    }
+
+    #[getter]
+    fn has_fixture_subtests(&self) -> bool {
+        self.record.cases.iter().any(|case| {
+            case.subtests()
+                .iter()
+                .any(|subtest| subtest.report.is_some())
+        })
     }
 
     #[getter]
@@ -334,13 +344,35 @@ impl NativeRunResult {
     }
 
     pub(super) fn html_results_json(&self) -> PyResult<String> {
-        if let Some((nodeid, error)) = self.html_errors.first_key_value() {
-            return Err(PyValueError::new_err(format!(
-                "invalid HTML attachment for {nodeid}: {error}"
-            )));
+        if let Some(error) = self.html_attachment_error() {
+            return Err(PyValueError::new_err(error));
         }
         vfy_core::native_pytest_html_results_json(&self.record, &self.html_extras)
             .map_err(|error| PyRuntimeError::new_err(error.to_string()))
+    }
+
+    /// Project attachments from the single-case snapshot used by the phase publisher.
+    #[pyo3(name = "_pytest_html_extras")]
+    fn pytest_html_extras<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        if let Some(error) = self.html_attachment_error() {
+            return Err(PyValueError::new_err(error));
+        }
+        let attachments = self
+            .record
+            .cases
+            .first()
+            .and_then(|case| self.html_extras.get(&case.nodeid))
+            .map_or(&[][..], Vec::as_slice);
+        attachments
+            .iter()
+            .map(|attachment| {
+                let extra = PyDict::new(py);
+                extra.set_item(intern!(py, "kind"), attachment.kind.as_str())?;
+                extra.set_item(intern!(py, "name"), attachment.name.as_str())?;
+                extra.set_item(intern!(py, "content"), attachment.content.as_str())?;
+                Ok(extra)
+            })
+            .collect()
     }
 
     pub(super) fn write_vfy_result(&self, path: &str, infrastructure_failed: bool) -> PyResult<()> {
@@ -724,8 +756,7 @@ impl NativeRunResult {
                     continue;
                 }
                 let mut sections = Vec::new();
-                extend_capture_sections(&mut sections, case, streams, CaptureScope::Subtest);
-                extend_capture_sections(&mut sections, case, streams, CaptureScope::PassedTeardown);
+                extend_subtest_capture_sections(&mut sections, case, streams, subtest);
                 failures.push((
                     format!("{} {}", &*head_line, subtest.context),
                     terminal_detail(&subtest.terminal_lead, &subtest.detail),

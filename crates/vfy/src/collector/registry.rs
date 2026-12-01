@@ -128,7 +128,6 @@ pub(super) struct CodeRegistry {
     instruction_lines: HashMap<usize, Option<Vec<Option<i32>>>>,
     multiline_maps: HashMap<String, BTreeMap<i32, i32>>,
     bytecodes: HashMap<usize, Vec<u8>>,
-    cache_generator_bytecode: bool,
     semantic_branches: HashMap<usize, BTreeMap<i32, SemanticBranch>>,
     semantic_branch_targets: HashMap<usize, BTreeMap<i32, (i32, bool)>>,
     pub(super) first_lines: HashMap<usize, i32>,
@@ -927,7 +926,6 @@ impl CodeRegistry {
             instruction_lines: HashMap::default(),
             multiline_maps: HashMap::default(),
             bytecodes: HashMap::default(),
-            cache_generator_bytecode: false,
             semantic_branches: HashMap::default(),
             semantic_branch_targets: HashMap::default(),
             first_lines: HashMap::default(),
@@ -1092,10 +1090,6 @@ impl CodeRegistry {
     fn retain_code(&mut self, code: &Bound<'_, PyAny>, code_id: usize) -> PyResult<()> {
         self.code_objects
             .insert(code_id, CodeHandle::Strong(code.clone().unbind()));
-        if self.cache_generator_bytecode && code.getattr("co_flags")?.extract::<u32>()? & 0x20 != 0
-        {
-            self.cache_bytecode(code)?;
-        }
         if self.excluded_code == ExcludedCodeRetention::Weak
             && self.filenames.get(&code_id).is_some_and(Option::is_none)
         {
@@ -1330,15 +1324,14 @@ impl CodeRegistry {
         Ok(())
     }
 
-    pub(super) fn prepare_generator_exit_tracking(&mut self, py: Python<'_>) -> PyResult<()> {
+    pub(super) fn prepare_suspension_exit_tracking(&mut self, py: Python<'_>) -> PyResult<()> {
         if self.opcodes.is_none() {
             self.opcodes = Some(OpcodeSets::new(py)?);
         }
-        self.cache_generator_bytecode = true;
         Ok(())
     }
 
-    pub(super) fn is_delegated_yield(&self, code_id: usize, offset: i32) -> bool {
+    pub(super) fn is_delegated_suspension(&self, code_id: usize, offset: i32) -> bool {
         let Some(opcodes) = &self.opcodes else {
             return false;
         };
@@ -1348,6 +1341,18 @@ impl CodeRegistry {
         let Ok(index) = usize::try_from(offset) else {
             return false;
         };
+        let Some(&opcode) = bytecode.get(index) else {
+            return false;
+        };
+        // PY_THROW reports YIELD_VALUE on 3.12 and its following RESUME on 3.13.
+        let index = if Some(opcode) == opcodes.resume {
+            let Some(yield_offset) = index.checked_sub(2) else {
+                return false;
+            };
+            yield_offset
+        } else {
+            index
+        };
         let Some(instructions) = bytecode.get(index..index + 4) else {
             return false;
         };
@@ -1355,7 +1360,7 @@ impl CodeRegistry {
         // CPython 3.13+ can set additional flags in the same argument.
         Some(instructions[0]) == opcodes.yield_value
             && Some(instructions[2]) == opcodes.resume
-            && instructions[3] & 0x03 == 2
+            && matches!(instructions[3] & 0x03, 2 | 3)
     }
 
     pub(super) fn semantic_branch(
