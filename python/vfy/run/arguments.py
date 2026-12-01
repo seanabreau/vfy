@@ -20,6 +20,7 @@ from vfy.native import (
     stage_watch_outputs,
 )
 from vfy.output import OutputPolicy
+from vfy.workers import XDIST_PLUGIN_NAMES
 
 from .execution import (
     _version_query,
@@ -158,7 +159,12 @@ def _execution_plugin_arguments(
         plugins.extend(("-p", "no:vfy._pytest.native_pytest"))
     if plugins and not native_pytest and os.environ.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD"):
         configured = [*configuration.effective_args, *pytest_args]
-        if (
+        requested_plugins = {*configuration.plugins, *plugin_names}
+        xdist_specified = bool(
+            XDIST_PLUGIN_NAMES.intersection(requested_plugins)
+            or {f"no:{name}" for name in XDIST_PLUGIN_NAMES}.intersection(requested_plugins)
+        )
+        if not xdist_specified and (
             _explicit_numprocesses(configured)
             or _pytest_option(configured, "--dist") is not None
             or args.confirm_failures
