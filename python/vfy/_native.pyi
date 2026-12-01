@@ -36,6 +36,7 @@ __all__ = [
     "TestReportAccumulator",
     "TraceStore",
     "WatchSession",
+    "_PluginPreparseArgs",
     "_pytest",
     "analysis_cache_stats",
     "analyze_file",
