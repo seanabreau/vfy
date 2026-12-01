@@ -1,0 +1,131 @@
+name: README benchmark refresh
+
+on:
+  push:
+    branches: [bench/readme-refresh-125f177]
+
+permissions: {}
+
+concurrency:
+  group: readme-refresh-125f177
+  cancel-in-progress: true
+
+jobs:
+  publication-benchmarks:
+    name: Measure three README workloads on the same runner
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    env:
+      BENCH_ROOT: ${{ runner.temp }}/vfy-readme
+      SOURCE_REVISION: 125f177a05281856cb7e0c9a2f214f462d3369ab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 125f177a05281856cb7e0c9a2f214f462d3369ab
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          python-version: "3.12.14"
+          enable-cache: true
+      - name: Build a release wheel and prepare the pinned Rich environment
+        id: preparation
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"
+          test -z "$(git status --porcelain)"
+          mkdir -p "$BENCH_ROOT/receipts"
+          {
+            uname -a
+            lscpu
+            cat /sys/fs/cgroup/cpu.max
+            cat /sys/fs/cgroup/memory.max
+            uv --version
+            rustc -Vv
+          } > "$BENCH_ROOT/receipts/runner.txt"
+          uv sync --locked --group dev --group benchmark --no-install-project
+          uv run --no-sync python -m benchmarks prepare projects rich "$BENCH_ROOT/rich" \
+            --python "$(uv python find 3.12.14)" 2>&1 | tee "$BENCH_ROOT/receipts/preparation.log"
+          test -z "$(git status --porcelain)"
+          cp "$BENCH_ROOT/rich/vfy-build.json" "$BENCH_ROOT/receipts/build.json"
+      - name: Validate and measure Packaging with four workers
+        if: ${{ !cancelled() && steps.preparation.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          wheels=("$BENCH_ROOT"/rich/wheels/vfy-*.whl)
+          test "${#wheels[@]}" -eq 1
+          for stage in validation measured; do
+            flags=()
+            if [[ "$stage" == validation ]]; then flags+=(--validate-only); fi
+            uv run --no-sync python validation/pytest_runner/benchmark_native_xdist.py \
+              --wheel "${wheels[0]}" --build-manifest "$BENCH_ROOT/rich/vfy-build.json" \
+              --project packaging --python-version 3.12.14 --workers 4 --native-workers 4 \
+              --native-scheduling file --timing-route stock-xdist-4 --timing-route pytest-native-j4 \
+              --capture=no --override-upstream-capture --tree-resources \
+              --work-root "$BENCH_ROOT/packaging-$stage-work" \
+              --output "$BENCH_ROOT/receipts/packaging-$stage" \
+              --mode publication --warmups 3 --runs 15 "${flags[@]}" \
+              2>&1 | tee "$BENCH_ROOT/receipts/packaging-$stage.log"
+          done
+      - name: Validate and measure Rich affected-test selection
+        if: ${{ !cancelled() && steps.preparation.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          for stage in validation measured; do
+            flags=()
+            if [[ "$stage" == validation ]]; then flags+=(--validate-only); fi
+            output="$BENCH_ROOT/receipts/rich-$stage"
+            mkdir -p "$output"
+            uv run --no-sync python -m benchmarks.benchmark_real_selection \
+              --project rich --engine pytest-native \
+              --root "$BENCH_ROOT/rich/project" --python "$BENCH_ROOT/rich/environment/bin/python" \
+              --preparation-manifest "$BENCH_ROOT/rich/artifacts/manifest.json" --tree-resources \
+              --artifacts "$output/artifacts" --output "$output/result.json" \
+              --mode publication --warmups 3 --runs 15 "${flags[@]}" \
+              2>&1 | tee "$BENCH_ROOT/receipts/rich-$stage.log"
+          done
+      - name: Validate and measure flake8-simplify mutation testing
+        if: ${{ !cancelled() && steps.preparation.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          flake="$BENCH_ROOT/flake8-simplify"
+          mutmut="$BENCH_ROOT/mutmut"
+          environment="$BENCH_ROOT/mutation-environment"
+          flake_revision=d02de77a453dfcb81b67a0239d76fa1be610e658
+          mutmut_revision=41353df71526c8309e77521b9342a539dd434479
+          git clone --quiet --no-checkout https://github.com/MartinThoma/flake8-simplify.git "$flake"
+          git -C "$flake" checkout --detach "$flake_revision"
+          git clone --quiet --no-checkout https://github.com/boxed/mutmut.git "$mutmut"
+          git -C "$mutmut" checkout --detach "$mutmut_revision"
+          test "$(git -C "$flake" rev-parse HEAD)" = "$flake_revision"
+          test "$(git -C "$mutmut" rev-parse HEAD)" = "$mutmut_revision"
+          uv venv "$environment" --python 3.12.14
+          lock="$PWD/benchmarks/results/flake8-simplify.lock"
+          uv pip install --python "$environment/bin/python" --require-hashes -r "$lock"
+          wheels=("$BENCH_ROOT"/rich/wheels/vfy-*.whl)
+          test "${#wheels[@]}" -eq 1
+          uv pip install --python "$environment/bin/python" --no-deps "${wheels[0]}"
+          uv pip install --python "$environment/bin/python" --no-deps --reinstall -e "$flake" -e "$mutmut"
+          export VFY_BENCHMARK_BUILD_MANIFEST="$BENCH_ROOT/rich/vfy-build.json"
+          for stage in validation measured; do
+            flags=()
+            if [[ "$stage" == validation ]]; then flags+=(--validate-only); fi
+            "$environment/bin/python" -m benchmarks.benchmark_adopter_mutation \
+              --root "$flake" --revision "$flake_revision" --expected-tests 226 \
+              --vfy-engine pytest-native --workers 1 --mutmut "$environment/bin/mutmut" \
+              --mutmut-repository "$mutmut" --lock "$lock" \
+              --output "$BENCH_ROOT/receipts/mutation-$stage" --warmups 3 --runs 30 "${flags[@]}" \
+              2>&1 | tee "$BENCH_ROOT/receipts/mutation-$stage.log"
+          done
+      - name: Retain build and raw benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: vfy-readme-125f177
+          path: |
+            ${{ env.BENCH_ROOT }}/receipts/
+            ${{ env.BENCH_ROOT }}/rich/artifacts/
+            ${{ env.BENCH_ROOT }}/rich/wheels/
+          if-no-files-found: warn
+          retention-days: 30
