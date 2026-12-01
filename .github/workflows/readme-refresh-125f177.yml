@@ -40,8 +40,13 @@ jobs:
           {
             uname -a
             lscpu
-            cat /sys/fs/cgroup/cpu.max
-            cat /sys/fs/cgroup/memory.max
+            for resource in cpu.max memory.max cpu/cpu.cfs_quota_us cpu/cpu.cfs_period_us memory/memory.limit_in_bytes; do
+              path="/sys/fs/cgroup/$resource"
+              if [[ -r "$path" ]]; then
+                printf '%s\n' "$path"
+                cat "$path"
+              fi
+            done
             uv --version
             rustc -Vv
           } > "$BENCH_ROOT/receipts/runner.txt"
@@ -119,6 +124,102 @@ jobs:
               --output "$BENCH_ROOT/receipts/mutation-$stage" --warmups 3 --runs 30 "${flags[@]}" \
               2>&1 | tee "$BENCH_ROOT/receipts/mutation-$stage.log"
           done
+      - name: Read back benchmark samples and produce chart inputs
+        if: ${{ !cancelled() && steps.preparation.outcome == 'success' }}
+        id: readback
+        run: |
+          set -euo pipefail
+          uv run --no-sync python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          from statistics import median
+
+          from benchmarks.benchmark_harness import paired_uncertainty
+
+          root = Path(os.environ["BENCH_ROOT"]) / "receipts"
+          build = json.loads((root / "build.json").read_text())
+          observations = {}
+
+          def read(workload, phase="measured"):
+              path = root / f"{workload}-{phase}" / "result.json"
+              return json.loads(path.read_text()) if path.is_file() else {}
+
+          def remember(name, comparator, records, samples, scope):
+              required = 30 if comparator == "mutmut" else 15
+              if len(samples) != required or any(set(row) != {"vfy", comparator} for row in samples):
+                  raise ValueError(f"{name} has incomplete matched measurements")
+              for row in samples:
+                  for values in row.values():
+                      if min(values.values()) <= 0:
+                          raise ValueError(f"{name} has invalid time or PSS")
+              stats = {}
+              for field, scale in (("seconds", 1), ("peak_process_tree_pss_bytes", 2**20)):
+                  arms = {tool: [row[tool][field] / scale for row in samples] for tool in ("vfy", comparator)}
+                  stats[field] = {
+                      "medians": {tool: median(values) for tool, values in arms.items()},
+                      "paired_interval": paired_uncertainty(arms["vfy"], arms[comparator]),
+                  }
+              observations[name] = {
+                  "comparator": comparator,
+                  "scope": scope,
+                  "warmups_per_tool": 3,
+                  "samples": samples,
+                  "statistics": stats,
+                  "records_sha256": hashlib.sha256(records.read_bytes()).hexdigest(),
+              }
+
+          packaging = read("packaging")
+          p = next(iter(packaging.get("projects", ())), {})
+          if p.get("status") == "measured":
+              validation = read("packaging", "validation")["projects"][0]
+              assert validation["status"] == "validated" and p["cases"] == validation["cases"]
+              pairs = {}
+              names = {"pytest-native-j4": "vfy", "stock-xdist-4": "pytest-xdist"}
+              for row in p["timing"]["samples"]:
+                  if row["phase"] == "sample":
+                      pairs.setdefault(row["index"], {})[names[row["route"]]] = {
+                          "seconds": row["seconds"],
+                          "peak_process_tree_pss_bytes": row["resources"]["peak_tree_pss_bytes"],
+                      }
+              remember("Packaging", "pytest-xdist", root / "packaging-measured/result.json",
+                       list(pairs.values()), {"cases": p["cases"], "workers": 4, "machine": packaging["machine"]})
+
+          rich = read("rich")
+          if rich.get("vfy") is not None:
+              pairs = []
+              for row in rich["samples"]:
+                  if row["kind"] == "measured":
+                      pairs.append({tool: {
+                          "seconds": row["elapsed_ms"][source] / 1000,
+                          "peak_process_tree_pss_bytes": row["resources"][source]["peak_tree_pss_bytes"],
+                      } for tool, source in (("vfy", "vfy"), ("pytest-testmon", "testmon"))})
+              remember("Rich", "pytest-testmon", root / "rich-measured/result.json", pairs,
+                       {"validation": rich["validation"], "edit": rich["edit"], "revision": rich["upstream_revision"]})
+
+          mutation = read("mutation")
+          if mutation.get("status") == "complete":
+              catalog = json.loads((root / "mutation-measured/catalog.json").read_text())
+              pairs = [{tool: {
+                  "seconds": row[tool]["wall_ms"] / 1000,
+                  "peak_process_tree_pss_bytes": row[tool]["resources"]["peak_tree_pss_bytes"],
+              } for tool in ("vfy", "mutmut")} for row in mutation["samples"] if row["phase"] == "measured"]
+              remember("flake8-simplify", "mutmut", root / "mutation-measured/result.json", pairs,
+                       {"tests": 226, "common_mutations": len(catalog["common"]), "revision": mutation["project_revision"],
+                        "mutmut_revision": mutation["mutmut_revision"], "lock_sha256": mutation["dependency_lock_sha256"]})
+
+          evidence = {
+              "source_revision": build["source_revision"],
+              "wheel": Path(build["wheel_path"]).name,
+              "wheel_sha256": build["wheel_sha256"],
+              "native_sha256": build["extension_sha256"],
+              "workloads": observations,
+          }
+          assert evidence["source_revision"] == os.environ["SOURCE_REVISION"]
+          (root / "publication-readback.json").write_text(json.dumps(evidence, indent=2) + "\n")
+          print("VFY_README_EVIDENCE=" + json.dumps(evidence, separators=(",", ":")))
+          PY
       - name: Retain build and raw benchmark evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
