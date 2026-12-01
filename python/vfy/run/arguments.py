@@ -147,7 +147,7 @@ def _execution_plugin_arguments(
         adapter_args, inventory = native_plugin_plan(
             configuration,
             plugin_names,
-            describe=not getattr(args, "_plugin_omissions_reported", False),
+            inventory="none" if getattr(args, "_plugin_omissions_reported", False) else "omissions",
         )
         _report_native_plugin_omissions(args, inventory)
         # Block the stock cache provider before registering the owning engine.

@@ -144,16 +144,29 @@ def test_explicit_compatible_plugin_load_is_accepted(tmp_path: Path) -> None:
     assert "2 passed" in completed.stdout
 
 
-def test_diagnostics_reports_compatible_plugin_as_loaded(tmp_path: Path) -> None:
+def test_diagnostics_and_execution_agree_on_plugin_omissions(tmp_path: Path) -> None:
     project = VfyProject(tmp_path)
     result = project.run_vfy("diagnostics", "--engine=pytest-native", "--json", env=_ENVIRONMENT)
     result.expect(0)
-    inventory = {row["name"]: row for row in json.loads(result.stdout)["pytest_plugin_inventory"]}
+    records = json.loads(result.stdout)["pytest_plugin_inventory"]
+    inventory = {row["name"]: row for row in records}
     datadir = inventory["pytest-datadir"]
     assert datadir["native_status"] == "loaded"
     assert datadir["differs_from_pytest"] is False
     assert "its hooks run unchanged under native execution" in datadir["reason"]
     assert inventory["hypothesispytest"]["native_status"] == "omitted"
+
+    # Test execution reports only the differences from the configured pytest run.
+    expected = ", ".join(
+        f"{row['distribution']} ({row['name']})" for row in records if row["differs_from_pytest"]
+    )
+    assert expected
+    completed = _datadir_project(tmp_path).run_vfy(
+        "test", "--engine=pytest-native", "--no-cov", "-q", env=_ENVIRONMENT
+    )
+    completed.expect(0)
+    assert "2 passed" in completed.stdout
+    assert f"vfy: native execution omits installed pytest plug-ins: {expected}." in completed.stderr
 
 
 def _editable_plugin_environment(
