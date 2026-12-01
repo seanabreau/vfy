@@ -256,19 +256,18 @@ pub(in crate::independent) fn validate_xdist_mode(
             .is_truthy()?
         {
             return Err(crate::UnsupportedFeatureError::new_err(format!(
-                "independent pytest supports the xdist serial plugin configuration; option '{name}' requires unsupported xdist execution; use `vfy test --workers=2`, or --engine=pytest-native with vfy[pytest] and pytest-xdist installed"
+                "option '{name}' requires unsupported xdist execution in independent pytest. Run pytest with pytest-xdist to keep this option. For vfy coverage, add `-p no:pytest_cov -p vfy.pytest_plugin --cov`"
             )));
         }
     }
     if xdist {
-        if config
+        let dist = config
             .call_method1("getoption", ("dist", "no"))?
-            .extract::<String>()?
-            != "no"
-        {
-            return Err(crate::UnsupportedFeatureError::new_err(
-                "independent pytest supports xdist --dist=no; use `vfy test --workers=2`, or --engine=pytest-native with vfy[pytest] and pytest-xdist installed",
-            ));
+            .extract::<String>()?;
+        if dist != "no" {
+            return Err(crate::UnsupportedFeatureError::new_err(format!(
+                "independent pytest supports xdist --dist=no. Run pytest with pytest-xdist and --dist={dist} to keep the requested scheduler. For vfy coverage, add `-p no:pytest_cov -p vfy.pytest_plugin --cov`"
+            )));
         }
         for name in ["rsyncdirs", "rsyncignore", "looponfailroots"] {
             if config.call_method1("getini", (name,))?.is_truthy()? {
