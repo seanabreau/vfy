@@ -402,7 +402,7 @@ class _VfyRunObserver:
         self._native_infrastructure_failed = (
             self._native_infrastructure_failed or infrastructure_failed
         )
-        if is_native_xdist(self.config) and not hasattr(self.config, "workerinput"):
+        if not hasattr(self.config, "workerinput") and is_native_xdist(self.config):
             # Pytest can change the native base outcome when reporting subtests.
             # Its published reports own controller history and HTML, including -n0.
             return
@@ -429,7 +429,7 @@ class _VfyRunObserver:
         if not self._native_bridge:
             raise RuntimeError("native pytest result bridge is not active")
         self._native_infrastructure_failed = True
-        if is_native_xdist(self.config) and not hasattr(self.config, "workerinput"):
+        if not hasattr(self.config, "workerinput") and is_native_xdist(self.config):
             return
         self._native_result = result
         if reporter := self._native_html_reporter():
