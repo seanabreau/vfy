@@ -144,6 +144,14 @@ jobs:
         run: uv run --no-sync python scripts/check_wheel_typing.py
       - name: Run the complete Python suite
         run: uv run --no-sync pytest -n auto
+      - name: Test the real pytest-examples plug-in
+        shell: bash
+        run: |
+          uv export --locked --only-group pytest-examples --no-emit-project > "$RUNNER_TEMP/pytest-examples-requirements.txt"
+          uv pip install -r "$RUNNER_TEMP/pytest-examples-requirements.txt"
+          .venv/bin/python -c "import pytest_examples"
+          .venv/bin/python -m pytest -q tests/integration/test_native_pytest_examples.py
+          uv pip uninstall pytest-examples
 
   rust:
     name: Rust lints and workspace tests

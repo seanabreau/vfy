@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from importlib.metadata import entry_points
+from importlib.util import find_spec
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -12,7 +13,12 @@ from tests.support import VfyProject
 from tests.support.platforms import requires_native_pytest
 from tests.support.vfy_project import CommandResult
 
-pytestmark = requires_native_pytest
+pytestmark = [
+    requires_native_pytest,
+    pytest.mark.skipif(
+        find_spec("pytest_examples") is None, reason="requires pytest-examples group"
+    ),
+]
 
 _SOURCE = """\
 from pathlib import Path

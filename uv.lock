@@ -1318,7 +1318,6 @@ dev = [
     { name = "pytest-benchmark" },
     { name = "pytest-cov" },
     { name = "pytest-datadir" },
-    { name = "pytest-examples" },
     { name = "pytest-html" },
     { name = "pytest-metadata" },
     { name = "pytest-mock" },
@@ -1346,6 +1345,9 @@ pytest-corpus = [
     { name = "setuptools" },
     { name = "xmlschema" },
 ]
+pytest-examples = [
+    { name = "pytest-examples" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -1372,7 +1374,6 @@ dev = [
     { name = "pytest-benchmark", specifier = "==5.3.1" },
     { name = "pytest-cov", specifier = ">=7.1,<8" },
     { name = "pytest-datadir", specifier = "==1.8.0" },
-    { name = "pytest-examples", specifier = "==0.0.18" },
     { name = "pytest-html", specifier = "==4.2.0" },
     { name = "pytest-metadata", specifier = "==3.1.1" },
     { name = "pytest-mock", specifier = "==3.15.1" },
@@ -1398,6 +1399,7 @@ pytest-corpus = [
     { name = "setuptools", specifier = "==84.1.0" },
     { name = "xmlschema", specifier = "==4.3.2" },
 ]
+pytest-examples = [{ name = "pytest-examples", specifier = "==0.0.18" }]
 
 [[package]]
 name = "xmlschema"

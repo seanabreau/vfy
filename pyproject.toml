@@ -73,6 +73,9 @@ benchmark = [
 docs = [
   "zensical>=0.0.24",
 ]
+pytest-examples = [
+  "pytest-examples==0.0.18",
+]
 pytest-corpus = [
   "argcomplete==3.7.2",
   "attrs==26.1.0",
@@ -106,7 +109,6 @@ dev = [
   "platformdirs==4.12.0",
   "pytest-timeout==2.4.0",
   "pytest-datadir==1.8.0",
-  "pytest-examples==0.0.18",
   "pytest-benchmark==5.3.1",
 ]
 

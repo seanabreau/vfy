@@ -282,6 +282,14 @@ jobs:
           uv pip install --reinstall --no-deps dist/*.whl
       - name: Run the complete suite against the installed release wheel
         run: uv run --no-sync pytest -q -n auto
+      - name: Test the real pytest-examples plug-in
+        shell: bash
+        run: |
+          uv export --locked --only-group pytest-examples --no-emit-project > "$RUNNER_TEMP/pytest-examples-requirements.txt"
+          uv pip install -r "$RUNNER_TEMP/pytest-examples-requirements.txt"
+          .venv/bin/python -c "import pytest_examples"
+          .venv/bin/python -m pytest -q tests/integration/test_native_pytest_examples.py
+          uv pip uninstall pytest-examples
       - name: Verify installed native typing declarations
         run: uv run --no-sync python scripts/check_wheel_typing.py
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
