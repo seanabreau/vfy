@@ -59,6 +59,7 @@ __all__ = [
     "NativeParallelError",
     "NativeParallelSession",
     "NativeParallelWorker",
+    "NativeRaisesGroupMatcher",
     "NativeRaisesMatcher",
     "NativeRelativePath",
     "NativeRelativeRoot",
@@ -1683,3 +1684,31 @@ class NativeMutationPublication:
 def independent_hypothesis_report(
     namespace: dict[str, object],
 ) -> Callable[[object, object], Iterator[object]]: ...
+
+class NativeRaisesGroupMatcher:
+    def __init__(
+        self,
+        expected: tuple[object, ...],
+        *,
+        pattern: object = None,
+        check: object = None,
+        allow_unwrapped: bool = False,
+        flatten_subgroups: bool = False,
+    ) -> None: ...
+    def matches(self, exception: BaseException | None) -> bool: ...
+    @property
+    def fail_reason(self) -> str | None: ...
+    @property
+    def expected_exceptions(self) -> tuple[object, ...]: ...
+    @property
+    def is_baseexception(self) -> bool: ...
+    @property
+    def allow_unwrapped(self) -> bool: ...
+    @property
+    def flatten_subgroups(self) -> bool: ...
+    @property
+    def pattern(self) -> Pattern[str] | None: ...
+    @property
+    def check(self) -> Callable[[BaseException], bool] | None: ...
+    def description(self) -> str: ...
+    def expected_type(self) -> str: ...
