@@ -18,7 +18,6 @@ jobs:
     permissions:
       contents: read
     env:
-      BENCH_ROOT: ${{ runner.temp }}/vfy-readme
       SOURCE_REVISION: 125f177a05281856cb7e0c9a2f214f462d3369ab
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,6 +28,8 @@ jobs:
         with:
           python-version: "3.12.14"
           enable-cache: true
+      - name: Set the private runner output directory
+        run: printf 'BENCH_ROOT=%s\n' "$RUNNER_TEMP/vfy-readme" >> "$GITHUB_ENV"
       - name: Build a release wheel and prepare the pinned Rich environment
         id: preparation
         run: |
