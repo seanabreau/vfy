@@ -147,6 +147,7 @@ def _native_packaged_pytest_plugins(admitted: frozenset[tuple[str, str]]) -> set
 
 
 PYTEST_COV_PLUGIN_NAMES = frozenset({"pytest_cov", "pytest_cov.plugin"})
+_PYTEST_WITH_VFY_COVERAGE = "pytest -p no:pytest_cov -p vfy.pytest_plugin --cov"
 
 
 def _pytest_builtin_plugin(name: str) -> bool:
@@ -156,18 +157,16 @@ def _pytest_builtin_plugin(name: str) -> bool:
     return name in builtin_plugins
 
 
-def _external_pytest_plugins_enabled(configured_plugins: Sequence[str]) -> bool:
-    """Detect third-party plug-ins the project explicitly asks pytest to load."""
-    if "no:vfy._pytest.native_pytest" in configured_plugins:
-        return True
+def _unsupported_explicit_pytest_plugins(configured_plugins: Sequence[str]) -> tuple[str, ...]:
+    """Identify explicit plug-in requests outside the native load policy."""
     requested = {name for name in configured_plugins if not name.startswith(("no:", "_pytest."))}
     if not requested:
-        return False
+        return ()
     unknown = requested - _native_packaged_pytest_plugins(frozenset()) - PYTEST_COV_PLUGIN_NAMES
     if not unknown:
-        return False
+        return ()
     admitted = native_compatible_plugin_names(native_compatible_entry_points())
-    return any(name not in admitted and not _pytest_builtin_plugin(name) for name in unknown)
+    return tuple(sorted(name for name in unknown - admitted if not _pytest_builtin_plugin(name)))
 
 
 def _without_pytest_cov_loads(arguments: Sequence[str]) -> tuple[list[str], bool]:
@@ -279,8 +278,18 @@ def _native_engine_ineligibility(
     runner_reason = _native_runner_unavailability_reason(configuration)
     if runner_reason is not None:
         return runner_reason
-    if _external_pytest_plugins_enabled(configuration.plugins):
-        return "the native pytest engine does not support explicitly requested third-party plug-ins"
+    if "no:vfy._pytest.native_pytest" in configuration.plugins:
+        return (
+            "the native pytest engine requires its executor plug-in. "
+            "Remove `-p no:vfy._pytest.native_pytest`"
+        )
+    if unsupported := _unsupported_explicit_pytest_plugins(configuration.plugins):
+        names = ", ".join(repr(name) for name in unsupported)
+        return (
+            "the native pytest engine does not support explicitly requested third-party "
+            f"plug-ins {names}. To keep these plug-ins with vfy coverage, run "
+            f"`{_PYTEST_WITH_VFY_COVERAGE}`."
+        )
     return None
 
 
@@ -514,7 +523,7 @@ def _report_native_plugin_omissions(
                 + ", ".join(omitted)
                 + ". Their fixtures, hooks, and markers may not behave as under pytest. "
                 "To keep pytest plug-ins with vfy coverage, run "
-                "`pytest -p no:pytest_cov -p vfy.pytest_plugin --cov`.",
+                f"`{_PYTEST_WITH_VFY_COVERAGE}`.",
                 file=sys.stderr,
             )
         args._plugin_omissions_reported = True

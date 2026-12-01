@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from tests.support import VfyProject
+from tests.support.platforms import requires_native_pytest
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="native execution requires Unix")
@@ -55,6 +56,51 @@ def test_omitted_plugin_is_disclosed_before_native_execution(tmp_path: Path) -> 
     )
     assert explicit.returncode != 0
     assert "does not support explicitly requested third-party plug-ins" in explicit.stderr
+    assert "'_hypothesis_pytestplugin'" in explicit.stderr
+    assert "pytest -p no:pytest_cov -p vfy.pytest_plugin --cov" in explicit.stderr
+
+
+@requires_native_pytest
+def test_explicit_rejection_names_only_unsupported_requests(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "pytest.ini",
+        "[pytest]\naddopts = -p vfy_test_unknown_z -p no:vfy_test_disabled -p warnings\n",
+    )
+    project.write(
+        "test_case.py",
+        "from pathlib import Path\nPath('imported').touch()\ndef test_case(): pass\n",
+    )
+    result = project.run_vfy(
+        "test",
+        "--engine=pytest-native",
+        "--no-cov",
+        "-p",
+        "vfy_test_unknown_z",
+        "-p",
+        "xdist",
+        "--numprocesses=2",
+        "--dist=load",
+        "-p",
+        "pytest_cov",
+        env={"PYTEST_ADDOPTS": "-p vfy_test_unknown_a"},
+    )
+    result.expect(1)
+    assert "third-party plug-ins 'vfy_test_unknown_a', 'vfy_test_unknown_z'." in result.stderr
+    assert "pytest -p no:pytest_cov -p vfy.pytest_plugin --cov" in result.stderr
+    assert not (project.root / "imported").exists()
+    assert "created:" not in result.stdout
+
+
+@requires_native_pytest
+def test_disabled_native_executor_has_its_own_diagnostic(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    result = project.run_vfy(
+        "test", "--engine=pytest-native", "--no-cov", "-p", "no:vfy._pytest.native_pytest"
+    )
+    result.expect(1)
+    assert "requires its executor plug-in" in result.stderr
+    assert "Remove `-p no:vfy._pytest.native_pytest`" in result.stderr
 
 
 @pytest.mark.parametrize("disable_autoload", [False, True])
