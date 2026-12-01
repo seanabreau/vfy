@@ -156,6 +156,15 @@ The `eval_example` fixture, `--update-examples`, and its summary options use the
 upstream plug-in. When several tests update examples in one file, use a serial
 run so the plug-in can apply those edits together.
 
+With the Platformdirs 4.12.0 pytest plug-in enabled, pytest-examples can import
+Platformdirs before pytest registers it for assertion rewriting. This can stop
+collection when warnings are treated as errors. Load Platformdirs first to use
+both plug-ins with strict warnings, including with pytest-xdist.
+
+```console
+vfy test --engine=pytest-native -p platformdirs -p examples
+```
+
 ### Use pytest-randomly
 
 The independent engine loads the installed pytest-randomly entry point.
