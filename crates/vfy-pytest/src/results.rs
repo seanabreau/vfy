@@ -61,6 +61,7 @@ pub struct NativeRunResult {
     record: RunRecord,
     warning_messages: Vec<(String, Py<PyAny>)>,
     report_locations: Option<Vec<(String, ReportLocation)>>,
+    worker_graphs: Option<Vec<Vec<Option<serde_json::Value>>>>,
     // In-process serial runs resolve locations only for summary cases, keyed by
     // their position in `record.cases`; worker transport uses `report_locations`.
     summary_locations: BTreeMap<usize, ReportLocation>,
@@ -71,7 +72,7 @@ pub struct NativeRunResult {
     worker_collection_warnings: Vec<Vec<WarningRecord>>,
     worker_finish_warnings: Vec<Vec<WarningRecord>>,
     // A live phase publication retains pytest's failure representation for
-    // `last_pytest_report`; transported and merged records carry text only.
+    // `last_pytest_report`; worker terminal projection uses the graph sidecar.
     last_phase_representation: Option<Py<PyAny>>,
     // Supervisor-only authority; writable/deserialized records cannot retain it.
     worker_interruption: Option<crate::parallel::independent::ValidatedInterruption>,
@@ -125,6 +126,17 @@ impl NativeRunResult {
             .get(&index)
             .cloned()
             .ok_or_else(missing)
+    }
+
+    pub(crate) fn set_worker_graphs(
+        &mut self,
+        graphs: Option<Vec<Vec<Option<serde_json::Value>>>>,
+    ) {
+        self.worker_graphs = graphs;
+    }
+
+    pub(crate) fn worker_graphs(&self) -> Option<&Vec<Vec<Option<serde_json::Value>>>> {
+        self.worker_graphs.as_ref()
     }
 
     pub(crate) fn record_mut(&mut self) -> &mut RunRecord {
@@ -272,6 +284,7 @@ impl NativeRunResult {
         NativeRunResultTransport {
             record: self.record(),
             report_locations: &self.report_locations,
+            worker_graphs: &self.worker_graphs,
             html_extras: &self.html_extras,
             html_errors: &self.html_errors,
         }
@@ -361,6 +374,7 @@ pub(crate) fn native_run_result(
         record,
         warning_messages: Vec::new(),
         report_locations,
+        worker_graphs: None,
         summary_locations: BTreeMap::new(),
         worker_junit_properties: reporting::WorkerJUnitProperties::default(),
         worker_metadata: BTreeMap::new(),

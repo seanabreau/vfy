@@ -439,6 +439,46 @@ fn merge_parallel_results_inner(
             )));
         }
 
+        let worker_graphs = document.worker_graphs.take();
+        if let Some(graphs) = &worker_graphs
+            && (graphs.len() != document.cases.len()
+                || graphs
+                    .iter()
+                    .zip(&document.cases)
+                    .any(|(graphs, case)| !graphs.is_empty() && graphs.len() != case.phases.len()))
+        {
+            return Err(PyValueError::new_err(format!(
+                "native worker {worker_index} has misaligned traceback graphs"
+            )));
+        }
+        if let Some(graphs) = &worker_graphs {
+            Python::attach(|py| -> PyResult<()> {
+                for (graphs, case) in graphs.iter().zip(&document.cases) {
+                    for (graph, phase) in graphs.iter().zip(&case.phases) {
+                        if let Some(graph) = graph {
+                            if !matches!(
+                                phase.outcome,
+                                vfy_core::test_execution::ExecutionOutcome::Failed
+                                    | vfy_core::test_execution::ExecutionOutcome::Error
+                            ) {
+                                return Err(PyValueError::new_err(
+                                    "worker traceback graph belongs to a non-failing phase",
+                                ));
+                            }
+                            crate::independent::reporting::graph_wire::worker_representation(
+                                py, graph,
+                            )
+                            .map_err(|error| {
+                                PyValueError::new_err(format!(
+                                    "invalid worker traceback graph: {error}"
+                                ))
+                            })?;
+                        }
+                    }
+                }
+                Ok(())
+            })?;
+        }
         let mut record = document.into_record();
         vfy_core::test_execution::validate_run_record(&record)
             .map_err(|error| PyValueError::new_err(error.to_string()))?;
@@ -482,6 +522,7 @@ fn merge_parallel_results_inner(
             );
         }
         let case_offset = indexed_cases.len();
+        let mut worker_graphs = worker_graphs.map(Vec::into_iter);
         for (local_index, (case, parent_index)) in std::mem::take(&mut record.cases)
             .into_iter()
             .zip(assignment.iter())
@@ -495,6 +536,7 @@ fn merge_parallel_results_inner(
                 case_offset + local_index,
                 case,
                 report_location,
+                worker_graphs.as_mut().and_then(Iterator::next),
             ));
         }
         let mut warning_parent_indices = BTreeMap::new();
@@ -520,10 +562,18 @@ fn merge_parallel_results_inner(
         }
     }
 
-    indexed_cases.sort_by_key(|(parent_index, _, _, _)| *parent_index);
+    indexed_cases.sort_by_key(|(parent_index, _, _, _, _)| *parent_index);
     let mut cases = Vec::with_capacity(indexed_cases.len());
     let mut merged_report_locations = reports_present.unwrap_or(false).then(Vec::new);
-    for (_, _, case, location) in indexed_cases {
+    let mut merged_graphs: Option<Vec<Vec<Option<serde_json::Value>>>> = None;
+    for (_, _, case, location, graphs) in indexed_cases {
+        let graphs = graphs.unwrap_or_default();
+        if merged_graphs.is_none() && !graphs.is_empty() {
+            merged_graphs = Some(vec![Vec::new(); cases.len()]);
+        }
+        if let Some(merged_graphs) = &mut merged_graphs {
+            merged_graphs.push(graphs);
+        }
         if let Some(locations) = merged_report_locations.as_mut() {
             locations.push((
                 case.nodeid.clone(),
@@ -593,6 +643,7 @@ fn merge_parallel_results_inner(
         }
     }
     let mut result = native_run_result(record, merged_report_locations);
+    result.worker_graphs = merged_graphs;
     result.worker_junit_properties = worker_junit_properties;
     result.worker_metadata = worker_metadata;
     result.html_extras = html_extras;

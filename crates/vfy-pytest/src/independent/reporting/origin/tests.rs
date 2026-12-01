@@ -28,7 +28,7 @@ fn final_snapshots_keep_equal_display_ids_in_their_actual_source_cases() {
         buffers.push(test, "".into(), snapshot);
     }
     buffers.bind_cases(&cases);
-    buffers.apply(&mut cases);
+    buffers.apply(&mut cases, false);
     assert_eq!(cases[0].phases[0].outcome, ExecutionOutcome::Skipped);
     assert_eq!(cases[1].phases[0].outcome, ExecutionOutcome::Failed);
     assert_eq!(cases[0].test_id(), Some(TestId::from_index(4)));
@@ -90,7 +90,7 @@ fn repeated_snapshots_replace_report_arrays_and_preserve_case_metadata() {
         buffers.push(test, "".into(), snapshot);
     }
     buffers.bind_cases(&cases);
-    buffers.apply(&mut cases);
+    buffers.apply(&mut cases, false);
     assert_eq!(cases[0].phases.len(), 2);
     assert_eq!(cases[0].phases[0].outcome, ExecutionOutcome::Skipped);
     assert_eq!(cases[0].subtests()[0].detail, "failure detail");
@@ -111,7 +111,7 @@ fn repeated_snapshots_replace_report_arrays_and_preserve_case_metadata() {
         phase(ExecutionPhase::Setup, ExecutionOutcome::Passed),
     );
     buffers.bind_cases(&cases);
-    buffers.apply(&mut cases);
+    buffers.apply(&mut cases, false);
     assert_eq!(cases[0].phases.len(), 1);
     assert_eq!(cases[0].phases[0].phase, ExecutionPhase::Setup);
     assert!(cases[0].subtests().is_empty());
@@ -124,7 +124,7 @@ fn repeated_snapshots_replace_report_arrays_and_preserve_case_metadata() {
     let unchanged = serde_json::to_value(&cases[0]).expect("case is serializable");
     let mut buffers = ReportBuffers::default();
     buffers.bind_cases(&cases);
-    buffers.apply(&mut cases);
+    buffers.apply(&mut cases, false);
     assert_eq!(
         serde_json::to_value(&cases[0]).expect("case is serializable"),
         unchanged
@@ -182,7 +182,7 @@ fn interleaved_snapshots_update_only_first_case_for_each_identity() {
         buffers.push(test, "".into(), snapshot);
     }
     buffers.bind_cases(&cases);
-    buffers.apply(&mut cases);
+    buffers.apply(&mut cases, false);
     assert_eq!(cases[0].phases[0].outcome, ExecutionOutcome::Skipped);
     assert_eq!(cases[0].subtests()[0].detail, "first-subtest");
     assert_eq!(
@@ -241,7 +241,7 @@ fn buffered_validation_uses_last_duplicate_and_reports_first_mismatch_without_mu
         buffers.bind_cases(&cases);
         buffers.validate(&cases).unwrap();
         let mut cases = cases;
-        buffers.apply(&mut cases);
+        buffers.apply(&mut cases, false);
         assert_eq!(cases[0].phases.len(), 1);
         assert!(cases[1].phases.is_empty());
         assert!(cases[2].phases.is_empty());

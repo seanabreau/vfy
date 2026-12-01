@@ -21,6 +21,8 @@ pub(crate) struct NativeRunResultTransport<'a> {
     pub(super) record: &'a RunRecord,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) report_locations: &'a Option<Vec<(String, ReportLocation)>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) worker_graphs: &'a Option<Vec<Vec<Option<serde_json::Value>>>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) html_extras: &'a BTreeMap<String, Vec<vfy_core::PytestHtmlExtra>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -50,6 +52,8 @@ pub(super) struct NativeRunResultTransportOwned {
     pub(super) deselected_nodeids: Vec<String>,
     #[serde(default)]
     pub(super) report_locations: Option<Vec<(String, ReportLocation)>>,
+    #[serde(default)]
+    pub(super) worker_graphs: Option<Vec<Vec<Option<serde_json::Value>>>>,
     #[serde(default)]
     pub(super) html_extras: BTreeMap<String, Vec<vfy_core::PytestHtmlExtra>>,
     #[serde(default)]

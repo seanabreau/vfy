@@ -1128,7 +1128,12 @@ fn finish_result(
     context
         .stage
         .set(lifecycle::state::LifecycleStage::Materializing);
-    reporting::materialize_reports(py, context.session.bind(py), result)?;
+    reporting::materialize_reports(
+        py,
+        context.session.bind(py),
+        result,
+        context.invocation.transports_summary(),
+    )?;
     // CLI-only runs need observations when they publish the native result or
     // expose it through the HTML reporter. Workers always transport them.
     let skip_observations = !context.invocation.is_worker()

@@ -19,9 +19,13 @@ fn phase_report(
     phase: PhaseResult,
     sections: Vec<(String, String)>,
     context: Option<Py<crate::independent::subtests::NativeSubtestContext>>,
+    graph: Option<&serde_json::Value>,
 ) -> PyResult<Py<NativeIndependentReport>> {
+    let representation = graph
+        .map(|graph| super::super::graph_wire::worker_representation(py, graph))
+        .transpose()?;
     let (_, _, _, _, longrepr, wasxfail, sections, _) =
-        pytest_phase_report(py, nodeid, &phase, sections, None)?;
+        pytest_phase_report(py, nodeid, &phase, sections, representation.as_ref())?;
     let summary = phase.report_summary.clone();
     let duration = phase.duration_ms / 1000.0;
     let mut fields = NativeIndependentReport {
@@ -162,6 +166,7 @@ fn add_subtests(
             subphase,
             sections.to_vec(),
             Some(context),
+            None,
         )?;
         add_report(reporter, report.bind(py).as_any(), case)?;
     }
@@ -182,7 +187,7 @@ pub(in crate::independent::reporting) fn result(
     }
     let py = reporter.py();
     // Release the result borrow before user status/markup hooks can run.
-    let (cases, collection_reports, locations) = {
+    let (cases, collection_reports, locations, graphs) = {
         let result = result.borrow();
         let locations = (0..result.record().cases.len())
             .map(|index| result.report_location(index))
@@ -196,6 +201,7 @@ pub(in crate::independent::reporting) fn result(
                 .collect::<Vec<_>>(),
             result.record().collection_reports.clone(),
             locations,
+            result.worker_graphs().cloned(),
         )
     };
     for collected in &collection_reports {
@@ -246,9 +252,9 @@ pub(in crate::independent::reporting) fn result(
         }
         reporter.call_method1("_add_stats", (category, PyList::new(py, [report])?))?;
     }
-    for (case, location) in cases.iter().zip(locations) {
+    for (case_index, (case, location)) in cases.iter().zip(locations).enumerate() {
         let mut sections = Vec::new();
-        for phase in &case.phases {
+        for (phase_index, phase) in case.phases.iter().enumerate() {
             if phase.phase == ExecutionPhase::Call {
                 add_subtests(reporter, case, &location, &sections)?;
             }
@@ -260,6 +266,11 @@ pub(in crate::independent::reporting) fn result(
                 phase.clone(),
                 sections.clone(),
                 None,
+                graphs
+                    .as_ref()
+                    .and_then(|graphs| graphs.get(case_index))
+                    .and_then(|phases| phases.get(phase_index))
+                    .and_then(Option::as_ref),
             )?;
             add_report(reporter, report.bind(py).as_any(), case)?;
         }

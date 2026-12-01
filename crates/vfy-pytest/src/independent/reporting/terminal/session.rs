@@ -216,7 +216,12 @@ fn warnings(reporter: &Bound<'_, PyAny>) -> PyResult<Vec<WarningRecord>> {
 fn refresh(reporter: &Bound<'_, PyAny>) -> PyResult<Option<Py<NativeRunResult>>> {
     let result = result(reporter)?;
     if let Some(result) = &result {
-        super::super::materialize_reports(reporter.py(), &reporter.getattr("_session")?, result)?;
+        super::super::materialize_reports(
+            reporter.py(),
+            &reporter.getattr("_session")?,
+            result,
+            false,
+        )?;
     }
     Ok(result)
 }
