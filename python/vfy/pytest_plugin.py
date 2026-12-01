@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from ._pytest.xdist_support import is_native_xdist, is_xdist_controller
+from ._pytest.xdist_support import is_native_xdist, is_xdist_controller, is_xdist_worker
 from .errors import VfyError
 from .native import (
     TestReportAccumulator,
@@ -621,6 +621,8 @@ class VfyCovPlugin:
             or (self._is_distributed and not is_native_xdist(self.config)),
             config_file=self._config_file,
         )
+        # Each worker sees only part of the suite.
+        self.coverage._warn_unimported_source = not is_xdist_worker(self.config)
         if self._native_bridge:
             data_path = Path(self.coverage.get_data().data_filename())
             if not data_path.parent.is_dir():
@@ -794,6 +796,10 @@ class VfyCovPlugin:
         self._is_worker = hasattr(session.config, "workerinput")
         if not self._disabled and not self._started:
             self._start()
+        if self.coverage is not None and not self._automatic and is_xdist_controller(self.config):
+            # The controller does not execute the tests whose worker data it combines.
+            self.coverage._warn_unimported_source = False
+            self.coverage._warn_no_data = False
 
     @pytest.hookimpl(optionalhook=True)
     def pytest_configure_node(self, node: WorkerController) -> None:
