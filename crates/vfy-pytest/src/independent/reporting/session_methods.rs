@@ -34,14 +34,6 @@ impl NativeSessionReports {
         terminal::replace_stats(slf, stats);
     }
 
-    fn terminal_bucket_count(
-        _slf: &Bound<'_, Self>,
-        reporter: &Bound<'_, PyAny>,
-        category: &str,
-    ) -> PyResult<usize> {
-        terminal_stats::bucket_count(reporter, category)
-    }
-
     fn terminal_collection_counts(
         _slf: &Bound<'_, Self>,
         reporter: &Bound<'_, PyAny>,
@@ -101,6 +93,13 @@ impl NativeSessionReports {
 
     fn terminal_summary_after(_slf: &Bound<'_, Self>, reporter: &Bound<'_, PyAny>) -> PyResult<()> {
         terminal::session::after(reporter)
+    }
+
+    fn terminal_summary_parts(
+        _slf: &Bound<'_, Self>,
+        reporter: &Bound<'_, PyAny>,
+    ) -> PyResult<crate::reporting::SummaryStats> {
+        terminal::session::summary_parts(reporter)
     }
 
     fn warning_scope(_slf: &Bound<'_, Self>, config: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {

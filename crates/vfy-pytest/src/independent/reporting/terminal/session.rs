@@ -407,31 +407,60 @@ fn warning_locations(reporter: &Bound<'_, PyAny>, records: &[&WarningRecord]) ->
         .join("\n"))
 }
 
-pub(in crate::independent) fn totals(reporter: &Bound<'_, PyAny>) -> PyResult<()> {
-    let Some(result) = result(reporter)? else {
-        return Ok(());
-    };
+/// Calculate the existing result-owned final counts for the reporter's renderer.
+pub(in crate::independent::reporting) fn summary_parts(
+    reporter: &Bound<'_, PyAny>,
+) -> PyResult<crate::reporting::SummaryStats> {
+    let result = result(reporter)?
+        .ok_or_else(|| PyRuntimeError::new_err("terminal summary result is not bound"))?;
     if reporter
         .getattr("config")?
         .call_method1("getoption", ("collect_only", false))?
         .is_truthy()?
     {
-        let record = result.borrow(reporter.py());
-        let record = record.record();
-        reporter.call_method1(
-            "collect_only_summary",
-            (record.collected, record.deselected_nodeids.len()),
-        )?;
-        return Ok(());
+        let (selected, deselected) = {
+            let result = result.borrow(reporter.py());
+            let record = result.record();
+            (record.collected, record.deselected_nodeids.len())
+        };
+        let collected = selected + deselected;
+        let errors = super::super::terminal_stats::bucket_count(reporter, "error")?;
+        let (text, mut color) = if collected == 0 {
+            ("no tests collected".to_owned(), "yellow")
+        } else if deselected == 0 {
+            let plural = if collected == 1 { "" } else { "s" };
+            (format!("{collected} test{plural} collected"), "green")
+        } else if collected == deselected {
+            (
+                format!("no tests collected ({deselected} deselected)"),
+                "yellow",
+            )
+        } else {
+            (
+                format!("{selected}/{collected} tests collected ({deselected} deselected)"),
+                "green",
+            )
+        };
+        let mut parts = vec![(text, color.to_owned(), false)];
+        if errors > 0 {
+            color = "red";
+            let plural = if errors == 1 { "" } else { "s" };
+            parts.push((format!("{errors} error{plural}"), color.to_owned(), false));
+        }
+        return Ok((parts, color.to_owned()));
     }
     let warning_count = warnings(reporter)?.len();
     let options = PyDict::new(reporter.py());
     options.set_item("warning_count", warning_count)?;
-    let summary = {
-        let result = result.borrow(reporter.py());
-        crate::reporting::terminal_summary(result.record(), options.as_any())?
-    };
-    reporter.call_method1("summary_stats", (summary.summary_parts, summary.main_color))?;
+    let result = result.borrow(reporter.py());
+    let summary = crate::reporting::terminal_summary(result.record(), options.as_any())?;
+    Ok((summary.summary_parts, summary.main_color))
+}
+
+pub(in crate::independent) fn totals(reporter: &Bound<'_, PyAny>) -> PyResult<()> {
+    if has_result(reporter)? {
+        reporter.call_method0("summary_stats")?;
+    }
     Ok(())
 }
 

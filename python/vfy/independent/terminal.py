@@ -278,29 +278,11 @@ class TerminalReporter:
         else:
             self.write_line(line)
 
-    def collect_only_summary(self, selected: int, deselected: int) -> None:
-        """Write pytest's ``--collect-only`` counts through ``summary_stats``."""
-        errors = self._status_index.terminal_bucket_count(self, "error")
-        collected = selected + deselected
-        if collected == 0:
-            text, color = "no tests collected", "yellow"
-        elif deselected == 0:
-            text, color = f"{collected} test{'' if collected == 1 else 's'} collected", "green"
-        elif collected == deselected:
-            text, color = f"no tests collected ({deselected} deselected)", "yellow"
-        else:
-            text = f"{selected}/{collected} tests collected ({deselected} deselected)"
-            color = "green"
-        parts = [(text, color, False)]
-        if errors:
-            color = "red"
-            parts.append((f"{errors} error{'' if errors == 1 else 's'}", color, False))
-        self.summary_stats(parts, color)
-
-    def summary_stats(self, parts: Sequence[tuple[str, str, bool]], main_color: str) -> None:
+    def summary_stats(self) -> None:
         """Write pytest's final counts with the session duration."""
         if self.verbosity < -1:
             return
+        parts, main_color = self._status_index.terminal_summary_parts(self)
         seconds = time.perf_counter() - self._session_start
         duration = f" in {seconds:.2f}s"
         if seconds >= 60:
