@@ -49,6 +49,27 @@ impl NativeSessionReports {
         terminal_stats::collection_counts(reporter)
     }
 
+    fn terminal_collect_only_parts(
+        _slf: &Bound<'_, Self>,
+        collected: &Bound<'_, PyAny>,
+        deselected: usize,
+        errors: usize,
+    ) -> PyResult<crate::reporting::SummaryStats> {
+        terminal_stats::collect_only_parts(
+            collected.py(),
+            || Ok(collected.clone()),
+            deselected,
+            errors,
+        )
+    }
+
+    fn terminal_live_collect_only_parts(
+        _slf: &Bound<'_, Self>,
+        reporter: &Bound<'_, PyAny>,
+    ) -> PyResult<crate::reporting::SummaryStats> {
+        terminal_stats::live_collect_only_parts(reporter)
+    }
+
     /// Retain the item children through the terminal's public count update.
     fn terminal_collected_items(
         _slf: &Bound<'_, Self>,
