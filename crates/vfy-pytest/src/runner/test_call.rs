@@ -32,6 +32,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::Instant;
+use vfy_core::AsyncioMode;
 use vfy_core::test_execution::{
     CaseResult, ExecutionOutcome, ExecutionPhase, PhaseResult, RunRecord, SkipLocation,
     SubtestResult, compute_counts,
@@ -159,6 +160,18 @@ pub(super) fn invoke_test_body(
     result
 }
 
+fn anyio_plugin_blocked(config: &Bound<'_, PyAny>) -> PyResult<bool> {
+    let py = config.py();
+    let manager = config.getattr(intern!(py, "pluginmanager"))?;
+    // The entry point can be blocked while the module still loads explicitly.
+    Ok(manager
+        .call_method1(intern!(py, "is_blocked"), ("anyio",))?
+        .is_truthy()?
+        && !manager
+            .call_method1(intern!(py, "has_plugin"), ("anyio.pytest_plugin",))?
+            .is_truthy()?)
+}
+
 fn run_test_body(
     py: Python<'_>,
     runtime: &SharedRuntime,
@@ -200,21 +213,38 @@ fn run_test_body(
         if !item
             .call_method1(intern!(py, "get_closest_marker"), ("anyio",))?
             .is_none()
-            || item
-                .getattr(intern!(py, "fixturenames"))?
-                .contains("anyio_backend")?
         {
             return reject_anyio_test(py);
         }
         // Auto mode adds the marker during collection. A coroutine introduced
         // by setup must still enter the same marked adapter as stock pytest.
-        if !item
+        let marked_asyncio = !item
             .call_method1(intern!(py, "get_closest_marker"), ("asyncio",))?
-            .is_none()
-            && let Some(scope) = test_async_loop_scope(item, None, &config, asyncio_mode(&config)?)?
-        {
-            let kwargs = kwargs.cloned().unwrap_or_else(|| PyDict::new(py));
-            return execute_async_test(py, runtime, test_index, scope, &callable.unbind(), &kwargs);
+            .is_none();
+        let backend_fixture = item
+            .getattr(intern!(py, "fixturenames"))?
+            .contains("anyio_backend")?;
+        if backend_fixture && (!marked_asyncio || !anyio_plugin_blocked(&config)?) {
+            return reject_anyio_test(py);
+        }
+        if marked_asyncio {
+            let mode = asyncio_mode(&config)?;
+            // A strict asyncio marker can own a coroutine that uses a project
+            // fixture named anyio_backend when pytest has blocked AnyIO.
+            if backend_fixture && mode != AsyncioMode::Strict {
+                return reject_anyio_test(py);
+            }
+            if let Some(scope) = test_async_loop_scope(item, None, &config, mode)? {
+                let kwargs = kwargs.cloned().unwrap_or_else(|| PyDict::new(py));
+                return execute_async_test(
+                    py,
+                    runtime,
+                    test_index,
+                    scope,
+                    &callable.unbind(),
+                    &kwargs,
+                );
+            }
         }
         return handle_unhandled_async_test(py, &plan.nodeid);
     }
