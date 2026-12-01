@@ -110,7 +110,7 @@ def _diagnostics_command(args: argparse.Namespace, config: Config) -> int:
         configuration = _resolve_pytest_configuration(pytest_args, engine=TestEngine(args.engine))
         record = configuration.projection
         plugin_inventory = (
-            native_plugin_plan(configuration, (), describe=True)[1] if native_engine else []
+            native_plugin_plan(configuration, (), inventory="all")[1] if native_engine else []
         )
         if not native_engine:
             _select_test_engine(args, pytest_args, configuration)
