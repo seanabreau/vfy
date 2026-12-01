@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import FunctionType, ModuleType
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from vfy.native import pytest_plugin_version_supported
 from vfy.workers import (
@@ -16,7 +16,7 @@ from vfy.workers import (
 from .plugin_support import installed_plugin_distribution
 
 if TYPE_CHECKING:
-    from _pytest.config import Config
+    from _pytest.config import Config, PytestPluginManager
 
 XDIST_VERSION_RANGE = ">=3.6.1,<3.9"
 XDIST_CONFTEST_HOOKS = frozenset(
@@ -95,6 +95,26 @@ def trusted_xdist_plugin(plugin: object, plugin_name: str) -> bool:
         return False
     expected = str(installed.locate_file(relative))
     return origin == expected or Path(origin).resolve() == Path(expected).resolve()
+
+
+def register_xdist_distinfo(manager: PytestPluginManager, plugin: object) -> None:
+    """Publish metadata for a successfully registered, validated ``xdist.plugin``."""
+    if not isinstance(plugin, ModuleType) or plugin.__name__ != "xdist.plugin":
+        return
+    records = cast("list[tuple[object, object]]", manager._plugin_distinfo)
+    if any(registered is plugin for registered, _ in records):
+        return
+    installed = installed_plugin_distribution("pytest-xdist")
+    if installed is None:
+        return
+    # Keep the module alias so root conftests can import it again. Pluggy 1.7
+    # stores raw distributions; earlier releases store their compatibility facade.
+    metadata: object = installed
+    if not hasattr(manager, "list_plugin_distributions"):
+        from pluggy._manager import DistFacade  # noqa: PLC0415 - legacy Pluggy representation
+
+        metadata = DistFacade(installed)
+    records.append((plugin, metadata))
 
 
 def is_xdist_worker(config: Config) -> bool:

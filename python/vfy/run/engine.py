@@ -299,8 +299,7 @@ def _native_xdist_plugin_args(
         f"no:{name}" for name in XDIST_PLUGIN_NAMES
     }.intersection(requested_plugins):
         return ()
-    # The entry point registers the distribution that pytest's required_plugins checks.
-    return ("-p", "xdist")
+    return ("-p", "xdist.plugin")
 
 
 def _native_mock_plugin_args(

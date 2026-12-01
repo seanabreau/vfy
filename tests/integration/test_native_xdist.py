@@ -412,6 +412,22 @@ def test_native_xdist_automatic_load_satisfies_required_plugins(tmp_path: Path) 
     for route in ("stock", "native"):
         project = VfyProject(tmp_path / route)
         project.write("pytest.ini", "[pytest]\nrequired_plugins = pytest-xdist\n")
+        declaration = "pytest_plugins = ['xdist.plugin']\n" if route == "native" else ""
+        alias = "xdist.plugin" if route == "native" else "xdist"
+        project.write(
+            "conftest.py",
+            declaration
+            + f"""\
+def pytest_configure(config):
+    manager = config.pluginmanager
+    module = manager.get_plugin({alias!r})
+    assert module is not None
+    records = [(plugin, dist) for plugin, dist in manager.list_plugin_distinfo()
+               if dist.project_name == 'pytest-xdist']
+    assert len(records) == 1
+    assert records[0][0] is module
+""",
+        )
         project.write(
             "test_workers.py",
             """\
