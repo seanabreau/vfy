@@ -56,6 +56,12 @@ equivalent. For example, annotate capture fixtures with `pytest.CaptureFixture`.
 When collection needs a private import, try `--engine=pytest-native` and
 compare the full run with pytest.
 
+If pytest-pretty fails while creating the native terminal reporter, add
+`-p no:pretty` to both comparison commands. This uses the runner's default
+reporter. Compare the collected tests and their outcomes before using the
+same option in CI. If your workflow requires pytest-pretty, keep pytest as
+the runner and use vfy for coverage.
+
 Check plug-in behavior with a test that needs it. The `native` and `pytest-native` engines admit different plug-ins, so run `vfy diagnostics --collect` and the
 comparison with the **same** engine. Pass `--engine=pytest-native` to check pytest collection with vfy execution.
 For example, supported Hypothesis releases
