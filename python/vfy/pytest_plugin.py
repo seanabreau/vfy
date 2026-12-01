@@ -537,7 +537,11 @@ class VfyCovPlugin:
             rcfile=None if self._config_file is True else str(self._config_file),
         )
         # The native resolver validates configuration and preserves pytest's explicit options.
-        resolved = cast("ResolvedCommand", json.loads(resolve_cli_config(json.dumps(arguments))))
+        try:
+            resolved_payload = resolve_cli_config(json.dumps(arguments))
+        except ValueError as error:
+            raise pytest.UsageError(str(error)) from error
+        resolved = cast("ResolvedCommand", json.loads(resolved_payload))
         self._config = resolved["config"]
         if not self._selection_only:
             for name in configured_options:
