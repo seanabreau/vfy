@@ -270,7 +270,7 @@ pub(in crate::independent::reporting) fn after(reporter: &Bound<'_, PyAny>) -> P
         return Ok(());
     };
     durations(reporter, &result)?;
-    super::summary::short_summary(reporter)?;
+    reporter.call_method0("short_test_summary")?;
     warning_summary(reporter)
 }
 
