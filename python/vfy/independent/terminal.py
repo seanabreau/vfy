@@ -158,6 +158,7 @@ class TerminalReporter:
         self._status_index.terminal_short_summary(self)
 
     def hasopt(self, char: str) -> bool:
+        char = {"xfailed": "x", "skipped": "s"}.get(char, char)
         return char in self.reportchars
 
     def pytest_collectreport(self, report: NativeIndependentCollectReport) -> None:
