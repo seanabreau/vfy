@@ -28,8 +28,6 @@ from .execution import (
 if TYPE_CHECKING:
     from vfy.config_types import Config
 
-    from .invocation import _TestInvocation
-
 
 from .engine import (
     TestEngine,
@@ -42,6 +40,7 @@ from .engine import (
     native_plugin_plan,
 )
 from .plan import SelectionPlan, _selection_message
+from .replay import _TestInvocation
 from .reports import _controller_message, _pytest_option
 
 

@@ -36,17 +36,15 @@ if TYPE_CHECKING:
     from vfy.config_types import Config
     from vfy.data import CoverageStore
 
-    from .invocation import _TestInvocation
-
 
 from .engine import TestEngine
-from .invocation import _can_publish_green_baseline
 from .plan import SelectionPlan
 from .profiling import _profile_begin, _profile_end
 from .replay import (
     _REPLAY_COMMIT_KEY,
     _replay_evidence,
     _ReplayEvidence,
+    _TestInvocation,
     _write_green_baseline,
 )
 from .reports import _controller_message, _pytest_option
@@ -192,6 +190,23 @@ def _publish_test_evidence(
                 )
                 _controller_message(args, message)
     return int(completed)
+
+
+def _can_publish_green_baseline(args: argparse.Namespace, invocation: _TestInvocation) -> bool:
+    return bool(
+        invocation.configuration.coverage_enabled
+        and (
+            invocation.replay_enabled
+            or (
+                (
+                    args.mode == "full"
+                    or getattr(args, "_test_engine", None) == TestEngine.INDEPENDENT
+                )
+                and not invocation.configuration.projection["filtered_scope"]
+                and "--cov-append" not in invocation.configuration.effective_args
+            )
+        )
+    )
 
 
 def _prepare_ci_evidence(

@@ -28,8 +28,6 @@ from .execution import (
 if TYPE_CHECKING:
     from vfy.config_types import Config
 
-    from .invocation import _TestInvocation
-
 
 from .arguments import _selected_pytest_arguments
 from .ci_baseline import (
@@ -40,14 +38,15 @@ from .ci_baseline import (
     _read_test_coverage,
 )
 from .engine import TestEngine, _select_test_engine
-from .invocation import _prepare_test_invocation
 from .plan import SelectionPlan, _selection_message
 from .profiling import _profile_begin, _profile_end
 from .replay import (
     _capture_green_source_identity,
+    _prepare_test_invocation,
     _replay_complete_path,
     _selected_run_reconstructed,
     _stage_replay_merge,
+    _TestInvocation,
     _unsaved_selection_status,
 )
 from .reports import _controller_message

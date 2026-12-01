@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import argparse
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from vfy.errors import NoDataError
 from vfy.independent.configuration import INDEPENDENT_FULL_REASON
@@ -16,12 +16,7 @@ from vfy.store_loader import _load_store
 from .engine import TestEngine
 from .plan import SelectionPlan, _complete_run_reason, _full_test_plan
 from .profiling import _profile_begin, _profile_end
-
-if TYPE_CHECKING:
-    import argparse
-
-    from .invocation import _TestInvocation
-    from .replay import _ReplayEvidence
+from .replay import _REPLAY_COMMIT_KEY, _ReplayEvidence, _TestInvocation
 
 
 def _select_test_plan(
@@ -53,8 +48,6 @@ def _select_test_plan(
     state = evidence.state
     git_available = evidence.git_available
     if replay_enabled and git_available and baseline is not None:
-        from .replay import _REPLAY_COMMIT_KEY  # noqa: PLC0415 - only replay reads the commit
-
         selection_started = _profile_begin()
         plan = SelectionPlan.from_rust(
             plan_test_selection(
