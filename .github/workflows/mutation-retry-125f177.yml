@@ -1,0 +1,287 @@
+name: README mutation benchmark retry
+
+on:
+  push:
+    branches: [bench/mutation-retry-125f177]
+
+permissions: {}
+
+jobs:
+  readback:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 125f177a05281856cb7e0c9a2f214f462d3369ab
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: vfy-readme-125f177
+          path: ${{ runner.temp }}/original-benchmark
+          github-token: ${{ github.token }}
+          repository: seanabreau/vfy
+          run-id: 46548267296
+      - name: Read and verify original Packaging and Rich measurements
+        env:
+          ORIGINAL_ROOT: ${{ runner.temp }}/original-benchmark
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          from statistics import median
+          from zipfile import ZipFile
+
+          from benchmarks.benchmark_harness import paired_uncertainty
+
+          root = Path(os.environ["ORIGINAL_ROOT"])
+          receipts = root / "receipts"
+          def read(path):
+              return json.loads(path.read_text())
+          def sha(path):
+              return hashlib.sha256(path.read_bytes()).hexdigest()
+          build = read(receipts / "build.json")
+          wheels = list((root / "rich/wheels").glob("vfy-*.whl"))
+          assert len(wheels) == 1 and sha(wheels[0]) == build["wheel_sha256"]
+          assert build["source_revision"] == "125f177a05281856cb7e0c9a2f214f462d3369ab"
+          with ZipFile(wheels[0]) as archive:
+              hashes = {hashlib.sha256(archive.read(n)).hexdigest()
+                        for n in archive.namelist() if n.endswith(".so")}
+          assert build["extension_sha256"] in hashes
+          ppath = receipts / "packaging-measured/result.json"
+          pvalid = read(receipts / "packaging-validation/result.json")["projects"][0]
+          p = read(ppath)["projects"][0]
+          assert pvalid["status"] == "validated" and p["status"] == "measured"
+          assert pvalid["cases"] == p["cases"]
+          names = {"pytest-native-j4": "vfy", "stock-xdist-4": "pytest-xdist"}
+          packaging = {}
+          for row in p["timing"]["samples"]:
+              if row["phase"] == "sample":
+                  packaging.setdefault(row["index"], {})[names[row["route"]]] = {
+                      "seconds": row["seconds"],
+                      "peak_process_tree_pss_bytes": row["resources"]["peak_tree_pss_bytes"],
+                  }
+          rpath = receipts / "rich-measured/result.json"
+          rich = read(rpath)
+          rvalid = read(receipts / "rich-validation/result.json")
+          for item in (rich, rvalid):
+              v = item["validation"]
+              assert v["selection_relation"] == "exact"
+              assert v["baseline_coverage"]["aggregate_schema7"] == "exact"
+              assert v["affected_coverage"]["aggregate_schema7"] == "exact"
+          rich_pairs = [{tool: {
+              "seconds": row["elapsed_ms"][source] / 1000,
+              "peak_process_tree_pss_bytes": row["resources"][source]["peak_tree_pss_bytes"],
+          } for tool, source in (("vfy", "vfy"), ("pytest-testmon", "testmon"))}
+              for row in rich["samples"] if row["kind"] == "measured"]
+          def summary(samples, comparator):
+              assert len(samples) == 15
+              assert all(set(row) == {"vfy", comparator} for row in samples)
+              assert all(min(values.values()) > 0 for row in samples for values in row.values())
+              stats = {}
+              for field, scale in (("seconds", 1), ("peak_process_tree_pss_bytes", 2**20)):
+                  arms = {tool: [row[tool][field] / scale for row in samples]
+                          for tool in ("vfy", comparator)}
+                  stats[field] = {"medians": {k: median(v) for k, v in arms.items()},
+                                  "paired_interval": paired_uncertainty(arms["vfy"], arms[comparator])}
+              return {"samples": samples, "statistics": stats}
+          output = {
+              "source_revision": build["source_revision"], "wheel": wheels[0].name,
+              "wheel_sha256": build["wheel_sha256"], "extension_sha256": build["extension_sha256"],
+              "original_run": 46548267296,
+              "packaging": {"cases": p["cases"], "record_sha256": sha(ppath),
+                            **summary(list(packaging.values()), "pytest-xdist")},
+              "rich": {"full_cases": len(rich["validation"]["full_tests"]),
+                       "selected": rich["validation"]["vfy_tests"],
+                       "affected_per_context": rich["validation"]["affected_coverage"]["per_context_schema7"],
+                       "record_sha256": sha(rpath), **summary(rich_pairs, "pytest-testmon")},
+          }
+          # The timeout interrupted measurement after preflight. Preserve the
+          # partial record as such; it is not a complete publication sample.
+          mutation = {}
+          for phase in ("validation", "measured"):
+              folder = receipts / f"mutation-{phase}"
+              path = folder / "result.json"
+              if path.is_file():
+                  record = read(path)
+                  mutation[phase] = {
+                      "status": record.get("status"), "catalog": record.get("catalog"),
+                      "baseline_cases": record.get("baseline_cases"),
+                      "parity": record.get("parity"), "result_sha256": sha(path),
+                      "retained_sample_files": len(list((folder / "samples").glob("*.json"))),
+                  }
+          output["original_mutation_partial"] = mutation
+          print("VFY_ORIGINAL_READBACK=" + json.dumps(output, separators=(",", ":")))
+          PY
+  mutation:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SOURCE_REVISION: 125f177a05281856cb7e0c9a2f214f462d3369ab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 125f177a05281856cb7e0c9a2f214f462d3369ab
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@20cfd1bf945f4377ade1205e4dbc17946fc9a30d # v10.0.1
+        with:
+          python-version: "3.12.14"
+          enable-cache: true
+      - name: Set the runner output directory
+        run: printf 'BENCH_ROOT=%s\n' "$RUNNER_TEMP/vfy-mutation-retry" >> "$GITHUB_ENV"
+      - name: Retrieve the original benchmark wheel and receipts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: vfy-readme-125f177
+          path: ${{ runner.temp }}/original-benchmark
+          github-token: ${{ github.token }}
+          repository: seanabreau/vfy
+          run-id: 46548267296
+      - name: Verify source and original wheel identity
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_REVISION"
+          test -z "$(git status --porcelain)"
+          mkdir -p "$BENCH_ROOT/receipts"
+          ORIGINAL_ROOT="$RUNNER_TEMP/original-benchmark" python - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          original = Path(os.environ["ORIGINAL_ROOT"])
+          root = Path(os.environ["BENCH_ROOT"])
+          manifest = json.loads((original / "receipts/build.json").read_text())
+          wheels = list((original / "rich/wheels").glob("vfy-*.whl"))
+          assert len(wheels) == 1
+          wheel = wheels[0].resolve()
+          assert manifest["source_revision"] == os.environ["SOURCE_REVISION"]
+          assert hashlib.sha256(wheel.read_bytes()).hexdigest() == manifest["wheel_sha256"]
+          with ZipFile(wheel) as archive:
+              hashes = {hashlib.sha256(archive.read(name)).hexdigest()
+                        for name in archive.namelist() if name.endswith(".so")}
+          assert manifest["extension_sha256"] in hashes
+          # Paths from the original runner cannot be reused on this machine.
+          manifest["wheel_path"] = str(wheel)
+          (root / "receipts/build.json").write_text(json.dumps(manifest, indent=2) + "\n")
+          PY
+          {
+            uname -a
+            lscpu
+            for resource in cpu.max memory.max cpu/cpu.cfs_quota_us cpu/cpu.cfs_period_us memory/memory.limit_in_bytes; do
+              path="/sys/fs/cgroup/$resource"
+              if [[ -r "$path" ]]; then printf '%s\n' "$path"; cat "$path"; fi
+            done
+            uv --version
+            rustc -Vv
+          } > "$BENCH_ROOT/receipts/runner.txt"
+      - name: Prepare the pinned mutation environment
+        run: |
+          set -euo pipefail
+          flake="$BENCH_ROOT/flake8-simplify"
+          mutmut="$BENCH_ROOT/mutmut"
+          environment="$BENCH_ROOT/environment"
+          git clone --quiet --no-checkout https://github.com/MartinThoma/flake8-simplify.git "$flake"
+          git -C "$flake" checkout --detach d02de77a453dfcb81b67a0239d76fa1be610e658
+          git clone --quiet --no-checkout https://github.com/boxed/mutmut.git "$mutmut"
+          git -C "$mutmut" checkout --detach 41353df71526c8309e77521b9342a539dd434479
+          test "$(git -C "$flake" rev-parse HEAD)" = d02de77a453dfcb81b67a0239d76fa1be610e658
+          test "$(git -C "$mutmut" rev-parse HEAD)" = 41353df71526c8309e77521b9342a539dd434479
+          uv venv "$environment" --python 3.12.14
+          uv pip install --python "$environment/bin/python" --require-hashes -r benchmarks/results/flake8-simplify.lock
+          wheels=("$RUNNER_TEMP"/original-benchmark/rich/wheels/vfy-*.whl)
+          test "${#wheels[@]}" -eq 1
+          uv pip install --python "$environment/bin/python" --no-deps "${wheels[0]}"
+          uv pip install --python "$environment/bin/python" --no-deps --reinstall -e "$flake" -e "$mutmut"
+      - name: Validate mutation parity
+        id: validation
+        timeout-minutes: 20
+        env:
+          VFY_BENCHMARK_BUILD_MANIFEST: ${{ runner.temp }}/vfy-mutation-retry/receipts/build.json
+        run: |
+          set -euo pipefail
+          "$BENCH_ROOT/environment/bin/python" -m benchmarks.benchmark_adopter_mutation \
+            --root "$BENCH_ROOT/flake8-simplify" --revision d02de77a453dfcb81b67a0239d76fa1be610e658 \
+            --expected-tests 226 --vfy-engine pytest-native --workers 1 \
+            --mutmut "$BENCH_ROOT/environment/bin/mutmut" --mutmut-repository "$BENCH_ROOT/mutmut" \
+            --lock "$PWD/benchmarks/results/flake8-simplify.lock" --output "$BENCH_ROOT/receipts/validation" \
+            --warmups 3 --runs 30 --validate-only 2>&1 | tee "$BENCH_ROOT/receipts/validation.log"
+          "$BENCH_ROOT/environment/bin/python" -c 'import json, os; from pathlib import Path; p = Path(os.environ["BENCH_ROOT"]) / "receipts/validation/result.json"; assert json.loads(p.read_text())["status"] == "validated"'
+      - name: Retain validation checkpoint
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: vfy-mutation-retry-validation
+          path: ${{ runner.temp }}/vfy-mutation-retry/receipts/
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Measure mutation samples
+        if: ${{ steps.validation.outcome == 'success' }}
+        timeout-minutes: 110
+        env:
+          VFY_BENCHMARK_BUILD_MANIFEST: ${{ runner.temp }}/vfy-mutation-retry/receipts/build.json
+        run: |
+          set -euo pipefail
+          "$BENCH_ROOT/environment/bin/python" -m benchmarks.benchmark_adopter_mutation \
+            --root "$BENCH_ROOT/flake8-simplify" --revision d02de77a453dfcb81b67a0239d76fa1be610e658 \
+            --expected-tests 226 --vfy-engine pytest-native --workers 1 \
+            --mutmut "$BENCH_ROOT/environment/bin/mutmut" --mutmut-repository "$BENCH_ROOT/mutmut" \
+            --lock "$PWD/benchmarks/results/flake8-simplify.lock" --output "$BENCH_ROOT/receipts/measured" \
+            --warmups 3 --runs 30 2>&1 | tee "$BENCH_ROOT/receipts/measured.log"
+          "$BENCH_ROOT/environment/bin/python" -c 'import json, os; from pathlib import Path; p = Path(os.environ["BENCH_ROOT"]) / "receipts/measured/result.json"; d = json.loads(p.read_text()); assert d["status"] == "complete" and sum(s["phase"] == "measured" for s in d["samples"]) == 30'
+      - name: Read back matched mutation samples
+        run: |
+          set -euo pipefail
+          "$BENCH_ROOT/environment/bin/python" - <<'PYTHON'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          root = Path(os.environ["BENCH_ROOT"]) / "receipts"
+          prepared = json.loads((root / "validation/result.json").read_text())
+          result_path = root / "measured/result.json"
+          result = json.loads(result_path.read_text())
+          assert prepared["status"] == "validated" and result["status"] == "complete"
+          rows = []
+          for row in result["samples"]:
+              if row["phase"] == "measured":
+                  rows.append({
+                      tool: {
+                          "seconds": row[tool]["wall_ms"] / 1000,
+                          "peak_process_tree_pss_bytes": row[tool]["resources"]["peak_tree_pss_bytes"],
+                      }
+                      for tool in row["order"]
+                  })
+          assert len(rows) == 30 and result["warmups"] == 3
+          observed = {
+              "samples": rows,
+              "workers": result["workers"],
+              "project_revision": result["project_revision"],
+              "mutmut_revision": result["mutmut_revision"],
+              "dependency_lock_sha256": result["dependency_lock_sha256"],
+              "catalog": json.loads((root / "measured/catalog.json").read_text()),
+              "artifact": result["artifact"],
+              "hardware": result["provenance"].get("machine"),
+              "record_sha256": hashlib.sha256(result_path.read_bytes()).hexdigest(),
+          }
+          print("VFY_MUTATION_READBACK=" + json.dumps(observed, separators=(",", ":")))
+          PYTHON
+      - name: Retain measured and partial evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: vfy-mutation-retry-measured
+          path: ${{ runner.temp }}/vfy-mutation-retry/receipts/
+          if-no-files-found: warn
+          retention-days: 30
