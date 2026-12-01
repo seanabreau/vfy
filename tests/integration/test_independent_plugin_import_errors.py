@@ -1,4 +1,4 @@
-"""The native runner distinguishes pytest-sugar's private import from other failures."""
+"""The native runner identifies private pytest imports by installed plug-ins."""
 
 from __future__ import annotations
 
@@ -14,15 +14,13 @@ pytestmark = requires_native_pytest
 
 _PRIVATE_IMPORT = "from _pytest.main import Session\n"
 _MISSING_SHIM = "ModuleNotFoundError: No module named '_pytest.main'"
-_OPT_OUT = "vfy test --engine=native --no-cov -p no:sugar tests"
+_OPT_OUT = "Add `-p no:sugar` to run without this plug-in."
 _NATIVE = ("test", "--engine=native", "--no-cov", "tests", "-q")
 
 
 def _project(
     tmp_path: Path,
     *,
-    distribution: str = "pytest-sugar",
-    module: str = "pytest_sugar",
     source: str = _PRIVATE_IMPORT,
 ) -> tuple[VfyProject, dict[str, str | None]]:
     project = VfyProject(tmp_path)
@@ -33,11 +31,11 @@ def _project(
         "def test_body(): Path('test-ran').touch()\n",
     )
     # Use real importlib distribution discovery without fetching a wheel in CI.
-    metadata = f"installed/{distribution.replace('-', '_')}-0.9.7.dist-info"
-    project.write(f"{metadata}/METADATA", f"Name: {distribution}\nVersion: 0.9.7\n")
-    project.write(f"{metadata}/entry_points.txt", f"[pytest11]\nsugar = {module}\n")
-    project.write(f"{metadata}/RECORD", f"{module}.py,,\n")
-    project.write(f"installed/{module}.py", source)
+    metadata = "installed/pytest_sugar-0.9.7.dist-info"
+    project.write(f"{metadata}/METADATA", "Name: pytest-sugar\nVersion: 0.9.7\n")
+    project.write(f"{metadata}/entry_points.txt", "[pytest11]\nsugar = pytest_sugar\n")
+    project.write(f"{metadata}/RECORD", "pytest_sugar.py,,\n")
+    project.write("installed/pytest_sugar.py", source)
     return project, {
         "PYTHONPATH": str(tmp_path / "installed"),
         "PYTEST_DISABLE_PLUGIN_AUTOLOAD": None,
@@ -86,7 +84,7 @@ def test_sugar_private_import_identifies_the_active_request_before_collection(
     if request_location == "autoload":
         assert _OPT_OUT in result.stderr
     else:
-        assert "Remove the explicit pytest-sugar request and its reporter options" in result.stderr
+        assert "Remove the explicit plug-in request and its options" in result.stderr
     assert "Test result evidence could not be recorded" not in result.stderr
     for name in ("test-imported", "test-ran", "results.xml"):
         assert not (tmp_path / name).exists()
@@ -133,23 +131,16 @@ def test_disabled_sugar_preserves_stock_collection_and_execution(
 
 
 @pytest.mark.parametrize(
-    ("distribution", "module", "source", "missing"),
+    ("source", "missing"),
     [
-        ("different-provider", "pytest_sugar", _PRIVATE_IMPORT, "_pytest.main"),
-        ("pytest-sugar", "different_module", _PRIVATE_IMPORT, "_pytest.main"),
-        (
-            "pytest-sugar",
-            "pytest_sugar",
-            "import missing_sugar_dependency\n",
-            "missing_sugar_dependency",
-        ),
-        ("pytest-sugar", "pytest_sugar", "import nested_dependency\n", "_pytest.main"),
+        ("import missing_sugar_dependency\n", "missing_sugar_dependency"),
+        ("import nested_dependency\n", "_pytest.main"),
     ],
 )
 def test_other_import_failures_keep_their_original_error(
-    tmp_path: Path, distribution: str, module: str, source: str, missing: str
+    tmp_path: Path, source: str, missing: str
 ) -> None:
-    project, env = _project(tmp_path, distribution=distribution, module=module, source=source)
+    project, env = _project(tmp_path, source=source)
     project.write("installed/nested_dependency.py", _PRIVATE_IMPORT)
     result = project.run_vfy(*_NATIVE, env=env)
     result.expect(1)
@@ -167,3 +158,36 @@ def test_project_local_module_does_not_inherit_installed_sugar_identity(tmp_path
     result.expect(1)
     assert _MISSING_SHIM in result.stderr
     assert "vfy independent usage error" not in result.stderr
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_other_distribution_private_import_identifies_owned_module(
+    tmp_path: Path, explicit: bool
+) -> None:
+    project = VfyProject(tmp_path)
+    project.write("tests/test_body.py", "def test_body(): pass\n")
+    metadata = "installed/example_plugin-1.2.dist-info"
+    project.write(f"{metadata}/METADATA", "Name: example-plugin\nVersion: 1.2\n")
+    project.write(f"{metadata}/entry_points.txt", "[pytest11]\nexample = example_plugin.plugin\n")
+    project.write(
+        f"{metadata}/RECORD",
+        "example_plugin/__init__.py,,\nexample_plugin/plugin.py,,\nexample_plugin/internal.py,,\n",
+    )
+    project.write("installed/example_plugin/__init__.py", "")
+    project.write("installed/example_plugin/plugin.py", "from . import internal\n")
+    project.write("installed/example_plugin/internal.py", "import _pytest.vfy_missing_private\n")
+    env = {
+        "PYTHONPATH": str(tmp_path / "installed"),
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1" if explicit else None,
+    }
+    arguments = ["-p", "example_plugin.plugin"] if explicit else []
+    result = project.run_vfy(*_NATIVE, *arguments, env=env)
+    result.expect(4)
+    assert (
+        "example-plugin 1.2 (entry point 'example', module 'example_plugin.plugin')"
+        in result.stderr
+    )
+    assert "_pytest.vfy_missing_private" in result.stderr
+    assert "-p no:example" in result.stderr
+    assert ("command-line -p request" if explicit else "pytest plug-in autoload") in result.stderr
+    assert "To use this plug-in, run the suite with pytest." in result.stderr

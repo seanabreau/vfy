@@ -1,5 +1,5 @@
 //! Native plugin activation over `CPython`'s standard distribution metadata protocol.
-use super::Collector;
+use super::{Collector, metadata};
 use pyo3::prelude::*;
 
 mod arguments;
@@ -9,7 +9,7 @@ use arguments::{
 mod import_errors;
 
 pub(super) struct PluginInputs {
-    pub(super) configured: Vec<(String, PluginOrigin)>,
+    configured: Vec<(String, PluginOrigin)>,
     pub(super) raw: Vec<String>,
 }
 
@@ -24,7 +24,7 @@ enum PluginSource {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum PluginOrigin {
+enum PluginOrigin {
     Autoload,
     CommandLine,
     ConfigAddopts,
@@ -318,12 +318,14 @@ impl<'py> Collector<'py> {
                 "plugin arguments require a configured collector",
             )
         })?;
-        let (_, arguments, config_len, addopts_len) = context
+        let preparse = context
             .config
             .bind(self.py)
             .getattr("_configuration")?
-            .call_method0("plugin_preparse_args")?
-            .extract::<(Vec<String>, Vec<String>, usize, usize)>()?;
+            .call_method0("plugin_preparse_args")?;
+        let arguments: Vec<String> = preparse.getattr("configured_args")?.extract()?;
+        let config_len: usize = preparse.getattr("config_addopts_len")?.extract()?;
+        let addopts_len: usize = preparse.getattr("configured_addopts_len")?.extract()?;
         let configured = indexed_plugin_arguments(&arguments)
             .map(|(index, argument)| {
                 let origin = if index < config_len {
@@ -365,11 +367,19 @@ impl<'py> Collector<'py> {
         Ok(())
     }
 
-    pub(super) fn configure_plugin(
-        &mut self,
-        argument: &str,
-        origin: PluginOrigin,
-    ) -> PyResult<()> {
+    pub(super) fn configure_plugins(&mut self, plugins: PluginInputs) -> PyResult<()> {
+        for (plugin, origin) in plugins.configured.into_iter().chain(
+            plugins
+                .raw
+                .into_iter()
+                .map(|plugin| (plugin, PluginOrigin::Internal)),
+        ) {
+            self.configure_plugin(&plugin, origin)?;
+        }
+        Ok(())
+    }
+
+    fn configure_plugin(&mut self, argument: &str, origin: PluginOrigin) -> PyResult<()> {
         let context = self.context.as_ref().expect("initialized plugin context");
         let manager = context.config.bind(self.py).getattr("pluginmanager")?;
         install_aliases(&manager)?;
@@ -379,13 +389,28 @@ impl<'py> Collector<'py> {
                 each_spelling(name, |spelling| {
                     manager.call_method1("unblock", (spelling,)).map(drop)
                 })?;
-                self.load_plugin(name, origin)
+                self.load_plugin_from(name, PluginSource::Explicit(origin))
             }
         }
     }
 
-    pub(super) fn load_plugin(&mut self, requested: &str, origin: PluginOrigin) -> PyResult<()> {
-        self.load_plugin_from(requested, PluginSource::Explicit(origin))
+    fn load_plugin(&mut self, requested: &str) -> PyResult<()> {
+        self.load_plugin_from(requested, PluginSource::Explicit(PluginOrigin::Internal))
+    }
+
+    pub(super) fn load_declared_plugins(&mut self, module: &Bound<'py, PyAny>) -> PyResult<()> {
+        let Some(plugins) = metadata(module, "pytest_plugins")? else {
+            return Ok(());
+        };
+        let names = if let Ok(name) = plugins.extract::<String>() {
+            vec![name]
+        } else {
+            plugins.extract::<Vec<String>>()?
+        };
+        for name in names {
+            self.load_plugin_from(&name, PluginSource::Explicit(PluginOrigin::Declaration))?;
+        }
+        Ok(())
     }
 
     fn load_plugin_from(&mut self, requested: &str, source: PluginSource) -> PyResult<()> {
@@ -562,9 +587,9 @@ impl<'py> Collector<'py> {
             let module = entry.bind(self.py).getattr("module")?.extract::<String>()?;
             self.py
                 .import("vfy.independent.imports")?
-                .call_method1("register_assert_rewrite", (module,))?;
+                .call_method1("register_assert_rewrite", (module.as_str(),))?;
             let plugin = entry.bind(self.py).call_method0("load").map_err(|error| {
-                import_errors::for_entry(error, self.py, name, &entry, &distribution, origin)
+                import_errors::for_entry(error, name, &module, distribution.bind(self.py), origin)
             })?;
             (plugin, Some(distribution))
         } else {
@@ -598,7 +623,10 @@ impl<'py> Collector<'py> {
             && !specifications.is_empty()
         {
             for name in specifications.split(',') {
-                self.load_plugin(name, PluginOrigin::EnvironmentPlugins)?;
+                self.load_plugin_from(
+                    name,
+                    PluginSource::Explicit(PluginOrigin::EnvironmentPlugins),
+                )?;
             }
         }
         Ok(())
@@ -674,7 +702,7 @@ impl<'py> Collector<'py> {
             {
                 continue;
             }
-            self.load_plugin(replacement.module, PluginOrigin::Internal)?;
+            self.load_plugin(replacement.module)?;
             for alias in replacement.aliases {
                 let modules = self.py.import("sys")?.getattr("modules")?;
                 if !modules.contains(*alias)?
@@ -716,7 +744,7 @@ impl<'py> Collector<'py> {
         // adapter identify its owned child. Installed entry points retain their
         // real activation order; an explicit loaded or blocked coverage provider
         // keeps its user-directed priority through the ordinary loader.
-        self.load_plugin(COVERAGE_PLUGIN, PluginOrigin::Internal)
+        self.load_plugin(COVERAGE_PLUGIN)
     }
 }
 

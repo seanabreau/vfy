@@ -31,11 +31,13 @@ pytest-testmon options from vfy's invocation; they do not configure vfy's
 pytest command if that workflow still uses pytest-testmon. A clean Git commit
 and a passing `vfy test --all` create vfy's selection baseline.
 
-If native startup reports that pytest-sugar requires `_pytest.main`, pass
-`-p no:sugar` to run the suite without the reporter. Remove any explicit
-pytest-sugar load and reporter options such as `--force-sugar`. For active
-reporting, use pytest with a pytest-sugar version compatible with your pytest
-version.
+If the native engine reports that a plug-in imports a private pytest module,
+the diagnostic names the plug-in and its load source. Remove any explicit plug-in
+load and options for that plug-in, then use the suggested `-p no:` flag.
+
+For example, if pytest-sugar requires `_pytest.main`, add `-p no:sugar` to run
+without the reporter. Remove any explicit pytest-sugar load and reporter options
+such as `--force-sugar`. To use the reporter, run the suite with pytest.
 
 An omitted plug-in can leave a requested fixture undefined, even when the
 package is installed. Native `vfy diagnostics --engine=pytest-native --collect` names
