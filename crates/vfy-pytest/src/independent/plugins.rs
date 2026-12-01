@@ -540,11 +540,9 @@ impl<'py> Collector<'py> {
                     } if requested == name => Some((name.to_owned(), entry, distribution)),
                     PluginSource::Explicit(_)
                     | PluginSource::Replacement
-                    | PluginSource::Autoload { .. } => {
-                        entrypoints(self.py)?
-                            .into_iter()
-                            .find(|(entry_name, _, _)| entry_name == name)
-                    }
+                    | PluginSource::Autoload { .. } => entrypoints(self.py)?
+                        .into_iter()
+                        .find(|(entry_name, _, _)| entry_name == name),
                 }
             };
         let (plugin, distribution) = if owned_reporting {
@@ -610,16 +608,13 @@ impl<'py> Collector<'py> {
                     .import("vfy.independent.imports")?
                     .call_method1("register_assert_rewrite", (import_name,))?;
             }
-            let plugin = self
-                .py
-                .import(import_name)
-                .map_err(|error| {
-                    if replacement || owned_plugin {
-                        error
-                    } else {
-                        import_errors::for_module(error, self.py, import_name, origin)
-                    }
-                })?;
+            let plugin = self.py.import(import_name).map_err(|error| {
+                if replacement || owned_plugin {
+                    error
+                } else {
+                    import_errors::for_module(error, self.py, import_name, origin)
+                }
+            })?;
             (plugin.into_any(), None)
         };
         Ok((plugin, distribution))

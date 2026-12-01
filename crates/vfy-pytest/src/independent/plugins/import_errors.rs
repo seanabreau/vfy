@@ -34,9 +34,14 @@ pub(super) fn for_module(
             if entry.bind(py).getattr("module")?.extract::<String>()? != module {
                 continue;
             }
-            if let Some(diagnostic) =
-                diagnostic(&error, &missing, &name, module, distribution.bind(py), origin)?
-            {
+            if let Some(diagnostic) = diagnostic(
+                &error,
+                &missing,
+                &name,
+                module,
+                distribution.bind(py),
+                origin,
+            )? {
                 return Ok(Some(diagnostic));
             }
         }
