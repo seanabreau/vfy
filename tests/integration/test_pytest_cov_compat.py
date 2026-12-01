@@ -403,6 +403,51 @@ def test_pytest_no_cover_fixture_disables_the_call_phase(tmp_path: Path) -> None
     assert read_lines(tmp_path / ".coverage", product) == [1]
 
 
+@pytest.mark.parametrize("distribution", ["serial", "xdist"])
+def test_disabled_coverage_matches_pytest_marker_access(tmp_path: Path, distribution: str) -> None:
+    for runner in ("stock", "vfy"):
+        project = VfyProject(tmp_path / runner)
+        project.write(
+            "conftest.py",
+            "from pathlib import Path\n"
+            "import pytest\n\n"
+            "@pytest.fixture(autouse=True)\n"
+            "def observe_markers(request, monkeypatch):\n"
+            "    original = request.node.get_closest_marker\n"
+            "    def get_closest_marker(name, default=None):\n"
+            "        if name == 'no_cover':\n"
+            "            Path('no-cover-access').touch()\n"
+            "        return original(name, default)\n"
+            "    monkeypatch.setattr(request.node, 'get_closest_marker', get_closest_marker)\n",
+        )
+        for name in ("first", "second"):
+            project.write(
+                f"test_{name}.py",
+                "import os\n"
+                "from pathlib import Path\n\n"
+                "def test_case():\n"
+                "    if worker := os.getenv('PYTEST_XDIST_WORKER'):\n"
+                "        Path(f'worker-{worker}').touch()\n",
+            )
+        arguments = ["-q"]
+        if distribution == "xdist":
+            arguments.extend(["--numprocesses=2", "--dist=loadfile"])
+        if runner == "stock":
+            if distribution == "xdist":
+                arguments.extend(["-p", "xdist"])
+            result = project.run_python("-m", "pytest", *arguments)
+        else:
+            result = project.run_vfy("test", "--engine=pytest", "--all", "--no-cov", *arguments)
+        result.expect(0)
+        assert "2 passed" in result.stdout, result.stdout + result.stderr
+        if distribution == "xdist":
+            assert {path.name for path in project.root.glob("worker-*")} == {
+                "worker-gw0",
+                "worker-gw1",
+            }
+        assert not (project.root / "no-cover-access").exists()
+
+
 @pytest.mark.parametrize("activation", ["pytest", "coverage-run"])
 def test_pytest_measures_custom_items_like_pytest_cov(tmp_path: Path, activation: str) -> None:
     project = VfyProject(tmp_path)
