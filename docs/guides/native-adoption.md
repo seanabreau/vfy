@@ -127,9 +127,11 @@ features.
 
 ### Use pytest-xdist
 
-Installed xdist loads when its options are requested. Explicit loads through
-`-p xdist.plugin`, `PYTEST_PLUGINS`, or a root `conftest.py` also work. Use
-`--numprocesses` for xdist workers; `-n` controls native workers. See
+Installed xdist loads when its options are requested. Automatic loading registers
+its distribution for pytest's `required_plugins` check. Use `-p xdist` to load
+the entry point explicitly, including for a serial run. Explicit module loads
+through `-p xdist.plugin`, `PYTEST_PLUGINS`, or a root `conftest.py` also work.
+Use `--numprocesses` for xdist workers. The `-n` flag controls native workers. See
 [distributed execution](run-tests.md#use-xdist-for-distributed-runs)
 and [coverage across processes](collection.md#collect-workers-and-subprocesses).
 

@@ -408,6 +408,37 @@ def test_native_xdist_loads_options_from_pytest_sources(tmp_path: Path, source: 
         }
 
 
+def test_native_xdist_automatic_load_satisfies_required_plugins(tmp_path: Path) -> None:
+    for route in ("stock", "native"):
+        project = VfyProject(tmp_path / route)
+        project.write("pytest.ini", "[pytest]\nrequired_plugins = pytest-xdist\n")
+        project.write(
+            "test_workers.py",
+            """\
+from pathlib import Path
+
+import pytest
+
+
+@pytest.mark.parametrize('group', [0, 1])
+def test_worker(worker_id, group):
+    Path(worker_id + '.worker').touch()
+""",
+        )
+        options = ("--numprocesses=2", "--dist=loadgroup", "-v")
+        result = (
+            project.run_pytest("-p", "xdist", *options, load_xdist=False)
+            if route == "stock"
+            else project.run_vfy("test", "--engine=pytest-native", "--no-cov", *options)
+        )
+        result.expect(0)
+        assert "LoadGroupScheduling" in result.stdout
+        assert {marker.name for marker in project.root.glob("*.worker")} == {
+            "gw0.worker",
+            "gw1.worker",
+        }
+
+
 def test_native_xdist_disabled_uses_serial_fixtures(tmp_path: Path) -> None:
     for route in ("upstream", "native"):
         project = VfyProject(tmp_path / route)
