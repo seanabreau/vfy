@@ -597,6 +597,20 @@ def _same_cases(stock: list[Any], vfy: list[Any], *, parallel: bool) -> bool:
     )
 
 
+def _same_outcomes(stock: dict[str, Any], vfy: dict[str, Any], *, parallel: bool) -> bool:
+    stock_counts = stock["counts"]
+    vfy_counts = vfy["counts"]
+    if parallel and "deselected" not in stock_counts:
+        # The xdist controller can omit worker deselections from its terminal
+        # summary. The verified paired JUnit inventories cover executed cases.
+        vfy_counts = {key: value for key, value in vfy_counts.items() if key != "deselected"}
+    return (
+        stock["exit"] == vfy["exit"]
+        and stock_counts == vfy_counts
+        and _same_cases(stock["cases"], vfy["cases"], parallel=parallel)
+    )
+
+
 def _parallel_evidence(entry: Entry, stock: dict[str, Any], vfy: dict[str, Any]) -> bool:
     workers = _parallel_workers(entry)
     if workers is None:
@@ -938,9 +952,7 @@ def report(output: Path, pytest_results: Path | None = None) -> bool:
             except ValueError:
                 parallel = False
                 compatible = False
-            same = all(stock[key] == vfy[key] for key in ("exit", "counts")) and _same_cases(
-                stock["cases"], vfy["cases"], parallel=parallel
-            )
+            same = _same_outcomes(stock, vfy, parallel=parallel)
             if not compatible:
                 verdict = "incompatible provenance"
             elif stock["exit"] != 0:

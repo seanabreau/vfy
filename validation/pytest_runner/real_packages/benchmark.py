@@ -188,9 +188,7 @@ def _require_stock_match(
     name: str, route: str, stock: dict[str, Any], outcome: dict[str, Any], entry: dict[str, Any]
 ) -> None:
     parallel = corpus._parallel_evidence(entry, stock, outcome)
-    if any(outcome[key] != stock[key] for key in ("exit", "counts")) or not corpus._same_cases(
-        stock["cases"], outcome["cases"], parallel=parallel
-    ):
+    if not corpus._same_outcomes(stock, outcome, parallel=parallel):
         raise ValueError(f"{name} {route}: JUnit outcomes or counts differ from pytest")
     provenance = outcome["provenance"]
     reference = stock["provenance"]

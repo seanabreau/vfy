@@ -214,9 +214,15 @@ def test_parallel_recipe_requires_workers_and_compares_case_multiplicity(
     }
     result["vfy"]["cases"].reverse()
     log = recorded_pair / "example.pytest.log"
-    log.write_text("bringing up nodes...\n" + log.read_text())
+    stock_log = "bringing up nodes...\n" + log.read_text()
+    log.write_text(stock_log)
+    native_log = recorded_pair / "example.vfy.log"
+    native_log.write_text(native_log.read_text().replace("2 passed", "2 passed, 3 deselected"))
     path.write_text(json.dumps(result))
     assert corpus.report(recorded_pair)
+    log.write_text(stock_log.replace("2 passed", "2 passed, 4 deselected"))
+    assert not corpus.report(recorded_pair)
+    log.write_text(stock_log)
     monkeypatch.setattr(corpus, "manifest", dict)
     assert not corpus.report(recorded_pair)
     monkeypatch.setattr(corpus, "manifest", lambda: {"example": entry})
