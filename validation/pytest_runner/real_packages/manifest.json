@@ -23,9 +23,11 @@
    "requirements/test.in"
   ],
   "python": "3.13",
-  "notes": "Initializes the llhttp git submodule required by the build. Uses upstream test.in rather than its compiled lock, whose pytest 9.2 pin conflicts with the corpus pytest 9.1.1. Stock and vfy parity has not yet been verified for this recipe.",
+  "notes": "Initializes the llhttp submodule and uses the upstream Makefile to generate C files required by the accelerated build. Uses upstream test.in rather than its compiled lock, whose pytest 9.2 pin conflicts with the corpus pytest 9.1.1. Stock and vfy parity has not yet been verified for this recipe.",
   "pre": [
-   "git submodule update --init"
+   "git submodule update --init",
+   "uv pip install --python .venv/bin/python -r requirements/cython.in -c requirements/cython.txt",
+   "PATH=\".venv/bin:$PATH\" make cythonize-nodeps"
   ]
  },
  {
