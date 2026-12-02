@@ -778,19 +778,16 @@ fn execution_result(
     infrastructure_failed: bool,
 ) -> PyResult<vfy_core::selection::TestRun> {
     let independent = owner.record.engine == "vfy-independent-v1";
-    let reports = owner
-        .record
-        .cases
-        .iter()
-        .flat_map(|case| {
-            let events = case.report_events();
-            let use_events = independent && !case.subtests().is_empty() && !events.is_empty();
-            let count = if use_events {
-                events.len()
-            } else {
-                case.phases.len()
-            };
-            (0..count).filter_map(move |index| {
+    let reports = owner.record.cases.iter().map(|case| {
+        let events = case.report_events();
+        let use_events = independent && !case.subtests().is_empty() && !events.is_empty();
+        let count = if use_events {
+            events.len()
+        } else {
+            case.phases.len()
+        };
+        let phases = (0..count)
+            .filter_map(move |index| {
                 match use_events
                     .then(|| events.get(index))
                     .flatten()
@@ -799,7 +796,6 @@ fn execution_result(
                     CaseReportEvent::Phase(index) => {
                         let phase = &case.phases[index];
                         Some((
-                            case.nodeid.as_str(),
                             phase.phase,
                             case.report_phase_outcome(phase),
                             phase.duration_ms,
@@ -809,7 +805,6 @@ fn execution_result(
                         let subtest = &case.subtests()[index];
                         subtest.report.as_ref().map(|report| {
                             (
-                                case.nodeid.as_str(),
                                 // Builtin subtest reports use call even during fixture teardown.
                                 ExecutionPhase::Call,
                                 subtest.outcome,
@@ -819,16 +814,17 @@ fn execution_result(
                     }
                 }
             })
-        })
-        .map(|(nodeid, phase, outcome, duration_ms)| {
-            let phase = match phase {
-                ExecutionPhase::Setup => FailedPhase::Setup,
-                ExecutionPhase::Call => FailedPhase::Call,
-                ExecutionPhase::Teardown => FailedPhase::Teardown,
-            };
-            (nodeid, phase, outcome.report_outcome(), duration_ms)
-        });
-    let mut run = vfy_core::selection::normalize_test_phases(reports, infrastructure_failed)
+            .map(|(phase, outcome, duration_ms)| {
+                let phase = match phase {
+                    ExecutionPhase::Setup => FailedPhase::Setup,
+                    ExecutionPhase::Call => FailedPhase::Call,
+                    ExecutionPhase::Teardown => FailedPhase::Teardown,
+                };
+                (phase, outcome.report_outcome(), duration_ms)
+            });
+        (case.nodeid.as_str(), phases)
+    });
+    let mut run = vfy_core::selection::normalize_test_phase_groups(reports, infrastructure_failed)
         .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
     if independent {
         run.infrastructure_failed |= run.tests.len() != owner.record.collected;

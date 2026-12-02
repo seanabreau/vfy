@@ -13,6 +13,63 @@ from tests.support.platforms import requires_native_pytest
 pytestmark = requires_native_pytest
 
 
+def test_native_controller_history_matches_duplicate_phase_evidence(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "conftest.py",
+        """import pytest
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_logreport(report):
+    report.duration = {'setup': 0.001, 'call': 0.002, 'teardown': 0.004}[report.when]
+
+@pytest.fixture
+def bad_teardown():
+    yield
+    raise RuntimeError('teardown failed')
+""",
+    )
+    project.write(
+        "test_cases.py",
+        "def test_failure(bad_teardown):\n    assert False, 'call failed'\n",
+    )
+    evidence_path = tmp_path / "reference.json"
+    reference = project.run_python(
+        "-m",
+        "pytest",
+        "-p",
+        "vfy.pytest_plugin",
+        "-q",
+        "--keep-duplicates",
+        "test_cases.py",
+        "test_cases.py",
+        env={"VFY_TEST_RESULTS": str(evidence_path)},
+    )
+    reference.expect(1)
+    expected = json.loads(evidence_path.read_text())["tests"][0]
+
+    actual = project.run_vfy(
+        "test",
+        "--engine=native",
+        "--no-cov",
+        "--history=history.json",
+        "-q",
+        "--keep-duplicates",
+        "test_cases.py",
+        "test_cases.py",
+    )
+    actual.expect(1)
+    entry = json.loads((tmp_path / "history.json").read_text())["tests"][expected["nodeid"]]
+    observation = entry["observations"][-1]
+    assert {
+        "nodeid": expected["nodeid"],
+        "outcome": observation["outcome"],
+        "failed_phase": observation["failed_phase"],
+        "duration_ms": observation["duration_ms"],
+        "call_duration_ms": entry["duration_ms"],
+    } == expected
+
+
 @pytest.mark.skipif(int(pytest.version_tuple[0]) < 9, reason="pytest 9 provides subtests")
 def test_duplicate_nodeids_and_subtests_produce_same_result_evidence(tmp_path: Path) -> None:
     evidence = []

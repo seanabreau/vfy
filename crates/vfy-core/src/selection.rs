@@ -38,8 +38,8 @@ pub use plan::{
 };
 pub use results::{
     FailedPhase, RecordedTestRun, TestAttempt, TestOutcome, TestReport, TestReportAccumulator,
-    TestRun, normalize_test_phases, normalize_test_results, read_test_run,
-    record_test_execution_artifact, record_test_run, record_test_run_artifact,
+    TestRun, normalize_test_phase_groups, normalize_test_phases, normalize_test_results,
+    read_test_run, record_test_execution_artifact, record_test_run, record_test_run_artifact,
     write_compact_test_run_result, write_test_phases, write_test_reports, write_test_run_result,
 };
 pub use scope::DiffHunk;
