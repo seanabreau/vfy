@@ -202,6 +202,9 @@ impl ParallelSupervisor<'_> {
             if index == 0 {
                 deselected_nodeids = std::mem::take(&mut record.deselected_nodeids);
                 collect_only_counts = document.collect_only_counts;
+            } else if let Some(observations) = record.observations.as_mut() {
+                // Worker zero owns the ordered manifest, including repeated node IDs.
+                observations.case_markers.clear();
             }
             for report in &record.collection_reports {
                 if let Some(index) = report_indices.get(&report.nodeid) {
