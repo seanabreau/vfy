@@ -30,6 +30,7 @@ from validation.pytest_runner.real_packages import corpus  # noqa: E402
 
 ROUTES = ("pytest", "vfy-full", "vfy-bare")
 _BENCHMARK_TABLE = re.compile(r"\bbenchmark[^\n]*?:\s*[1-9]\d*\s+tests\b")
+_COVERAGE_REPORT = re.compile(r"^[-=_ ]*coverage: platform\b", re.IGNORECASE | re.MULTILINE)
 
 
 def _observer_arguments(arguments: list[str]) -> bool:
@@ -134,6 +135,10 @@ def _check_addopts(
 
 def _benchmark_table(text: str) -> bool:
     return _BENCHMARK_TABLE.search(corpus._ANSI_STYLE.sub("", text)) is not None
+
+
+def _coverage_report(text: str) -> bool:
+    return _COVERAGE_REPORT.search(corpus._ANSI_STYLE.sub("", text)) is not None
 
 
 def _check_benchmark_options(
@@ -246,6 +251,9 @@ def _route_gate(
             raise ValueError(f"{name} {route}: corpus artifact differs from requested wheel")
         directory = (bare or full) if route == "vfy-bare" else full
         report_route = "pytest" if route == "pytest" else "vfy"
+        transcript = (directory / f"{name}.{report_route}.log").read_text(encoding="utf-8")
+        if _coverage_report(transcript):
+            raise ValueError(f"{name} {route}: coverage was measured during corpus preflight")
         expected_suffix = [f"--junitxml={(directory / f'{name}.{report_route}.xml').resolve()}"]
         if route != "pytest":
             expected_suffix.append(
@@ -510,7 +518,8 @@ def _sample(
     elapsed_ms = (time.perf_counter_ns() - started) / 1_000_000
     (destination / "stdout.txt").write_text(completed.stdout, encoding="utf-8")
     (destination / "stderr.txt").write_text(completed.stderr, encoding="utf-8")
-    counts = corpus.summary(completed.stdout + completed.stderr)
+    transcript = completed.stdout + completed.stderr
+    counts = corpus.summary(transcript)
     row = {
         "phase": phase,
         "index": index,
@@ -520,9 +529,9 @@ def _sample(
         "counts": counts,
     }
     (destination / "result.json").write_text(json.dumps(row, indent=2) + "\n")
-    if settings.get("benchmark_table_guard") and _benchmark_table(
-        completed.stdout + completed.stderr
-    ):
+    if _coverage_report(transcript):
+        raise ValueError(f"{name} {route}: sample measured coverage; see {destination}")
+    if settings.get("benchmark_table_guard") and _benchmark_table(transcript):
         raise ValueError(f"{name} {route}: sample measured benchmarks; see {destination}")
     if completed.returncode != 0 or counts != expected_counts:
         raise ValueError(
