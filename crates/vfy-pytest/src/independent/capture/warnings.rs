@@ -38,12 +38,11 @@ impl NativeWarningRecorder {
         Self { records, terminal }
     }
 
-    pub(in crate::independent) fn record_count(&self) -> usize {
-        self.records.borrow().len()
-    }
-
-    pub(in crate::independent) fn snapshot(&self) -> Vec<WarningRecord> {
-        self.records.borrow().clone()
+    pub(in crate::independent) fn with_records<T>(
+        &self,
+        read: impl FnOnce(&[WarningRecord]) -> T,
+    ) -> T {
+        read(&self.records.borrow())
     }
 }
 
@@ -59,12 +58,11 @@ impl NativeWarningRecorder {
         let record = super::warning_record(py, warning_message, nodeid)?;
         if let Some(terminal) = &self.terminal
             && let Some(history) = terminal.history.bind(py).upgrade()
-            && let Some(reporter) = terminal.reporter.bind(py).upgrade()
         {
             self.records.borrow_mut().push(record.clone());
-            terminal::record_warning(
+            terminal::record_local_warning(
                 &history.cast_into::<NativeSessionReports>()?,
-                &reporter,
+                terminal.reporter.bind(py).upgrade().as_ref(),
                 &record,
             )?;
         } else {

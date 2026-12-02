@@ -1,4 +1,4 @@
-//! Render the serial reporter's warning rows against its current public state.
+//! Render the reporter's warning rows against its current public state.
 
 use super::{collapsed_warning_locations, warning_footer, warning_header, write_warning_group};
 use crate::independent::reporting::{NativeSessionReports, terminal};

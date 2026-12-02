@@ -953,6 +953,7 @@ impl Context {
         let previous = self.terminal_summary.borrow_mut().replace(reference);
         drop(previous);
         if matches!(origin, terminal::session::SummaryOrigin::WorkerMerge { .. }) {
+            terminal::session::publish_completed_worker_warnings(&history, &reporter)?;
             history.call_method1("terminal_project_result", (result, reporter))?;
         }
         Ok(())

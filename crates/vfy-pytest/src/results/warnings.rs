@@ -57,14 +57,26 @@ impl NativeRunResult {
         after: &[WarningRecord],
     ) -> Vec<WarningRecord> {
         let mut records = before.to_vec();
-        records.extend(merge_session_warnings(
-            &self.worker_collection_warnings,
-            before,
-        ));
-        records.extend_from_slice(&self.record.warnings);
-        records.extend(merge_session_warnings(&self.worker_finish_warnings, after));
+        records.extend(self.worker_execution_warnings(before));
+        records.extend(self.worker_finish_warnings(after));
         records.extend_from_slice(after);
         records
+    }
+
+    pub(crate) fn worker_execution_warnings(
+        &self,
+        controller: &[WarningRecord],
+    ) -> Vec<WarningRecord> {
+        let mut records = merge_session_warnings(&self.worker_collection_warnings, controller);
+        records.extend_from_slice(&self.record.warnings);
+        records
+    }
+
+    pub(crate) fn worker_finish_warnings(
+        &self,
+        controller: &[WarningRecord],
+    ) -> Vec<WarningRecord> {
+        merge_session_warnings(&self.worker_finish_warnings, controller)
     }
 }
 

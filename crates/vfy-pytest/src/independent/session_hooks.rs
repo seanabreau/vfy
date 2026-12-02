@@ -304,13 +304,13 @@ fn dispatch_terminal_summary(
     {
         reporter.getattr("_tw")?.call_method1("line", ("",))?;
     }
-    if matches!(exitstatus, 0 | 1 | 2 | 4 | 5 | 6)
+    let show_summary = matches!(exitstatus, 0 | 1 | 2 | 4 | 5 | 6)
         && !config
             .bind(py)
             .call_method1("getoption", ("no_summary", false))?
-            .is_truthy()?
-    {
-        super::reporting::terminal::session::begin_summary(&reporter)?;
+            .is_truthy()?;
+    super::reporting::terminal::session::prepare_summary(&reporter)?;
+    if show_summary {
         let kwargs = PyDict::new(py);
         kwargs.set_item("config", config)?;
         kwargs.set_item("terminalreporter", &reporter)?;

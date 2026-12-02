@@ -7,7 +7,6 @@ use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyString};
 use pyo3::{PyTraverseError, PyVisit};
-use std::collections::BTreeMap;
 use vfy_core::test_execution::WarningRecord;
 
 mod live_warnings;
@@ -16,6 +15,18 @@ mod live_warnings;
 pub(in crate::independent) enum SummaryOrigin {
     Serial,
     WorkerMerge { warning_split: usize },
+}
+
+#[derive(Clone, Copy)]
+enum WorkerWarningPhase {
+    Execution,
+    Finish,
+}
+
+struct ControllerWarnings<'a> {
+    before: &'a [WarningRecord],
+    finish: &'a [WarningRecord],
+    terminal: &'a [WarningRecord],
 }
 
 enum Binding {
@@ -76,6 +87,19 @@ impl SummarySession {
         warnings: &[WarningRecord],
         split: usize,
     ) -> PyResult<Vec<WarningRecord>> {
+        let controller = self.warning_phases(warnings, split)?;
+        let mut records = result.merged_worker_warnings(controller.before, controller.finish);
+        // Controller terminal hooks run after the workers' completed session projection.
+        // Their warnings are new occurrences even when the worker emitted the same row.
+        records.extend_from_slice(controller.terminal);
+        Ok(records)
+    }
+
+    fn warning_phases<'a>(
+        &self,
+        warnings: &'a [WarningRecord],
+        split: usize,
+    ) -> PyResult<ControllerWarnings<'a>> {
         let (before, after) = warnings.split_at_checked(split).ok_or_else(|| {
             PyRuntimeError::new_err("terminal warning history was reset during session finish")
         })?;
@@ -86,11 +110,11 @@ impl SummarySession {
         let (finish, terminal) = after.split_at_checked(finish_len).ok_or_else(|| {
             PyRuntimeError::new_err("terminal warning history was reset during summary")
         })?;
-        let mut records = result.merged_worker_warnings(before, finish);
-        // Controller terminal hooks run after the workers' completed session projection.
-        // Their warnings are new occurrences even when the worker emitted the same row.
-        records.extend_from_slice(terminal);
-        Ok(records)
+        Ok(ControllerWarnings {
+            before,
+            finish,
+            terminal,
+        })
     }
 
     pub(in crate::independent::reporting) fn bind(
@@ -167,16 +191,57 @@ fn result(reporter: &Bound<'_, PyAny>) -> PyResult<Option<Py<NativeRunResult>>> 
     Ok(history(reporter)?.borrow().summary.result(reporter.py()))
 }
 
-pub(in crate::independent) fn begin_summary(reporter: &Bound<'_, PyAny>) -> PyResult<()> {
-    let history = history(reporter)?;
-    let mut owner = history.borrow_mut();
-    let recorder = owner
-        .summary
-        .warnings
-        .as_ref()
-        .ok_or_else(|| PyRuntimeError::new_err("terminal warning recorder is not attached"))?;
-    let start = recorder.borrow(reporter.py()).record_count();
-    owner.summary.terminal_warning_start = Some(start);
+pub(in crate::independent::reporting) fn publish_completed_worker_warnings(
+    history: &Bound<'_, NativeSessionReports>,
+    reporter: &Bound<'_, PyAny>,
+) -> PyResult<()> {
+    publish_worker_warnings(history, reporter, WorkerWarningPhase::Execution)
+}
+
+pub(in crate::independent) fn prepare_summary(reporter: &Bound<'_, PyAny>) -> PyResult<()> {
+    publish_worker_warnings(&history(reporter)?, reporter, WorkerWarningPhase::Finish)
+}
+
+fn publish_worker_warnings(
+    history: &Bound<'_, NativeSessionReports>,
+    reporter: &Bound<'_, PyAny>,
+    phase: WorkerWarningPhase,
+) -> PyResult<()> {
+    let py = history.py();
+    let rows = {
+        let mut owner = history.borrow_mut();
+        let summary = &mut owner.summary;
+        let Binding::Active {
+            result,
+            origin: SummaryOrigin::WorkerMerge { warning_split },
+        } = &summary.binding
+        else {
+            return Ok(());
+        };
+        let recorder = summary
+            .warnings
+            .as_ref()
+            .ok_or_else(|| PyRuntimeError::new_err("terminal warning recorder is not attached"))?;
+        let (rows, count) = recorder.borrow(py).with_records(|warnings| {
+            let controller = summary.warning_phases(warnings, *warning_split)?;
+            let result = result.borrow(py);
+            let rows = match phase {
+                WorkerWarningPhase::Execution => {
+                    result.worker_execution_warnings(controller.before)
+                }
+                WorkerWarningPhase::Finish => result.worker_finish_warnings(controller.finish),
+            };
+            Ok::<_, PyErr>((rows, warnings.len()))
+        })?;
+        if let WorkerWarningPhase::Finish = phase {
+            summary.terminal_warning_start = Some(count);
+        }
+        rows
+    };
+    // Plug-in callbacks may inspect or change stats during publication.
+    for row in rows {
+        super::record_worker_warning(history, reporter, &row)?;
+    }
     Ok(())
 }
 
@@ -186,33 +251,6 @@ pub(in crate::independent) fn has_result(reporter: &Bound<'_, PyAny>) -> PyResul
 
 pub(in crate::independent) fn has_parallel_progress(reporter: &Bound<'_, PyAny>) -> PyResult<bool> {
     Ok(history(reporter)?.borrow().terminal.parallel_progress())
-}
-
-fn warnings(reporter: &Bound<'_, PyAny>) -> PyResult<Vec<WarningRecord>> {
-    let py = reporter.py();
-    let history = history(reporter)?;
-    let (result, origin, warnings) = {
-        let history = history.borrow();
-        let summary = &history.summary;
-        let Binding::Active { result, origin } = &summary.binding else {
-            return Ok(Vec::new());
-        };
-        let warnings = summary
-            .warnings
-            .as_ref()
-            .ok_or_else(|| PyRuntimeError::new_err("terminal warning recorder is not attached"))?;
-        (result.clone_ref(py), *origin, warnings.clone_ref(py))
-    };
-    let warnings = warnings.borrow(py).snapshot();
-    match origin {
-        SummaryOrigin::Serial => Ok(result.borrow(py).merged_worker_warnings(&warnings, &[])),
-        SummaryOrigin::WorkerMerge { warning_split } => {
-            history
-                .borrow()
-                .summary
-                .project_warnings(&result.borrow(py), &warnings, warning_split)
-        }
-    }
 }
 
 fn refresh(reporter: &Bound<'_, PyAny>) -> PyResult<Option<Py<NativeRunResult>>> {
@@ -309,50 +347,7 @@ fn warning_summary(reporter: &Bound<'_, PyAny>) -> PyResult<()> {
     {
         return Ok(());
     }
-    let history = history(reporter)?;
-    if matches!(
-        history.borrow().summary.binding,
-        Binding::Active {
-            origin: SummaryOrigin::Serial,
-            ..
-        }
-    ) {
-        return live_warnings::show(reporter, &history);
-    }
-    let records = warnings(reporter)?;
-    if records.is_empty() {
-        return Ok(());
-    }
-    let (start, final_pass) = {
-        let mut owner = history.borrow_mut();
-        let previous = owner.summary.warning_cursor.replace(records.len());
-        (previous.unwrap_or(0), previous.is_some())
-    };
-    let remaining = records.get(start..).ok_or_else(|| {
-        PyRuntimeError::new_err("terminal warning history was reset during summary")
-    })?;
-    if remaining.is_empty() {
-        return Ok(());
-    }
-    let mut groups: Vec<(&str, Vec<&WarningRecord>)> = Vec::new();
-    let mut indexes = BTreeMap::new();
-    for record in remaining {
-        let next = groups.len();
-        let index = *indexes.entry(record.message.as_str()).or_insert(next);
-        if index == groups.len() {
-            groups.push((&record.message, Vec::new()));
-        }
-        groups[index].1.push(record);
-    }
-    let writer = warning_header(reporter, final_pass)?;
-    for (message, records) in groups {
-        write_warning_group(
-            &writer,
-            PyString::new(reporter.py(), message).as_any(),
-            &warning_locations(reporter, &records)?,
-        )?;
-    }
-    warning_footer(&writer)
+    live_warnings::show(reporter, &history(reporter)?)
 }
 
 fn warning_header<'py>(
@@ -403,24 +398,6 @@ fn warning_footer(writer: &Bound<'_, PyAny>) -> PyResult<()> {
     Ok(())
 }
 
-fn warning_locations(reporter: &Bound<'_, PyAny>, records: &[&WarningRecord]) -> PyResult<String> {
-    let mut locations = Vec::new();
-    for record in records {
-        if record.nodeid.is_empty() {
-            let invocation_dir = reporter.getattr("config")?.getattr("_invocation_dir")?;
-            let path = reporter
-                .py()
-                .import("os.path")?
-                .call_method1("relpath", (&record.filename, invocation_dir))?
-                .extract::<String>()?;
-            locations.push(format!("{path}:{}", record.lineno));
-        } else {
-            locations.push(record.nodeid.clone());
-        }
-    }
-    Ok(collapsed_warning_locations(locations))
-}
-
 fn collapsed_warning_locations(locations: Vec<String>) -> String {
     if locations.len() < 10 {
         return locations.join("\n");
@@ -447,10 +424,8 @@ fn collapsed_warning_locations(locations: Vec<String>) -> String {
 }
 
 pub(in crate::independent) fn totals(reporter: &Bound<'_, PyAny>) -> PyResult<()> {
-    let history = history(reporter)?;
-    let (result, origin) = match &history.borrow().summary.binding {
-        Binding::Active { result, origin } => (result.clone_ref(reporter.py()), *origin),
-        Binding::Unbound | Binding::Closed => return Ok(()),
+    let Some(result) = result(reporter)? else {
+        return Ok(());
     };
     if reporter
         .getattr("config")?
@@ -465,12 +440,9 @@ pub(in crate::independent) fn totals(reporter: &Bound<'_, PyAny>) -> PyResult<()
         )?;
         return Ok(());
     }
-    let warning_count = match origin {
-        SummaryOrigin::Serial => reporter
-            .call_method1("_get_reports_to_display", ("warnings",))?
-            .len()?,
-        SummaryOrigin::WorkerMerge { .. } => warnings(reporter)?.len(),
-    };
+    let warning_count = reporter
+        .call_method1("_get_reports_to_display", ("warnings",))?
+        .len()?;
     let options = PyDict::new(reporter.py());
     options.set_item("warning_count", warning_count)?;
     let summary = {

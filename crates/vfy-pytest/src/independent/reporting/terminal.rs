@@ -172,23 +172,61 @@ pub(super) fn append_handle(
     Ok(appended)
 }
 
-/// Publish a local warning while its builtin reporter owns the terminal registration.
-pub(in crate::independent) fn record_warning(
-    history: &Bound<'_, NativeSessionReports>,
-    reporter: &Bound<'_, PyAny>,
-    record: &WarningRecord,
-) -> PyResult<()> {
+fn registered_reporter(history: &Bound<'_, NativeSessionReports>) -> Option<Py<PyAny>> {
     let py = history.py();
     let registry = history
         .borrow()
         .registry
         .as_ref()
         .map(|registry| registry.clone_ref(py));
-    let registered =
-        registry.and_then(|registry| registry.borrow(py).get_plugin(py, "terminalreporter"));
-    if !registered.is_some_and(|registered| registered.bind(py).is(reporter)) {
+    registry.and_then(|registry| registry.borrow(py).get_plugin(py, "terminalreporter"))
+}
+
+pub(in crate::independent) fn record_local_warning(
+    history: &Bound<'_, NativeSessionReports>,
+    original: Option<&Bound<'_, PyAny>>,
+    record: &WarningRecord,
+) -> PyResult<()> {
+    let py = history.py();
+    let Some(registered) = registered_reporter(history) else {
         return Ok(());
+    };
+    let reporter = registered.bind(py);
+    if !original.is_some_and(|original| reporter.is(original)) {
+        // A compatible replacement can reuse the existing terminal state. A
+        // reporter with its own warning hook already receives local warnings.
+        let class = py
+            .import("vfy.independent.terminal")?
+            .getattr("TerminalReporter")?;
+        if !reporter.is_instance(&class)?
+            || !reporter.getattr("_status_index")?.is(history)
+            || reporter.hasattr("pytest_warning_recorded")?
+        {
+            return Ok(());
+        }
     }
+    add_warning(history, reporter, record)
+}
+
+fn record_worker_warning(
+    history: &Bound<'_, NativeSessionReports>,
+    reporter: &Bound<'_, PyAny>,
+    record: &WarningRecord,
+) -> PyResult<()> {
+    if registered_reporter(history)
+        .is_some_and(|registered| registered.bind(history.py()).is(reporter))
+    {
+        add_warning(history, reporter, record)?;
+    }
+    Ok(())
+}
+
+fn add_warning(
+    history: &Bound<'_, NativeSessionReports>,
+    reporter: &Bound<'_, PyAny>,
+    record: &WarningRecord,
+) -> PyResult<()> {
+    let py = history.py();
     let row = py
         .import("vfy.independent.terminal")?
         .getattr("WarningReport")?
