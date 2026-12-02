@@ -521,6 +521,38 @@ def test_preparation_rebuilds_existing_and_failed_environments(
     assert "example==2" in installs[1]
 
 
+def test_preparation_applies_recipe_environment_to_full_and_bare_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, corpus: ModuleType
+) -> None:
+    project = tmp_path / "example"
+    project.mkdir()
+    monkeypatch.setattr(corpus, "SOURCES", tmp_path)
+    monkeypatch.setattr(corpus, "_checkout", lambda _entry: project)
+    calls: list[tuple[object, object, object]] = []
+
+    def run(
+        command: object, cwd: object = None, env: object = None, *_args: object
+    ) -> subprocess.CompletedProcess[str]:
+        calls.append((command, cwd, env))
+        if isinstance(command, list) and command[:2] == ["uv", "venv"]:
+            (project / command[-1]).mkdir(exist_ok=True)
+        return subprocess.CompletedProcess(command, 0, "")
+
+    monkeypatch.setattr(corpus, "_run", run)
+    entry = {
+        "name": "example",
+        "install": ["."],
+        "pre": ["prepare-project"],
+        "env": {"UV_NO_CONFIG": "1"},
+    }
+    assert corpus.prepare(entry, bare=True) == ""
+    assert len(calls) == 7
+    assert all(
+        cwd == project and isinstance(env, dict) and env.get("UV_NO_CONFIG") == "1"
+        for _, cwd, env in calls
+    )
+
+
 def test_preparation_removes_prior_run_state_before_git_versioning(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
