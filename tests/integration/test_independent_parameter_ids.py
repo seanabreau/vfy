@@ -14,6 +14,44 @@ pytestmark = requires_native_pytest
 _SOURCE = isolated_vfy_path()
 
 
+def test_mark_parameter_arguments_accept_keywords(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_parameters.py",
+        """import pytest
+
+@pytest.fixture
+def value(request):
+    return request.param + 1
+
+@pytest.mark.parametrize(argnames='value', argvalues=[1, 2], ids=['one', 'two'])
+def test_direct(value):
+    assert value in (1, 2)
+
+@pytest.mark.parametrize('value', argvalues=[3], indirect=True)
+def test_indirect(value):
+    assert value == 4
+
+@pytest.mark.parametrize(argnames=['value'], argvalues=[('pair',)])
+def test_sequence(value):
+    assert value == 'pair'
+""",
+    )
+    expected = [
+        "test_parameters.py::test_direct[one]",
+        "test_parameters.py::test_direct[two]",
+        "test_parameters.py::test_indirect[3]",
+        "test_parameters.py::test_sequence[pair]",
+    ]
+    for engine in ("stock", "native"):
+        collected = project.run_engine(engine, "--collect-only", "-q")
+        collected.expect(0)
+        assert [line for line in collected.stdout.splitlines() if "::" in line] == expected
+        execution = project.run_engine(engine, "-q")
+        execution.expect(0)
+        assert "4 passed" in execution.stdout
+
+
 def test_class_fixture_dimensions_precede_direct_parameters_and_name_fallbacks(
     tmp_path: Path,
 ) -> None:
