@@ -1,7 +1,7 @@
 //! Native plugin activation over `CPython`'s standard distribution metadata protocol.
 use super::{Collector, metadata};
 use pyo3::prelude::*;
-use pyo3::types::PyString;
+use pyo3::types::{PyDict, PyString};
 
 mod arguments;
 use arguments::{
