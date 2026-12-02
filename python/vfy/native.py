@@ -5,7 +5,7 @@ from __future__ import annotations
 import os as _os
 
 from ._native import (
-    PYTEST_TRIO_VERSION,
+    _PYTEST_TRIO_VERSION as PYTEST_TRIO_VERSION,
     CollectorCore,
     CoverageData,
     NativePytestConfiguration,

@@ -320,21 +320,19 @@ pub(crate) struct LifecycleService {
 
 fn registered_trio<'py>(manager: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyAny>>> {
     let py = manager.py();
-    let module = py
-        .import(intern!(py, "sys"))?
-        .getattr(intern!(py, "modules"))?
-        .call_method1(intern!(py, "get"), ("pytest_trio.plugin",))?;
-    if !module.is_exact_instance_of::<PyModule>() {
-        return Ok(None);
-    }
     let support = py.import(intern!(py, "vfy._pytest.trio_support"))?;
     let names = support.getattr(intern!(py, "PYTEST_TRIO_PLUGIN_NAMES"))?;
     for name in names.try_iter()? {
         let name = name?;
         let plugin = manager.call_method1(intern!(py, "getplugin"), (&name,))?;
-        // Registration validates the distribution; compare its live module
-        // identity again after collection in case registration has changed.
-        if plugin.is(&module) {
+        if plugin.is_exact_instance_of::<PyModule>()
+            && plugin
+                .getattr(intern!(py, "__name__"))?
+                .extract::<String>()?
+                == "pytest_trio.plugin"
+        {
+            // Follow the verified live registration even if project code
+            // removed the module from sys.modules after registration.
             return Ok(Some(plugin));
         }
     }

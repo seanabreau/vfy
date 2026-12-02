@@ -456,6 +456,15 @@ pub(super) fn handle_unhandled_async_call(
     if item
         .call_method1(intern!(py, "get_closest_marker"), ("trio",))?
         .is_none()
+        || !item
+            .call_method1(intern!(py, "get_closest_marker"), ("anyio",))?
+            .is_none()
+        || !item
+            .call_method1(intern!(py, "get_closest_marker"), ("asyncio",))?
+            .is_none()
+        || item
+            .getattr(intern!(py, "fixturenames"))?
+            .contains("anyio_backend")?
     {
         return handle_unhandled_async_test(py, nodeid);
     }

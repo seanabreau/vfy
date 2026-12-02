@@ -22,7 +22,6 @@ from .native_types import (
 )
 
 __all__ = [
-    "PYTEST_TRIO_VERSION",
     "CollectorCore",
     "CoverageData",
     "NativePytestConfiguration",
@@ -664,7 +663,7 @@ def load_config_json(path: str | None = None, start: str | None = None) -> str: 
 def load_vfy_config_json(path: str | None = None, start: str | None = None) -> str: ...
 def package_version() -> str: ...
 
-PYTEST_TRIO_VERSION: Final[str]
+_PYTEST_TRIO_VERSION: Final[str]
 
 def pytest_plugin_version_supported(
     plugin: Literal["benchmark", "mock", "random-order", "randomly", "timeout", "trio", "xdist"],

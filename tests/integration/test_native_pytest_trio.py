@@ -93,17 +93,24 @@ def test_omitted_trio_plugin_reports_how_to_enable_it(tmp_path: Path, use_xdist:
 
 
 @pytest.mark.parametrize("plugin", ["trio", "pytest_trio.plugin"])
-def test_trio_registration_after_collection_is_observed(tmp_path: Path, plugin: str) -> None:
+@pytest.mark.parametrize("remove_module", [False, True], ids=["imported", "removed"])
+def test_trio_registration_after_collection_is_observed(
+    tmp_path: Path, plugin: str, remove_module: bool
+) -> None:
     for engine in ("stock", "pytest-native"):
         project = VfyProject(tmp_path / engine)
         project.write("pytest.ini", "[pytest]\nmarkers = trio: run with Trio\n")
         project.write(
             "conftest.py",
             textwrap.dedent(f"""\
+                import sys
+
                 import pytest_trio.plugin
 
                 def pytest_collection_modifyitems(config, items):
                     config.pluginmanager.register(pytest_trio.plugin, {plugin!r})
+                    if {remove_module!r}:
+                        del sys.modules["pytest_trio.plugin"]
                 """),
         )
         project.write(
@@ -152,7 +159,10 @@ def test_trio_unregistration_after_collection_is_observed(tmp_path: Path) -> Non
             else project.run_vfy("test", "--engine=pytest-native", "--no-cov", "-p", "trio", "-q")
         )
         result.expect(1)
-        assert "async def functions are not natively supported" in result.stdout
+        if engine == "stock":
+            assert "async def functions are not natively supported" in result.stdout
+        else:
+            assert "vfy test --engine=pytest-native -p trio" in result.stdout
 
 
 def test_trio_outcomes_match_stock_on_each_xdist_worker(tmp_path: Path) -> None:
