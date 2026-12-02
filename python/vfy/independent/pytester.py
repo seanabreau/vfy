@@ -269,6 +269,7 @@ class Pytester:
         no_reraise_ctrlc: bool = False,
     ) -> HookRecorder:
         from .entry import main  # noqa: PLC0415 - an inline session starts on demand
+        from .unraisable import gc_collect_iterations_key  # noqa: PLC0415 - inline runs only
 
         importlib.invalidate_caches()
         modules = dict(sys.modules)
@@ -280,6 +281,7 @@ class Pytester:
             def pytest_configure(config: Config) -> None:
                 nonlocal recorder
                 recorder = HookRecorder(config.pluginmanager)
+                config.stash[gc_collect_iterations_key] = 0
 
         try:
             status = main(

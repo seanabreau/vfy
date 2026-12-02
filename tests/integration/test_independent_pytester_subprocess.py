@@ -312,3 +312,32 @@ def test_inline_usage_error(pytester):
     stock.expect(0)
     candidate = project.run_engine("native", "-q", "-p", "pytester", env=env)
     candidate.expect(0)
+
+
+def test_pytester_inline_collections_limit_garbage_collection_to_the_outer_session(
+    tmp_path: Path,
+) -> None:
+    project = VfyProject(tmp_path)
+    project.write("pytest.ini", "[pytest]\n")
+    project.write(
+        "test_parent.py",
+        '''from _pytest.unraisableexception import gc_collect_iterations_key
+
+def test_cleanup_policy(pytester, pytestconfig):
+    original = pytestconfig.stash.get(gc_collect_iterations_key, None)
+    pytester.makeconftest("""
+        from _pytest.unraisableexception import gc_collect_iterations_key
+
+        def pytest_sessionstart(session):
+            assert session.config.stash[gc_collect_iterations_key] == 0
+    """)
+    pytester.makepyfile("def test_child(): pass")
+    pytester.runpytest("-q").assert_outcomes(passed=1)
+    assert pytestconfig.stash.get(gc_collect_iterations_key, None) is original
+''',
+    )
+    env = {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+    stock = project.run_engine("stock", "-q", "-p", "pytester", env=env)
+    stock.expect(0)
+    native = project.run_engine("native", "-q", "-p", "pytester", env=env)
+    native.expect(0)
