@@ -106,6 +106,91 @@ def _run(project: VfyProject, engine: str, *arguments: str, status: int = 0) -> 
     return observed
 
 
+@requires_native_pytest
+@pytest.mark.parametrize("collect_only", [False, True])
+def test_terminal_summary_markup_reads_the_live_reporter(
+    tmp_path: Path, collect_only: bool
+) -> None:
+    results = {}
+    for engine in ("stock", "native"):
+        project = VfyProject(tmp_path / engine)
+        project.write("test_example.py", "def test_example(): pass\n")
+        project.write(
+            "conftest.py",
+            """\
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+events = {}
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionstart(session):
+    reporter = session.config.pluginmanager.getplugin('terminalreporter')
+    events['initial'] = reporter.build_summary_stats_line()
+
+def pytest_terminal_summary(terminalreporter, config):
+    reporter = terminalreporter
+    events['summary'] = reporter.build_summary_stats_line()
+    if config.getoption('collectonly'):
+        original = reporter._build_collect_only_summary_stats_line
+        custom = [('custom', {'red': True})]
+        reporter._build_collect_only_summary_stats_line = lambda: (custom, 'red')
+        events['delegated'] = reporter.build_summary_stats_line()
+        reporter._build_collect_only_summary_stats_line = original
+    else:
+        original_stats = dict(reporter.stats)
+        original_color = reporter._get_main_color
+        original_display = reporter._get_reports_to_display
+
+        class ExtraStatus:
+            def __str__(self):
+                return 'custom status'
+
+        extra = ExtraStatus()
+        hidden = SimpleNamespace(count_towards_summary=False)
+        reporter.stats['warnings'] = [object(), hidden]
+        reporter.stats['error'] = [object(), object()]
+        reporter.stats['failed'] = []
+        reporter.stats[extra] = [object()]
+        events['modified'] = reporter.build_summary_stats_line()
+        reporter._get_main_color = lambda: ('yellow', [extra, 'warnings', 'error', 'passed'])
+        keys = []
+        def display(key):
+            keys.append(key is extra)
+            return original_display(key)
+        reporter._get_reports_to_display = display
+        parts, _ = reporter.build_summary_stats_line()
+        parts[0][1].clear()
+        events['fresh'] = reporter.build_summary_stats_line()
+        events['original_keys'] = keys
+        reporter._get_main_color = original_color
+        reporter._get_reports_to_display = original_display
+        reporter.stats.clear()
+        reporter.stats.update(original_stats)
+    Path('summary.json').write_text(json.dumps(events))
+""",
+        )
+        arguments = ("--collect-only",) if collect_only else ()
+        project.run_engine(engine, *arguments).expect(0)
+        results[engine] = json.loads((project.root / "summary.json").read_text())
+    assert results["native"] == results["stock"]
+    if collect_only:
+        assert results["native"]["delegated"] == [[["custom", {"red": True}]], "red"]
+    else:
+        assert results["native"]["fresh"] == [
+            [
+                ["1 custom status", {"yellow": True, "bold": True}],
+                ["1 warning", {"yellow": True, "bold": True}],
+                ["2 errors", {"red": True, "bold": False}],
+                ["1 passed", {"green": True, "bold": False}],
+            ],
+            "yellow",
+        ]
+
+
 @pytest.mark.parametrize("engine", ["stock", pytest.param("native", marks=requires_native_pytest)])
 @pytest.mark.parametrize("mode", ["ordinary", "empty", "wrapped", "tuple"])
 @pytest.mark.parametrize("verbosity", ["-qq", "-q", "-v"])

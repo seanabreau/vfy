@@ -1175,6 +1175,9 @@ class NativeSessionReports:
     def terminal_live_collect_only_parts(
         self, /, reporter: object
     ) -> tuple[list[tuple[str, str, bool]], str]: ...
+    def terminal_live_normal_parts(
+        self, /, reporter: object
+    ) -> tuple[list[tuple[str, dict[str, bool]]], str]: ...
     def terminal_collected_items(
         self, /, result: object, item_type: type[object]
     ) -> list[object]: ...
