@@ -23,9 +23,10 @@
    "requirements/test.in"
   ],
   "python": "3.13",
-  "notes": "Initializes the llhttp submodule and uses the upstream Makefile to generate C files required by the accelerated build. Uses upstream test.in rather than its compiled lock, whose pytest 9.2 pin conflicts with the corpus pytest 9.1.1. Stock and vfy parity has not yet been verified for this recipe.",
+  "notes": "Initializes the llhttp submodule and uses the upstream Makefile to generate llhttp and Cython sources required by the accelerated build. Uses upstream test.in rather than its compiled lock, whose pytest 9.2 pin conflicts with the corpus pytest 9.1.1. Stock and vfy parity has not yet been verified for this recipe.",
   "pre": [
    "git submodule update --init",
+   "make generate-llhttp",
    "uv pip install --python .venv/bin/python -r requirements/cython.in -c requirements/cython.txt",
    "PATH=\".venv/bin:$PATH\" make cythonize-nodeps"
   ]
@@ -774,7 +775,15 @@
    ".[testing]"
   ],
   "python": "3.13",
-  "notes": "Uses the upstream testing extra with pytest-asyncio and pytest-cov. Stock and vfy parity has not yet been verified for this recipe."
+  "env": {
+   "HTTP_PROXY": "",
+   "HTTPS_PROXY": "",
+   "ALL_PROXY": "",
+   "http_proxy": "",
+   "https_proxy": "",
+   "all_proxy": ""
+  },
+  "notes": "Uses the upstream testing extra with pytest-asyncio and pytest-cov. Clear inherited proxy settings so proxy-specific tests use the expected CI environment. Stock and vfy parity has not yet been verified for this recipe."
  },
  {
   "name": "pytest-mock",
@@ -980,7 +989,15 @@
    "werkzeug"
   ],
   "python": "3.13",
-  "notes": "Uses the upstream test group and common tox dependencies; integration suites may require additional services. Stock and vfy parity has not yet been verified for this recipe."
+  "env": {
+   "HTTP_PROXY": "",
+   "HTTPS_PROXY": "",
+   "ALL_PROXY": "",
+   "http_proxy": "",
+   "https_proxy": "",
+   "all_proxy": ""
+  },
+  "notes": "Uses the upstream test group and common tox dependencies; integration suites may require additional services. Clear inherited proxy settings so proxy-specific tests use the expected CI environment. Stock and vfy parity has not yet been verified for this recipe."
  },
  {
   "name": "sniffio",
