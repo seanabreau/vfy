@@ -224,6 +224,7 @@ def pytest_terminal_summary(terminalreporter):
             assert "tests collected" not in outcome.stdout
 
 
+@pytest.mark.parametrize("reporter_kind", ["builtin", "replacement"])
 @pytest.mark.parametrize(
     ("scenario", "arguments", "status", "footer"),
     [
@@ -239,7 +240,12 @@ def pytest_terminal_summary(terminalreporter):
     ],
 )
 def test_worker_collect_only_footer_uses_reporter_counts(
-    tmp_path: Path, scenario: str, arguments: tuple[str, ...], status: int, footer: str
+    tmp_path: Path,
+    scenario: str,
+    arguments: tuple[str, ...],
+    status: int,
+    footer: str,
+    reporter_kind: str,
 ) -> None:
     project = VfyProject(tmp_path)
     if scenario != "empty":
@@ -252,6 +258,18 @@ def test_worker_collect_only_footer_uses_reporter_counts(
         """import os
 
 import pytest
+from _pytest.terminal import TerminalReporter
+
+class Replacement(TerminalReporter):
+    def summary_stats(self):
+        return super().summary_stats()
+
+@pytest.hookimpl(trylast=True)
+def pytest_configure(config):
+    if os.environ['REPORTER_KIND'] == 'replacement':
+        manager = config.pluginmanager
+        manager.unregister(manager.get_plugin('terminalreporter'))
+        manager.register(Replacement(config), 'terminalreporter')
 
 def pytest_collection_modifyitems(config, items):
     scenario = os.environ['COLLECTION_SCENARIO']
@@ -276,7 +294,7 @@ def pytest_sessionfinish(session):
 """,
     )
     args = ("--collect-only", "-q", *arguments)
-    env = {"COLLECTION_SCENARIO": scenario}
+    env = {"COLLECTION_SCENARIO": scenario, "REPORTER_KIND": reporter_kind}
     stock = project.run_pytest(*args, env=env, load_xdist=False).expect(status)
     native = project.run_vfy(
         "test",

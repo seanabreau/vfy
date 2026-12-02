@@ -139,11 +139,24 @@ pub(in crate::independent) fn collect_only_counts(
     reporter: &Bound<'_, PyAny>,
 ) -> PyResult<Option<CollectOnlyCounts>> {
     let py = reporter.py();
-    if !reporter.get_type().is(&py
+    let base = py
         .import("vfy.independent.terminal")?
-        .getattr("TerminalReporter")?)
-        || super::super::terminal_stats::verbosity(reporter)?.lt(-1)?
+        .getattr("TerminalReporter")?;
+    let reporter_type = reporter.get_type();
+    // A replacement can delegate to the default footer. Capture its ordinary
+    // buckets without calling a custom formatter or custom stats descriptor.
+    if !reporter_type.is(&base)
+        && (!reporter_type.is_subclass(&base)?
+            || super::native_stats_owner(reporter)?.is_none()
+            || crate::hooks::native_caller::type_slot(
+                reporter,
+                pyo3::intern!(py, "_numcollected"),
+            )?
+            .is_some())
     {
+        return Ok(None);
+    }
+    if super::super::terminal_stats::verbosity(reporter)?.lt(-1)? {
         return Ok(None);
     }
     let deselected = super::super::terminal_stats::reports(
