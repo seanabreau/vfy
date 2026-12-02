@@ -701,12 +701,12 @@
   "commit": "83f795e1a9202130188e7cefe7979aa06ee5b6b8",
   "install": [
    "-e",
-   ".[yaml]",
+   ".[yaml,toml,azure-key-vault,aws-secrets-manager,aws-systems-manager,gcp-secret-manager]",
    "--group",
    "testing"
   ],
   "python": "3.13",
-  "notes": "Uses the upstream testing group and yaml extra. Stock and vfy parity has not yet been verified for this recipe."
+  "notes": "Uses the upstream CI testing group and all declared extras. Stock and vfy parity has not yet been verified for this recipe."
  },
  {
   "name": "Pygments",
@@ -778,11 +778,10 @@
   "url": "https://github.com/pytest-dev/pytest-mock",
   "commit": "6d5c65467b0eb235e95ae04378d0de0f3d7a0d0e",
   "install": [
-   "-e",
    ".[dev]"
   ],
   "python": "3.13",
-  "notes": "Uses the upstream dev extra including pytest-asyncio. Stock and vfy parity has not yet been verified for this recipe."
+  "notes": "Uses the upstream dev extra including pytest-asyncio and installs a wheel as upstream tox does, so pytest rewrites plugin assertions. Stock and vfy parity has not yet been verified for this recipe."
  },
  {
   "name": "pytest-randomly",
