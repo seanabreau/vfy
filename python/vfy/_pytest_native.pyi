@@ -1,6 +1,6 @@
 # Internal types for vfy's Rust pytest execution module.
 
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, MutableMapping, Sequence
 from contextlib import AbstractContextManager
 from inspect import Signature
 from pathlib import Path
@@ -1402,6 +1402,8 @@ class NativeIndependentRequest:
     fixturename: str | None
     fixturenames: list[str]
     node: object
+    @property
+    def keywords(self, /) -> MutableMapping[str, object]: ...
     @property
     def path(self, /) -> Path: ...
     config: object
