@@ -316,6 +316,37 @@ def test_unrelated_distribution_manifest_does_not_block_plugin_admission(tmp_pat
     assert "1 passed" in completed.stdout
 
 
+@pytest.mark.parametrize("plugin", ["editableplug", "editableplug.plugin"])
+def test_explicit_admission_skips_unrequested_pytest_plugins(tmp_path: Path, plugin: str) -> None:
+    project = VfyProject(tmp_path)
+    interpreter = _editable_plugin_environment(
+        project, "import pytest\n\n@pytest.fixture\ndef editable_value():\n    return 42\n"
+    )
+    site = next(interpreter.parent.parent.glob("lib/python*/site-packages"))
+    unrelated = site / "unrelated-1.0.dist-info"
+    unrelated.mkdir()
+    (unrelated / "METADATA").write_text("Metadata-Version: 2.1\nName: unrelated\nVersion: 1.0\n")
+    (unrelated / "entry_points.txt").write_text("[pytest11]\nunrelated = unrelated.plugin\n")
+    (unrelated / "RECORD").write_bytes(b"\xff\n")
+    project.write(
+        "test_value.py", "def test_value(editable_value):\n    assert editable_value == 42\n"
+    )
+    completed = project.run(
+        str(interpreter),
+        "-m",
+        "vfy",
+        "test",
+        "--engine=pytest-native",
+        "--no-cov",
+        "-p",
+        plugin,
+        "-q",
+        env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
+    )
+    completed.expect(0)
+    assert "1 passed" in completed.stdout
+
+
 def test_reexported_options_load_and_runtime_hooks_remain_validated(tmp_path: Path) -> None:
     project = VfyProject(tmp_path)
     interpreter = _editable_plugin_environment(
