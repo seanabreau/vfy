@@ -14,7 +14,7 @@ import sys
 import warnings
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from enum import IntEnum
+from enum import Enum, IntEnum
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from pprint import pformat
@@ -108,21 +108,31 @@ class MarkGenerator:
 mark = MarkGenerator()
 
 
+class _HiddenParam(Enum):
+    token = 0
+
+
+HIDDEN_PARAM = _HiddenParam.token
+
+
 @dataclass(frozen=True)
 class ParameterSet:
     values: tuple[object, ...]
     marks: tuple[MarkDecorator, ...]
-    id: str | None
+    id: str | _HiddenParam | None
 
 
 def param(
     *values: object,
     marks: MarkDecorator | Iterable[MarkDecorator] = (),
-    id: str | None = None,  # noqa: A002 - pytest public keyword.
+    id: str | _HiddenParam | None = None,  # noqa: A002 - pytest public keyword.
 ) -> ParameterSet:
     """Keep parameter marks and IDs available to the native collector."""
-    if id is not None and not isinstance(id, str):
-        raise TypeError("pytest.param id must be a string or None")
+    if id is not None and id is not HIDDEN_PARAM and not isinstance(id, str):
+        raise TypeError(
+            "Expected id to be a string or a `pytest.HIDDEN_PARAM` sentinel, "
+            f"got {type(id)}: {id!r}"
+        )
     normalized_marks = (marks,) if isinstance(marks, MarkDecorator) else tuple(marks)
     return ParameterSet(values, normalized_marks, id)
 
@@ -881,6 +891,7 @@ def install_pytest_facade() -> ModuleType:
         "fixture": fixture,
         "yield_fixture": fixture,
         "mark": mark,
+        "HIDDEN_PARAM": HIDDEN_PARAM,
         "param": param,
         "skip": skip,
         "xfail": xfail,

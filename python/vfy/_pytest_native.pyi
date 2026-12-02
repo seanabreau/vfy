@@ -1450,7 +1450,7 @@ def independent_callspec_setmulti(
     callspec: object,
     argnames: Iterable[str],
     valset: Iterable[object],
-    identifier: str,
+    identifier: object,
     marks: Iterable[object],
     scope: object,
     param_index: int,
