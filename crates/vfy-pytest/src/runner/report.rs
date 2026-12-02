@@ -4,6 +4,7 @@
 use super::model::{ReturnedTestValue, XfailPlan};
 use super::runtime::TeardownFailure;
 use pyo3::exceptions::{PyKeyboardInterrupt, PyRuntimeError};
+use pyo3::intern;
 use pyo3::prelude::{
     Bound, Py, PyAnyMethods, PyDictMethods, PyErr, PyResult, PyTupleMethods, Python,
 };
@@ -444,6 +445,42 @@ pub(super) fn reject_anyio_test(py: Python<'_>) -> PyResult<()> {
     let message = "vfy native execution does not support AnyIO tests.\n\
         Run them with stock pytest and vfy coverage:\n\
         pytest -p no:pytest_cov -p vfy.pytest_plugin --cov";
+    reject_async_backend(py, message)
+}
+
+pub(super) fn handle_unhandled_async_call(
+    py: Python<'_>,
+    item: &Bound<'_, PyAny>,
+    nodeid: &str,
+) -> PyResult<()> {
+    if item
+        .call_method1(intern!(py, "get_closest_marker"), ("trio",))?
+        .is_none()
+        || !item
+            .call_method1(intern!(py, "get_closest_marker"), ("anyio",))?
+            .is_none()
+        || !item
+            .call_method1(intern!(py, "get_closest_marker"), ("asyncio",))?
+            .is_none()
+        || item
+            .getattr(intern!(py, "fixturenames"))?
+            .contains("anyio_backend")?
+    {
+        return handle_unhandled_async_test(py, nodeid);
+    }
+    let version: String = py
+        .import(intern!(py, "vfy.native"))?
+        .getattr(intern!(py, "PYTEST_TRIO_VERSION"))?
+        .extract()?;
+    let message = format!(
+        "Enable the reviewed pytest-trio plug-in to run this Trio test.\n\
+        Install pytest-trio=={version} and run `vfy test --engine=pytest-native -p trio`.\n\
+        Use asyncio_mode=strict if the VFY asyncio adapter is enabled."
+    );
+    reject_async_backend(py, &message)
+}
+
+fn reject_async_backend(py: Python<'_>, message: &str) -> PyResult<()> {
     let outcomes = py.import("_pytest.outcomes")?;
     if py.import("_pytest.python")?.hasattr("async_fail")? {
         let kwargs = PyDict::new(py);

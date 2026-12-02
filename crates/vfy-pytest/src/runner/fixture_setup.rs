@@ -46,6 +46,7 @@ pub(super) struct FixtureSetupPlan {
     declared_dependency_count: usize,
     async_runner: Option<Py<PyAny>>,
     callable: FixtureCallable,
+    trio_hook: Option<Py<PyAny>>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -205,9 +206,10 @@ fn begin_fixture_setup(
     resolution: FixtureResolution,
 ) -> PyResult<FixtureSetupPlan> {
     let fixture_stack = requesting_stack.push(fixture_use.fixture.index());
-    let (name, package_baseid, definition, legacy_setup_order) = {
+    let (name, package_baseid, definition, legacy_setup_order, trio_hook) = {
         let mut state = runtime.lock();
         let plan = &state.suite.fixtures()[fixture_use.fixture.index()];
+        let trio_hook = state.suite.trio_fixture_hook.as_ref();
         let result = (
             plan.name.clone(),
             plan.package_baseid.clone(),
@@ -215,6 +217,7 @@ fn begin_fixture_setup(
                 .definition
                 .clone_ref(py),
             state.compatibility.legacy_fixture_order,
+            trio_hook.map(|hook| hook.clone_ref(py)),
         );
         state.resolving.push(ResolvingFixture {
             fixture: fixture_use.fixture.index(),
@@ -286,6 +289,7 @@ fn begin_fixture_setup(
             declared_dependency_count,
             async_runner,
             callable,
+            trio_hook,
         };
         add_fixture_request_argument(py, runtime, test_index, &mut plan, request_position)?;
         Ok(plan)

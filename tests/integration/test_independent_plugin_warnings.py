@@ -83,3 +83,54 @@ def test_teardown_warning_location_is_the_raising_hook(tmp_path: Path) -> None:
     project.write("test_one.py", "def test_one():\n    pass\n")
     result = project.run_engine("native", "-p", "legacy", "-q", "-p", "no:cacheprovider")
     assert re.search(r"\n  \S*legacy\.py:9: PluggyTeardownRaisedWarning", result.stdout)
+
+
+@pytest.mark.parametrize(
+    ("arguments", "recorded"),
+    [
+        ([], True),
+        (["-W", "ignore::UserWarning"], False),
+        (["-W", "ignore::UserWarning", "-W", "always::UserWarning"], True),
+        (["-p", "no:warnings"], False),
+    ],
+)
+def test_config_time_warning_matches_stock(
+    tmp_path: Path, arguments: list[str], recorded: bool
+) -> None:
+    project = VfyProject(tmp_path)
+    project.write("test_one.py", "def test_one():\n    pass\n")
+    project.write(
+        "conftest.py",
+        """from pathlib import Path
+import json
+
+def issue(config):
+    config.issue_config_time_warning(UserWarning("from configure"), stacklevel=2)
+
+def pytest_configure(config):
+    issue(config)
+
+def pytest_warning_recorded(warning_message, when, nodeid, location):
+    if str(warning_message.message) == "from configure":
+        Path("configuration-warning.json").write_text(json.dumps({
+            "filename": warning_message.filename,
+            "lineno": warning_message.lineno,
+            "category": warning_message.category.__name__,
+            "when": when,
+            "nodeid": nodeid,
+            "location": location,
+        }))
+""",
+    )
+    observation = tmp_path / "configuration-warning.json"
+    stock = project.run_engine("stock", "-q", *arguments)
+    stock.expect(0)
+    assert observation.exists() is recorded
+    expected = observation.read_text() if recorded else None
+    observation.unlink(missing_ok=True)
+
+    candidate = project.run_engine("native", "-q", *arguments)
+    candidate.expect(0)
+    assert observation.exists() is recorded
+    if recorded:
+        assert observation.read_text() == expected

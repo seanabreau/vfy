@@ -41,6 +41,13 @@ XDIST_CONFTEST_HOOKS = frozenset(
 )
 
 
+def lists_fixtures(config: Config) -> bool:
+    """Return whether this session only lists fixtures instead of running tests."""
+    return bool(
+        config.getoption("showfixtures", False) or config.getoption("show_fixtures_per_test", False)
+    )
+
+
 def xdist_supported_version() -> bool:
     """Return whether the installed xdist falls within the supported protocol range."""
     installed = installed_plugin_distribution("pytest-xdist")

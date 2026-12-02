@@ -2,6 +2,7 @@
 
 pub(in crate::independent) mod arena;
 mod functions;
+mod makeitem;
 pub(in crate::independent) mod objects;
 mod traversal;
 
