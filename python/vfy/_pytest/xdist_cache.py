@@ -18,6 +18,12 @@ if TYPE_CHECKING:
     from .native_pytest import _NativeCache
 
 
+def _lists_fixtures(config: pytest.Config) -> bool:
+    return bool(
+        config.getoption("showfixtures", False) or config.getoption("show_fixtures_per_test", False)
+    )
+
+
 class XdistCacheReporter:
     """Persist pytest reports once, leaving workers' cache fixtures enabled."""
 
@@ -50,9 +56,9 @@ class XdistCacheReporter:
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_sessionstart(self, session: Session) -> None:
-        if is_xdist_controller(session.config):
+        if is_xdist_controller(session.config) and not _lists_fixtures(session.config):
             # Upstream snapshots its session cache before workers can write.
-            # Its controller retains prior IDs because workers own collection.
+            # Fixture listings collect on the controller, which takes its own snapshot.
             self.cache._session.select_items([], [], [])
 
     @pytest.hookimpl(trylast=True)
@@ -60,7 +66,7 @@ class XdistCacheReporter:
         if not is_xdist_controller(session.config):
             return
         try:
-            if session.config.option.collectonly:
+            if session.config.option.collectonly or _lists_fixtures(session.config):
                 self.cache.finish_collection()
                 return
             self.cache.initialize()

@@ -94,11 +94,7 @@ def test_fixture_listing_matches_pytest_without_recording_evidence(
     project = VfyProject(tmp_path)
     project.write(
         "conftest.py",
-        "import os\n"
-        "from pathlib import Path\n"
         "import pytest\n"
-        "if os.environ.get('PYTEST_XDIST_WORKER'):\n"
-        "    Path('worker-started').touch()\n"
         "@pytest.fixture\n"
         "def sample_resource():\n"
         '    """Distinctive fixture description."""\n'
@@ -123,8 +119,10 @@ def test_fixture_listing_matches_pytest_without_recording_evidence(
     original_history = history.read_bytes()
     if configured:
         project.write("pytest.ini", f"[pytest]\naddopts = {listing}\n")
-    options = (() if configured else (listing,)) + (
-        ("--numprocesses=2", "--dist=load") if distributed else ()
+    options = (
+        ("-q",)
+        + (() if configured else (listing,))
+        + (("--numprocesses=2", "--dist=load") if distributed else ())
     )
 
     stock = project.run_pytest(*options, load_xdist=distributed)
@@ -135,10 +133,11 @@ def test_fixture_listing_matches_pytest_without_recording_evidence(
     for result in (stock, native):
         assert "sample_resource" in result.stdout
         assert "Distinctive fixture description." in result.stdout
+        assert "INTERNALERROR" not in result.stdout + result.stderr
+        assert ("bringing up nodes..." in result.stdout) == distributed
         assert "Test result evidence could not be recorded" not in result.stderr
     assert history.read_bytes() == original_history
     assert not (tmp_path / "body-ran").exists()
-    assert not (tmp_path / "worker-started").exists()
 
 
 def test_failed_test_reports_missing_result_when_result_storage_is_unwritable(
