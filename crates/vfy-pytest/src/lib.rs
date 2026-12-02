@@ -242,6 +242,10 @@ fn register_assertions(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(
+        assertions::iterable_diff::independent_iterable_diff,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
         assertions::render_independent_hook_explanation,
         module
     )?)?;

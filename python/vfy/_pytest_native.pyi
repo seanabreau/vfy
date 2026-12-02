@@ -115,6 +115,7 @@ __all__ = [
     "independent_item_location",
     "independent_item_reportinfo",
     "independent_item_repr_failure",
+    "independent_iterable_diff",
     "independent_matches_python_name",
     "independent_node_warn",
     "independent_parameter_iterator_warning",
@@ -1579,6 +1580,7 @@ def render_independent_hook_explanation(
     max_chars: int = 640,
     on_ci: bool = False,
 ) -> str: ...
+def independent_iterable_diff(left: object, right: object) -> list[str]: ...
 def describe_independent_comparison(
     operator: str,
     left: object,

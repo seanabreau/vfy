@@ -2,7 +2,8 @@
 
 use pyo3::prelude::*;
 
-pub(super) fn lines(left: &Bound<'_, PyAny>, right: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+#[pyfunction]
+pub(crate) fn independent_iterable_diff(left: &Bound<'_, PyAny>, right: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
     let py = left.py();
     let printer = py
         .import("vfy.independent.pprint")?

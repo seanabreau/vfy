@@ -14,7 +14,7 @@ import sys
 import warnings
 import weakref
 import zlib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import BuiltinFunctionType, CodeType, FunctionType, MethodType, ModuleType
@@ -117,6 +117,24 @@ def _render_explanation(message: str | None, description: object) -> str:
     )
 
 
+def _running_on_ci() -> bool:
+    return bool(os.environ.get("CI") or os.environ.get("BUILD_NUMBER"))
+
+
+def _compare_eq_iterable(
+    left: object, right: object, highlighter: Callable[..., str], verbose: int = 0
+) -> Iterator[str]:
+    if verbose <= 0 and not _running_on_ci():
+        yield "Use -v to get more diff"
+        return
+    from vfy import native  # noqa: PLC0415 - failure-only native rendering
+
+    diff = native._pytest.independent_iterable_diff(left, right)
+    yield ""
+    yield "Full diff:"
+    yield from highlighter("\n".join(diff), lexer="diff").splitlines()
+
+
 def _assertion_truncation() -> tuple[int, int, bool]:
     config = _current_config()
     max_lines = None if config is None else config.getini("truncation_limit_lines")
@@ -124,7 +142,7 @@ def _assertion_truncation() -> tuple[int, int, bool]:
     return (
         8 if max_lines is None else int(cast("str | int", max_lines)),
         640 if max_chars is None else int(cast("str | int", max_chars)),
-        bool(os.environ.get("CI") or os.environ.get("BUILD_NUMBER")),
+        _running_on_ci(),
     )
 
 

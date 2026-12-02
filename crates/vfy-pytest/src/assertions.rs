@@ -45,7 +45,7 @@ mod approximation;
 #[path = "assertions/containers.rs"]
 mod containers;
 #[path = "assertions/iterable_diff.rs"]
-mod iterable_diff;
+pub(crate) mod iterable_diff;
 #[path = "assertions/pretty.rs"]
 pub(crate) mod pretty;
 
@@ -131,7 +131,7 @@ pub(crate) fn describe_independent_comparison(
     };
     let expand = on_ci || !matches!(verbosity, AssertionVerbosity::Normal);
     let full_diff = if expand && containers::builtin(left) && containers::builtin(right) {
-        Some(iterable_diff::lines(left, right)?)
+        Some(iterable_diff::independent_iterable_diff(left, right)?)
     } else {
         None
     };

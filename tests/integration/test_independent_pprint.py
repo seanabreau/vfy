@@ -160,3 +160,41 @@ def test_difference():
     expected = stock.stdout.split("Full diff:", 1)[1].split("short test summary", 1)[0]
     actual = candidate.stdout.split("Full diff:", 1)[1].split("short test summary", 1)[0]
     assert actual == expected
+
+
+def test_pytest_iterable_diff_uses_the_supplied_highlighter(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_iterable.py",
+        """import json
+from pathlib import Path
+from _pytest.assertion._compare_sequence import _compare_eq_iterable
+
+def test_iterable(monkeypatch):
+    monkeypatch.delenv("CI", raising=False)
+    monkeypatch.delenv("BUILD_NUMBER", raising=False)
+    observed = []
+
+    def highlight(text, *, lexer):
+        observed.append(lexer)
+        return text.replace("'before'", "'highlighted'")
+
+    left = ["after"]
+    right = ["before"]
+    brief = list(_compare_eq_iterable(left, right, highlight))
+    full = list(_compare_eq_iterable(left, right, highlight, verbose=1))
+    monkeypatch.setenv("CI", "1")
+    ci = list(_compare_eq_iterable(left, right, highlight))
+    assert brief == ["Use -v to get more diff"]
+    assert full == ci
+    assert observed == ["diff", "diff"]
+    Path("diff.json").write_text(json.dumps(full))
+""",
+    )
+    env = {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+    expected = tmp_path / "diff.json"
+    project.run_engine("stock", "-q", env=env).expect(0)
+    stock = expected.read_text()
+    expected.unlink()
+    project.run_engine("native", "-q", env=env).expect(0)
+    assert expected.read_text() == stock
