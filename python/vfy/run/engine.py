@@ -44,7 +44,6 @@ from vfy._pytest.timeout_support import (
 )
 from vfy._pytest.trio_support import (
     PYTEST_TRIO_PLUGIN_NAMES,
-    PYTEST_TRIO_VERSION,
     pytest_trio_entrypoint_installed,
 )
 from vfy._pytest.xdist_support import (
@@ -60,7 +59,12 @@ from vfy.independent.configuration import (
     unavailability_reason,
     validate,
 )
-from vfy.native import NativeTestInvocation, pytest_version_less_than, resolve_pytest_configuration
+from vfy.native import (
+    PYTEST_TRIO_VERSION,
+    NativeTestInvocation,
+    pytest_version_less_than,
+    resolve_pytest_configuration,
+)
 
 if TYPE_CHECKING:
     from vfy.native_types import (
@@ -129,7 +133,9 @@ def _native_runner_unavailability_reason(
     return None
 
 
-def _native_packaged_pytest_plugins(admitted: frozenset[tuple[str, str]]) -> set[str]:
+def _native_packaged_pytest_plugins(
+    admitted: frozenset[tuple[str, str]], *, inspect_trio_requests: Sequence[str] = ()
+) -> set[str]:
     """Return plug-ins accepted by the native engine in this process."""
     packaged = {
         "vfy.pytest_plugin",
@@ -149,6 +155,10 @@ def _native_packaged_pytest_plugins(admitted: frozenset[tuple[str, str]]) -> set
         packaged.add("vfy.mutation")
     if os.environ.get("VFY_MUTATION_TEST_ISOLATION") == "file":
         packaged.add("vfy.mutation_parallel")
+    if PYTEST_TRIO_PLUGIN_NAMES.intersection(inspect_trio_requests) and not (
+        pytest_trio_entrypoint_installed()
+    ):
+        packaged.difference_update(PYTEST_TRIO_PLUGIN_NAMES)
     return packaged
 
 
@@ -444,7 +454,9 @@ def native_plugin_plan(
     if inventory == "none" or (inventory == "omissions" and not autoload):
         return adapter_args, []
     requested = set(configuration.plugins)
-    packaged = _native_packaged_pytest_plugins(admitted)
+    packaged = _native_packaged_pytest_plugins(
+        admitted, inspect_trio_requests=configuration.plugins if inventory == "all" else ()
+    )
     compatible = native_compatible_plugin_names(admitted)
     adapters = requested | set(plugin_names) | set(_pytest_plugin_names(adapter_args))
     statuses: dict[tuple[str, str], NativePluginStatus] = {}

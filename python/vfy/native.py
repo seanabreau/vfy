@@ -5,6 +5,7 @@ from __future__ import annotations
 import os as _os
 
 from ._native import (
+    PYTEST_TRIO_VERSION,
     CollectorCore,
     CoverageData,
     NativePytestConfiguration,
@@ -141,6 +142,7 @@ if _os.name == "posix":
     from ._native import _pytest as _pytest
 
 __all__ = [
+    "PYTEST_TRIO_VERSION",
     "CollectorCore",
     "CoverageData",
     "NativePytestConfiguration",

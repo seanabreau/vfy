@@ -14,6 +14,147 @@ from tests.support.platforms import requires_native_pytest
 pytestmark = requires_native_pytest
 
 
+@pytest.mark.parametrize(
+    ("alias", "version", "from_environment"),
+    [("trio", "0.9.0", False), ("pytest_trio.plugin", "0.8.0+local", True)],
+)
+def test_unreviewed_trio_versions_fail_preflight_and_diagnostics(
+    tmp_path: Path, alias: str, version: str, from_environment: bool
+) -> None:
+    project = VfyProject(tmp_path)
+    project.write("test_example.py", "def test_example():\n    raise AssertionError('ran')\n")
+    if not from_environment:
+        project.write("pytest.ini", f"[pytest]\naddopts = -p {alias}\n")
+    env = {"PYTEST_PLUGINS": alias if from_environment else None}
+    shim = textwrap.dedent(f"""\
+        import re
+        import runpy
+        from importlib.metadata import PathDistribution
+
+        original = PathDistribution.read_text
+
+        def read_text(distribution, filename):
+            value = original(distribution, filename)
+            if (filename == 'METADATA' and value is not None
+                    and re.search(r'^Name: pytest[-_]trio$', value, re.M | re.I)):
+                return re.sub(r'^Version: .*$', 'Version: {version}', value, flags=re.M)
+            return value
+
+        PathDistribution.read_text = read_text
+        runpy.run_module('vfy', run_name='__main__')
+        """)
+
+    result = project.run_python(
+        "-c", shim, "diagnostics", "--engine=pytest-native", "--json", env=env
+    )
+    diagnostics = json.loads(result.expect(0).stdout)
+    trio = next(row for row in diagnostics["pytest_plugin_inventory"] if row["name"] == "trio")
+    assert trio["version"] == version
+    assert trio["native_status"] == "omitted"
+    assert diagnostics["test_readiness"]["status"] == "blocked"
+    conflicts = diagnostics["plugin_conflicts"]
+    assert any(f"plug-in request {alias!r}" in row["detail"] for row in conflicts)
+
+    result = project.run_python("-c", shim, "test", "--engine=pytest-native", "--no-cov", env=env)
+    assert "requires an installed pytest-trio==0.8.0" in result.expect(4).stderr
+
+
+@pytest.mark.parametrize("use_xdist", [False, True], ids=["serial", "xdist"])
+def test_omitted_trio_plugin_reports_how_to_enable_it(tmp_path: Path, use_xdist: bool) -> None:
+    project = VfyProject(tmp_path)
+    project.write("pytest.ini", "[pytest]\nmarkers = trio: requires pytest-trio\n")
+    project.write(
+        "test_example.py",
+        textwrap.dedent("""\
+            from pathlib import Path
+            import pytest
+
+            @pytest.mark.trio
+            async def test_trio():
+                Path('trio-ran').touch()
+
+            def test_sync():
+                Path('sync-ran').touch()
+            """),
+    )
+    workers = ("-p", "xdist", "--numprocesses=2") if use_xdist else ()
+    plugin = ("-p", "no:vfy.asyncio_plugin") if use_xdist else ()
+    stock = project.run_python("-m", "pytest", *workers, "-q")
+    (tmp_path / "sync-ran").unlink()
+    native = project.run_vfy(
+        "test", "--engine=pytest-native", "--no-cov", "-q", "-rs", *workers, *plugin
+    )
+    output = native.expect(stock.returncode).stdout + native.stderr
+    assert "Install pytest-trio==0.8.0" in output
+    assert "vfy test --engine=pytest-native -p trio" in output
+    assert "asyncio_mode=strict" in output
+    assert (tmp_path / "sync-ran").is_file()
+    assert not (tmp_path / "trio-ran").exists()
+
+
+@pytest.mark.parametrize("plugin", ["trio", "pytest_trio.plugin"])
+def test_trio_registration_after_collection_is_observed(tmp_path: Path, plugin: str) -> None:
+    for engine in ("stock", "pytest-native"):
+        project = VfyProject(tmp_path / engine)
+        project.write("pytest.ini", "[pytest]\nmarkers = trio: run with Trio\n")
+        project.write(
+            "conftest.py",
+            textwrap.dedent(f"""\
+                import pytest_trio.plugin
+
+                def pytest_collection_modifyitems(config, items):
+                    config.pluginmanager.register(pytest_trio.plugin, {plugin!r})
+                """),
+        )
+        project.write(
+            "test_late.py",
+            textwrap.dedent("""\
+                import pytest
+                import trio
+
+                @pytest.fixture
+                async def value():
+                    await trio.sleep(0)
+                    return 7
+
+                @pytest.mark.trio
+                async def test_late(value):
+                    assert value == 7
+                """),
+        )
+        result = (
+            project.run_pytest("-q", load_xdist=False)
+            if engine == "stock"
+            else project.run_vfy("test", "--engine=pytest-native", "--no-cov", "-q")
+        )
+        result.expect(0)
+        assert "1 passed" in result.stdout
+
+
+def test_trio_unregistration_after_collection_is_observed(tmp_path: Path) -> None:
+    for engine in ("stock", "pytest-native"):
+        project = VfyProject(tmp_path / engine)
+        project.write(
+            "conftest.py",
+            textwrap.dedent("""\
+                def pytest_collection_modifyitems(config, items):
+                    plugin = config.pluginmanager.getplugin('trio')
+                    config.pluginmanager.unregister(plugin)
+                """),
+        )
+        project.write(
+            "test_removed.py",
+            "import pytest\n@pytest.mark.trio\nasync def test_removed():\n    pass\n",
+        )
+        result = (
+            project.run_pytest("-p", "trio", "-q", load_xdist=False)
+            if engine == "stock"
+            else project.run_vfy("test", "--engine=pytest-native", "--no-cov", "-p", "trio", "-q")
+        )
+        result.expect(1)
+        assert "async def functions are not natively supported" in result.stdout
+
+
 def test_trio_outcomes_match_stock_on_each_xdist_worker(tmp_path: Path) -> None:
     observations = []
     for engine in ("stock", "pytest-native"):

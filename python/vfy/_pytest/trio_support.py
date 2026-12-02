@@ -7,13 +7,14 @@ from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING
 
+from vfy.native import pytest_plugin_version_supported
+
 from .plugin_support import installed_plugin_distribution
 
 if TYPE_CHECKING:
     from importlib.metadata import Distribution
 
 PYTEST_TRIO_PLUGIN_NAMES = frozenset({"trio", "pytest_trio.plugin"})
-PYTEST_TRIO_VERSION = "0.8.0"
 
 
 def _reviewed_pytest_trio_distribution() -> Distribution | None:
@@ -21,7 +22,7 @@ def _reviewed_pytest_trio_distribution() -> Distribution | None:
     if (
         installed is not None
         and installed.metadata["Name"].lower() == "pytest-trio"
-        and installed.version == PYTEST_TRIO_VERSION
+        and pytest_plugin_version_supported("trio", installed.version)
         and any(str(file) == "pytest_trio/plugin.py" for file in installed.files or ())
         and any(
             entry.group == "pytest11"

@@ -10,7 +10,7 @@ use super::model::{AsyncioAdapter, XfailPlan, test_async_loop_scope};
 use super::native_session::PytestReporter;
 use super::report::{
     PhaseClock, PhaseTiming, canonical_pytest_exception, check_test_result,
-    format_skip_diagnostic_with_location, handle_unhandled_async_test, is_control_error,
+    format_skip_diagnostic_with_location, handle_unhandled_async_call, is_control_error,
     is_skip_error, is_xfail_error, normalize_unittest_skip, phase_result, record_pytest_capture,
     reject_anyio_test, render_item_failure, take_unittest_exception, xfail_matches_error,
 };
@@ -200,7 +200,7 @@ fn run_test_body(
         .extract()?;
     if kind == "coroutine" {
         if plan.asyncio_adapter == AsyncioAdapter::Disabled {
-            return handle_unhandled_async_test(py, &plan.nodeid);
+            return handle_unhandled_async_call(py, item, &plan.nodeid);
         }
         if !item
             .call_method1(intern!(py, "get_closest_marker"), ("anyio",))?
@@ -222,7 +222,7 @@ fn run_test_body(
             let kwargs = kwargs.cloned().unwrap_or_else(|| PyDict::new(py));
             return execute_async_test(py, runtime, test_index, scope, &callable.unbind(), &kwargs);
         }
-        return handle_unhandled_async_test(py, &plan.nodeid);
+        return handle_unhandled_async_call(py, item, &plan.nodeid);
     }
     let returned_test_value = runtime.lock().compatibility.returned_test_value;
     match kwargs {

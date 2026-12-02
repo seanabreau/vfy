@@ -9,6 +9,8 @@ use pyo3::types::PyInt;
 mod comparison;
 pub(crate) use comparison::pytest_version_less_than;
 
+pub(crate) const PYTEST_TRIO_VERSION: &str = "0.8.0";
+
 #[derive(Clone, Copy)]
 enum SupportedPlugin {
     Benchmark,
@@ -93,6 +95,8 @@ pub(crate) fn pytest_plugin_version_supported(
         "random-order" => SupportedPlugin::RandomOrder,
         "randomly" => SupportedPlugin::Randomly,
         "timeout" => SupportedPlugin::Timeout,
+        // This adapter is reviewed against one exact installed release.
+        "trio" => return Ok(version == PYTEST_TRIO_VERSION),
         "xdist" => SupportedPlugin::Xdist,
         _ => {
             return Err(PyValueError::new_err(format!(

@@ -4,7 +4,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from os import PathLike
 from types import CodeType
-from typing import Literal, Self, TypedDict
+from typing import Final, Literal, Self, TypedDict
 
 from . import _pytest_native as _pytest
 from .config_types import ResolvedCommand
@@ -22,6 +22,7 @@ from .native_types import (
 )
 
 __all__ = [
+    "PYTEST_TRIO_VERSION",
     "CollectorCore",
     "CoverageData",
     "NativePytestConfiguration",
@@ -662,8 +663,11 @@ def green_git_head(ignored: Sequence[str]) -> str | None: ...
 def load_config_json(path: str | None = None, start: str | None = None) -> str: ...
 def load_vfy_config_json(path: str | None = None, start: str | None = None) -> str: ...
 def package_version() -> str: ...
+
+PYTEST_TRIO_VERSION: Final[str]
+
 def pytest_plugin_version_supported(
-    plugin: Literal["benchmark", "mock", "random-order", "randomly", "timeout", "xdist"],
+    plugin: Literal["benchmark", "mock", "random-order", "randomly", "timeout", "trio", "xdist"],
     version: str,
 ) -> bool: ...
 def pytest_coverage_failure_message(total: float, threshold: float, precision: int) -> str: ...
