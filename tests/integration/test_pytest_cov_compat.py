@@ -50,6 +50,28 @@ def test_pytest_plugin_collects_and_reports_by_default(tmp_path: Path) -> None:
     assert not list(tmp_path.glob(".coverage.*"))
 
 
+@pytest.mark.parametrize("distributed", [False, True], ids=["serial", "xdist"])
+def test_invalid_coverage_config_exits_with_a_pytest_usage_error(
+    tmp_path: Path, distributed: bool
+) -> None:
+    project = VfyProject(tmp_path)
+    project.write("coverage.ini", "[run]\nconcurrency = thread,greenlet\n")
+    project.write("test_example.py", "def test_example():\n    assert True\n")
+    worker_args = ["--numprocesses=2"] if distributed else ["-p", "vfy.pytest_plugin"]
+    result = project.run_pytest(
+        *worker_args,
+        "--cov=.",
+        "--cov-config=coverage.ini",
+        load_xdist=distributed,
+    )
+
+    result.expect(pytest.ExitCode.USAGE_ERROR)
+    assert "ERROR: unsupported [run] concurrency value(s): greenlet" in result.stderr
+    assert "coverage.ini" in result.stderr
+    assert "Traceback" not in result.stdout + result.stderr
+    assert not list(tmp_path.glob(".coverage*"))
+
+
 def test_stock_coverage_heading_without_native_runner_matches_pytest_cov(tmp_path: Path) -> None:
     project = VfyProject(tmp_path)
     write_project(tmp_path)

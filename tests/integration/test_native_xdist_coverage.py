@@ -239,3 +239,104 @@ def test_crashed_xdist_worker_child_shards_are_reclaimed_without_replacing_artif
     assert not list(tmp_path.glob(".vfy-native-child-*"))
     assert sorted(path.name for path in tmp_path.glob(".coverage.*")) == [unrelated.name]
     assert unrelated.read_bytes() == preserved[".coverage"]
+
+
+def test_controller_internal_error_preserves_coverage_and_pytest_exit_status(
+    tmp_path: Path,
+) -> None:
+    projects = {name: VfyProject(tmp_path / name) for name in ("reference", "native")}
+    for project in projects.values():
+        project.write(
+            "app.py",
+            "def value():\n    return 1\ndef baseline_only():\n    return 2\n",
+        )
+        project.write(
+            "test_app.py",
+            "import os\nfrom app import value, baseline_only\n"
+            "def test_value():\n"
+            "    assert value() == 1\n"
+            "    if not os.getenv('FAIL_CONTROLLER'):\n"
+            "        assert baseline_only() == 2\n"
+            "def test_other():\n    assert value() == 1\n",
+        )
+        project.write(
+            "conftest.py",
+            "import os\nfrom pathlib import Path\n"
+            "def pytest_runtest_logreport(report):\n"
+            "    if os.getenv('FAIL_CONTROLLER') and not os.getenv('PYTEST_XDIST_WORKER') "
+            "and report.when == 'call':\n"
+            "        Path('controller-hook-ran').touch()\n"
+            "        raise RuntimeError('controller-report-sentinel')\n",
+        )
+    arguments = ("--numprocesses=2", "--cov=app", "--cov-report=json:coverage.json", "-q")
+    reference = projects["reference"].run_pytest(
+        "-p",
+        "pytest_cov",
+        "-p",
+        "xdist.plugin",
+        *arguments,
+        load_xdist=False,
+        env={"FAIL_CONTROLLER": "1"},
+    )
+    assert (projects["reference"].root / "controller-hook-ran").exists()
+    assert "controller-report-sentinel" in reference.stdout + reference.stderr
+    reference.expect(pytest.ExitCode.INTERNAL_ERROR)
+
+    project = projects["native"]
+    native_arguments = ("test", "--engine=pytest-native", "--no-replay", *arguments)
+    project.run_vfy(*native_arguments).expect(0)
+    artifacts = (".coverage", "coverage.json", ".vfy/test-history.sqlite3")
+    preserved = {name: (project.root / name).read_bytes() for name in artifacts}
+    unrelated = project.root / ".coverage.unrelated"
+    unrelated.write_bytes(preserved[".coverage"])
+    rejected = project.run_vfy(*native_arguments, env={"FAIL_CONTROLLER": "1"})
+    output = rejected.stdout + rejected.stderr
+    assert (project.root / "controller-hook-ran").exists(), output
+    assert "controller-report-sentinel" in output
+    assert rejected.returncode == reference.returncode, output
+    assert {name: (project.root / name).read_bytes() for name in artifacts} == preserved
+    assert not list(project.root.glob(".vfy-native-child-*"))
+    assert sorted(path.name for path in project.root.glob(".coverage.*")) == [unrelated.name]
+    assert unrelated.read_bytes() == preserved[".coverage"]
+
+
+def test_native_xdist_append_uses_configured_data_file(tmp_path: Path) -> None:
+    projects = {name: VfyProject(tmp_path / name) for name in ("reference", "native")}
+    for name, project in projects.items():
+        project.write("app.py", "def first():\n    return 1\ndef second():\n    return 2\n")
+        project.write(
+            "test_app.py",
+            "from app import first, second\n"
+            "def test_first():\n    assert first() == 1\n"
+            "def test_second():\n    assert second() == 2\n",
+        )
+        env = {"COVERAGE_FILE": str(project.root / "custom.coverage")}
+        for index, selected in enumerate(("test_first", "test_second")):
+            arguments = (
+                "--numprocesses=2",
+                "--cov=app",
+                "--cov-report=",
+                *(["--cov-append"] if index else []),
+                f"test_app.py::{selected}",
+            )
+            if name == "reference":
+                result = project.run_pytest(
+                    "-p",
+                    "pytest_cov",
+                    "-p",
+                    "xdist.plugin",
+                    *arguments,
+                    load_xdist=False,
+                    env=env,
+                )
+            else:
+                result = project.run_vfy(
+                    "test", "--engine=pytest-native", "--no-replay", *arguments, env=env
+                )
+            result.expect(0)
+        assert not list(project.root.glob(".vfy-native-child-*"))
+    assert (
+        projects["native"].lines("app.py", "custom.coverage")
+        == projects["reference"].lines("app.py", "custom.coverage")
+        == [1, 2, 3, 4]
+    )
