@@ -209,6 +209,7 @@ impl Resources {
 #[pyclass(frozen, module = "vfy._native._pytest")]
 pub(super) struct NativeGlobalCapture {
     resources: Mutex<Option<Resources>>,
+    view: Mutex<Option<Py<PyAny>>>,
     fixture: Mutex<Option<Py<PyAny>>>,
     state: AtomicU8,
     prepared: AtomicBool,
@@ -277,7 +278,9 @@ impl NativeGlobalCapture {
         let fixture_closed =
             fixture.map(|fixture| fixture.bind(py).call_method0("close").map(drop));
         let resources = locked(&self.resources, "capture resource")?.take();
+        let view = locked(&self.view, "capture view")?.take();
         self.state.store(CLOSED, Ordering::Release);
+        drop(view);
         let Some(resources) = resources else {
             return Ok(());
         };
@@ -304,6 +307,13 @@ impl NativeGlobalCapture {
 
 #[pymethods]
 impl NativeGlobalCapture {
+    #[getter]
+    fn _global_capturing(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+        Ok(locked(&self.view, "capture view")?
+            .as_ref()
+            .map(|view| view.clone_ref(py)))
+    }
+
     fn __call__(&self, py: Python<'_>) -> PyResult<()> {
         self.close(py)
     }
@@ -415,6 +425,11 @@ impl NativeGlobalCapture {
             if let Some(input) = &resources.input {
                 visit.call(input)?;
             }
+        }
+        if let Ok(view) = self.view.try_lock()
+            && let Some(view) = view.as_ref()
+        {
+            visit.call(view)?;
         }
         Ok(())
     }
@@ -589,6 +604,7 @@ pub(super) fn install(py: Python<'_>, context: &Context) -> PyResult<Option<Py<P
         py,
         NativeGlobalCapture {
             resources: Mutex::new(None),
+            view: Mutex::new(None),
             fixture: Mutex::new(None),
             state: AtomicU8::new(SUSPENDED),
             prepared: AtomicBool::new(false),
@@ -622,6 +638,11 @@ fn prepare(
     let output = resources.output.as_ref().map(|output| output.clone_ref(py));
     *locked(&capture.get().resources, "capture resource")? = Some(resources);
     let installed = (|| -> PyResult<()> {
+        let view = py
+            .import("vfy.independent.stdio")?
+            .getattr("GlobalCaptureView")?
+            .call1((input.as_ref().map(|input| input.bind(py)),))?;
+        *locked(&capture.get().view, "capture view")? = Some(view.unbind());
         if let Some(output) = output {
             output.bind(py, capture.bind(py))?;
         }
