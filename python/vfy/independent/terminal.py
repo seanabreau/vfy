@@ -130,7 +130,7 @@ class TerminalReporter:
         if status_index is None or collection_finish is None:
             # Reporter plug-ins such as pytest-pretty construct a replacement the way
             # pytest does and swap it in; it reports through the same native session.
-            current = config.pluginmanager.get_plugin("terminalreporter")
+            current = cast("TerminalReporter", config.pluginmanager.get_plugin("terminalreporter"))
             status_index = current._status_index
             collection_finish = current._collection_finish
         self.config = config
