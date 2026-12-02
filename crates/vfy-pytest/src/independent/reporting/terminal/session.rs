@@ -338,7 +338,10 @@ fn warning_summary(reporter: &Bound<'_, PyAny>) -> PyResult<()> {
     } else {
         "warnings summary"
     };
-    reporter.call_method1("write_sep", ("=", title))?;
+    let markup = PyDict::new(reporter.py());
+    markup.set_item("yellow", true)?;
+    markup.set_item("bold", false)?;
+    reporter.call_method("write_sep", ("=", title), Some(&markup))?;
     let writer = reporter.getattr("_tw")?;
     for (message, records) in groups {
         writer.call_method1("line", (warning_locations(reporter, &records)?,))?;
@@ -365,13 +368,11 @@ fn warning_locations(reporter: &Bound<'_, PyAny>, records: &[&WarningRecord]) ->
     let mut locations = Vec::new();
     for record in records {
         if record.nodeid.is_empty() {
+            let invocation_dir = reporter.getattr("config")?.getattr("_invocation_dir")?;
             let path = reporter
                 .py()
                 .import("os.path")?
-                .call_method1(
-                    "relpath",
-                    (&record.filename, reporter.getattr("startpath")?),
-                )?
+                .call_method1("relpath", (&record.filename, invocation_dir))?
                 .extract::<String>()?;
             locations.push(format!("{path}:{}", record.lineno));
         } else {
