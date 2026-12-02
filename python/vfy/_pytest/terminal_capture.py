@@ -193,6 +193,7 @@ def _native_summary_data(
     *,
     subtests_forwarded: bool | None = None,
     subtest_verbosity: int | None = None,
+    include_durations: bool = True,
 ) -> _TerminalSummary:
     stats = terminalreporter.stats
     if subtests_forwarded is None:
@@ -203,7 +204,7 @@ def _native_summary_data(
         subtest_verbosity = config.get_verbosity("subtests")
     return result.terminal_summary(
         {
-            "durations": config.option.durations,
+            "durations": config.option.durations if include_durations else None,
             "durations_min": config.option.durations_min,
             "verbosity": config.get_verbosity(),
             "fullwidth": terminalreporter._tw.fullwidth,
@@ -236,6 +237,12 @@ def _render_native_terminal_summary(
 ) -> None:
     """Supply pytest's final summary from the Rust-owned aggregate."""
     if config.option.no_summary and tuple(map(int, pytest.version_tuple[:2])) >= (9, 2):
+        # Pytest 9.2 still runs the JUnit hook and the duration hook, in that order.
+        _write_xml_path(terminalreporter, config, result)
+        if config.option.durations is not None:
+            _write_native_durations(
+                terminalreporter, _native_summary_data(terminalreporter, config, result)
+            )
         return
     stats = terminalreporter.stats
     # Serial unittest callbacks already give pytest its subtest reports. Worker
@@ -272,16 +279,19 @@ def _render_native_terminal_summary(
         subtests_forwarded=subtests_forwarded,
         subtest_verbosity=subtest_verbosity,
     )
-    duration_heading = summary["duration_heading"]
-    duration_lines = summary["duration_lines"]
     if summary["short_lines"]:
         terminalreporter.write_sep("=", "short test summary info")
         for line in summary["short_lines"]:
             terminalreporter.write_line(line)
-    if duration_heading is not None:
-        terminalreporter.write_sep("=", duration_heading)
-        for line in duration_lines:
-            terminalreporter.write_line(line)
+    _write_native_durations(terminalreporter, summary)
+    _write_xml_path(terminalreporter, config, result)
+
+    _bind_summary_stats(terminalreporter, lambda: summary)
+
+
+def _write_xml_path(
+    terminalreporter: TerminalReporter, config: Config, result: NativeRunResult
+) -> None:
     if (
         config.option.xmlpath
         and config.get_verbosity() >= 0
@@ -290,7 +300,12 @@ def _render_native_terminal_summary(
         xmlpath = os.path.abspath(os.path.expandvars(os.path.expanduser(config.option.xmlpath)))
         terminalreporter.write_sep("-", f"generated xml file: {xmlpath}")
 
-    _bind_summary_stats(terminalreporter, lambda: summary)
+
+def _write_native_durations(terminalreporter: TerminalReporter, summary: _TerminalSummary) -> None:
+    if (heading := summary["duration_heading"]) is not None:
+        terminalreporter.write_sep("=", heading)
+        for line in summary["duration_lines"]:
+            terminalreporter.write_line(line)
 
 
 def _bind_summary_stats(
@@ -311,5 +326,6 @@ def _install_native_summary_stats(
 ) -> None:
     """Build totals at pytest's normal summary point, after session hooks run."""
     _bind_summary_stats(
-        terminalreporter, lambda: _native_summary_data(terminalreporter, config, result)
+        terminalreporter,
+        lambda: _native_summary_data(terminalreporter, config, result, include_durations=False),
     )
