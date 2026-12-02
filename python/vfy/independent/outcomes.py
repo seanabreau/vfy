@@ -57,7 +57,14 @@ def _remove_ansi_escape_sequences(text: str) -> str:
 
 
 _PACKAGES = frozenset(
-    {"_pytest", "_pytest._code", "_pytest.assertion", "_pytest.config", "_pytest.mark"}
+    {
+        "_pytest",
+        "_pytest._code",
+        "_pytest._io",
+        "_pytest.assertion",
+        "_pytest.config",
+        "_pytest.mark",
+    }
 )
 
 
@@ -78,6 +85,7 @@ def _exports() -> dict[str, dict[str, object]]:
         ReprTracebackNative,
         TerminalRepr,
     )
+    from .pprint import PrettyPrinter  # noqa: PLC0415 - avoids a facade cycle
     from .protocol import (  # noqa: PLC0415 - avoids a facade cycle
         Collector,
         Config,
@@ -214,6 +222,7 @@ def _exports() -> dict[str, dict[str, object]]:
             "PytestUnhandledThreadExceptionWarning": (facade.PytestUnhandledThreadExceptionWarning),
         },
         "_pytest._io": {"TerminalWriter": TerminalWriter, "get_terminal_width": get_terminal_width},
+        "_pytest._io.pprint": {"PrettyPrinter": PrettyPrinter},
         "_pytest.assertion": {},
         "_pytest.assertion.rewrite": {
             "AssertionRewritingHook": AssertionRewritingHook,
