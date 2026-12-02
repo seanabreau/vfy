@@ -256,7 +256,7 @@ pub(in crate::independent) fn validate_xdist_mode(
             .is_truthy()?
         {
             return Err(crate::UnsupportedFeatureError::new_err(format!(
-                "option '{name}' requires unsupported xdist execution in independent pytest. Run pytest with pytest-xdist to keep this option. For vfy coverage, add `-p no:pytest_cov -p vfy.pytest_plugin --cov`"
+                "option '{name}' requires unsupported xdist execution in independent pytest. Use `vfy test --engine=pytest-native` with vfy[pytest] and pytest-xdist installed, or run pytest with pytest-xdist and add `-p no:pytest_cov -p vfy.pytest_plugin --cov` for vfy coverage"
             )));
         }
     }
@@ -266,7 +266,7 @@ pub(in crate::independent) fn validate_xdist_mode(
             .extract::<String>()?;
         if dist != "no" {
             return Err(crate::UnsupportedFeatureError::new_err(format!(
-                "independent pytest supports xdist --dist=no. Run pytest with pytest-xdist and --dist={dist} to keep the requested scheduler. For vfy coverage, add `-p no:pytest_cov -p vfy.pytest_plugin --cov`"
+                "independent pytest supports xdist --dist=no. To run --dist={dist}, use `vfy test --engine=pytest-native` with vfy[pytest] and pytest-xdist installed, or run pytest with pytest-xdist and add `-p no:pytest_cov -p vfy.pytest_plugin --cov` for vfy coverage"
             )));
         }
         for name in ["rsyncdirs", "rsyncignore", "looponfailroots"] {
