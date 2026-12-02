@@ -94,6 +94,8 @@ class _VfyHtmlReporter:
             self._native_results = None
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
+        if (html_error := getattr(report, "vfy_html_error", None)) is not None:
+            raise ValueError(html_error)
         if report.when in {"setup", "call", "teardown"}:
             # Each-mode xdist executes the same node ID once in every worker.
             key = (str(report.nodeid), str(getattr(report, "worker_id", "")))
