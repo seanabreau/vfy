@@ -288,7 +288,11 @@
    "tests"
   ],
   "python": "3.13",
-  "notes": "Uses upstream tests dependency group and standard extra. Stock and vfy parity has not yet been verified for this recipe."
+  "pytest_args": [
+   "-p",
+   "no:sugar"
+  ],
+  "notes": "Uses the upstream tests dependency group and standard extra. Both routes use the default terminal reporter. Stock and vfy parity has not yet been verified for this recipe."
  },
  {
   "name": "filelock",
