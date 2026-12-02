@@ -169,6 +169,32 @@ impl<'py> Collector<'py> {
         Ok(id)
     }
 
+    /// Return the function pytest inspects, or `None` when `__test__` is false.
+    ///
+    /// A static test is stored as a `staticmethod`, whose marks and coroutine
+    /// flag live on the wrapped function.
+    fn eligible_test_function(
+        &self,
+        callable: &Bound<'py, PyAny>,
+        class: Option<&Bound<'py, PyAny>>,
+        binding: ArgumentBinding,
+    ) -> PyResult<Option<Bound<'py, PyAny>>> {
+        let collected = |object: &Bound<'py, PyAny>| -> PyResult<bool> {
+            match object.getattr_opt("__test__")? {
+                Some(eligibility) => eligibility.is_truthy(),
+                None => Ok(true),
+            }
+        };
+        if !collected(callable)? {
+            return Ok(None);
+        }
+        if class.is_none() || !matches!(binding, ArgumentBinding::Function) {
+            return Ok(Some(callable.clone()));
+        }
+        let function = callable.getattr(pyo3::intern!(self.py, "__func__"))?;
+        Ok(collected(&function)?.then_some(function))
+    }
+
     pub(super) fn add_test(
         &mut self,
         file: &CollectionFile,
@@ -177,22 +203,11 @@ impl<'py> Collector<'py> {
         class: Option<&Bound<'py, PyAny>>,
         chains: &Arc<FixtureChains>,
     ) -> PyResult<Vec<arena::CollectionNodeId>> {
-        if callable.hasattr("__test__")? && !callable.getattr("__test__")?.is_truthy()? {
-            return Ok(Vec::new());
-        }
         let binding = self.test_argument_binding(class, name)?;
-        let static_function;
-        let callable = if class.is_some() && matches!(binding, ArgumentBinding::Function) {
-            static_function = callable.getattr(pyo3::intern!(self.py, "__func__"))?;
-            if let Some(eligibility) = static_function.getattr_opt("__test__")?
-                && !eligibility.is_truthy()?
-            {
-                return Ok(Vec::new());
-            }
-            &static_function
-        } else {
-            callable
+        let Some(callable) = self.eligible_test_function(callable, class, binding)? else {
+            return Ok(Vec::new());
         };
+        let callable = &callable;
         self.validate_test_callable(callable, file, name)?;
         let marks = self.test_marks(callable, class)?;
         let (arguments, argument_keys) = arguments_with_keys(callable, binding)?;
@@ -222,7 +237,6 @@ impl<'py> Collector<'py> {
             })),
             owners: scope_owners(file, name, class),
         };
-        let marker_count = marks.len();
         let definition = self.generate_tests(callable, class, &definition_plan, &marks)?;
         let escaping = self.test_id_escaping()?;
         let empty_policy = self.ini_string("empty_parameter_set_mark")?;
@@ -231,7 +245,7 @@ impl<'py> Collector<'py> {
             nodeid: &definition_plan.nodeid,
             empty_policy: &empty_policy,
             escaping,
-            marker_count,
+            marker_count: marks.len(),
         };
         let rows = parameter_rows(&generation, &marks)?;
         self.asyncio_roots(callable, &marks, &rows, function_mark_count, &mut roots)?;
