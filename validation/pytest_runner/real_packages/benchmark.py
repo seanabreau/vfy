@@ -2,7 +2,8 @@
 
 By default, samples omit corpus-added result files and check exit status and
 terminal counts. With --verify-cases, both routes write a JUnit report during
-the timed command and each sample checks cases against preflight. Only the
+the timed command and each sample checks cases against preflight. POSIX samples
+also record CPU time accounted to the reaped child process. Only the
 harness-owned .vfy and .pytest_cache directories are reset between commands.
 """
 
@@ -459,6 +460,15 @@ def _probe(
     return current
 
 
+def _child_cpu_ms() -> float | None:
+    if sys.platform not in {"linux", "darwin"}:
+        return None
+    import resource  # noqa: PLC0415 - POSIX-only child accounting
+
+    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return (usage.ru_utime + usage.ru_stime) * 1_000
+
+
 def _sample(
     name: str,
     entry: dict[str, Any],
@@ -511,6 +521,7 @@ def _sample(
         )
         + "\n"
     )
+    cpu_started = _child_cpu_ms()
     started = time.perf_counter_ns()
     try:
         completed = run_captured(
@@ -529,6 +540,7 @@ def _sample(
         (destination / "result.json").write_text(json.dumps(row, indent=2) + "\n")
         raise ValueError(f"{name} {route}: sample timed out; see {destination}") from error
     elapsed_ms = (time.perf_counter_ns() - started) / 1_000_000
+    cpu_finished = _child_cpu_ms()
     (destination / "stdout.txt").write_text(completed.stdout, encoding="utf-8")
     (destination / "stderr.txt").write_text(completed.stderr, encoding="utf-8")
     transcript = completed.stdout + completed.stderr
@@ -541,6 +553,8 @@ def _sample(
         "exit": completed.returncode,
         "counts": counts,
     }
+    if cpu_started is not None and cpu_finished is not None:
+        row["cpu_ms"] = cpu_finished - cpu_started
     if expected_cases is not None:
         try:
             cases = corpus._cases(report)
@@ -648,16 +662,28 @@ def _run_package(
             raise ValueError(f"{name}: corpus evidence changed during samples")
         for route in selected_routes:
             _probe(routes[route]["python"], cwd, routes[route]["env"], outcomes[route], entry)
+    measured = [record for record in records if record["phase"] == "sample"]
+    cpu = (
+        {
+            "cpu_summary": {
+                route: summarize(
+                    [record["cpu_ms"] for record in measured if record["route"] == route]
+                )
+                for route in selected_routes
+            }
+        }
+        if all("cpu_ms" in record for record in measured)
+        else {}
+    )
     return {
         "recipe": corpus._recipe(entry),
         "source": identity,
         "artifact_sha256": wheel["sha256"],
         "receipt_sha256": receipt_hashes,
         "samples": records,
+        **cpu,
         "summary": {
-            route: summarize(
-                [r["elapsed_ms"] for r in records if r["route"] == route and r["phase"] == "sample"]
-            )
+            route: summarize([r["elapsed_ms"] for r in measured if r["route"] == route])
             for route in selected_routes
         },
     }
