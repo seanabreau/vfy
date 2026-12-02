@@ -79,6 +79,8 @@ PYTEST = "pytest==9.1.1"
 TIMEOUT = int(os.environ.get("CORPUS_TIMEOUT", "2400"))
 _COUNT = re.compile(r"(\d[\d,]*) (subtests \w+|\w+)")
 _ANSI_STYLE = re.compile(r"\x1b\[[\d;]*m")
+_PRETTY_HEADER = re.compile(r"Results \(\d+(?:\.\d+)?s\):")
+_PRETTY_ROW = re.compile(r"\s+(\d{1,3}(?:,\d{3})+|\d+) (subtests \w+|\w+)")
 _SUMMARY = re.compile(
     r"(?:no tests ran|\d[\d,]* (?:subtests \w+|\w+)"
     r"(?:, \d[\d,]* (?:subtests \w+|\w+))*)"
@@ -324,15 +326,47 @@ def _prepare_bare(entry: Entry) -> str:
     return ""
 
 
+def _pretty_summary(lines: list[str], start: int) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for raw in lines[start + 1 :]:
+        line = _ANSI_STYLE.sub("", raw.rstrip("\r\n"))
+        if not line or not line[0].isspace():
+            break
+        row = _PRETTY_ROW.fullmatch(line)
+        if row is None or not raw.endswith("\n"):
+            return {}
+        number, word = row.groups()
+        outcome = {"error": "errors", "warning": "warnings"}.get(word, word)
+        if outcome not in _OUTCOMES | {"warnings"} or outcome in counts:
+            return {}
+        counts[outcome] = int(number.replace(",", ""))
+    counts.pop("warnings", None)
+    return counts
+
+
 def summary(text: str) -> dict[str, int]:
     """Read final pytest-style outcome counts, rejecting a truncated final summary."""
-    for raw_line in reversed(text.splitlines()):
+    lines = text.splitlines(keepends=True)
+    for index in range(len(lines) - 1, -1, -1):
+        raw_line = lines[index]
         line = _ANSI_STYLE.sub("", raw_line).strip().strip("=").strip()
+        if _PRETTY_HEADER.fullmatch(line):
+            if not raw_line.endswith("\n"):
+                return {}
+            return _pretty_summary(lines, index)
         if _SUMMARY.fullmatch(line) is None:
             first = _COUNT.match(line)
             if line.startswith("no tests ran") or (
                 first is not None and first[2] in _OUTCOMES | {"warning", "warnings"}
             ):
+                # Pretty's rows precede their header when scanning backwards.
+                preceding = index
+                while preceding >= 0 and _ANSI_STYLE.sub("", lines[preceding]).startswith(" "):
+                    preceding -= 1
+                if preceding >= 0 and _PRETTY_HEADER.fullmatch(
+                    _ANSI_STYLE.sub("", lines[preceding]).strip()
+                ):
+                    continue
                 return {}
             continue
         counts: dict[str, int] = {}
