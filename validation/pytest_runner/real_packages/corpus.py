@@ -399,7 +399,15 @@ def _configure_path_environment(entry: Entry, checkout: Path, environment: dict[
 
 
 def _recorded_environment(entry: Entry, environment: dict[str, str]) -> dict[str, str | None]:
-    names = ["PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTHONHASHSEED", "LANG", "LC_ALL", "TZ"]
+    names = [
+        "PYTEST_ADDOPTS",
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD",
+        "PYTEST_PLUGINS",
+        "PYTHONHASHSEED",
+        "LANG",
+        "LC_ALL",
+        "TZ",
+    ]
     if _collection_time(entry) is not None:
         names.extend(["PYTHONPATH", "VFY_CORPUS_COLLECTION_CLOCK"])
     names.extend(entry.get("env_paths", {}))
