@@ -1296,6 +1296,10 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
 
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_call(item: pytest.Item) -> Generator[None, Result[None], None]:
+    if _env_coverage is None:
+        yield
+        return
+
     # Custom ``pytest.Item`` subclasses have no fixture names.
     disabled = bool(
         item.get_closest_marker("no_cover") or "no_cover" in getattr(item, "fixturenames", ())
