@@ -246,7 +246,7 @@ pub(super) fn resolve_test_arguments(
                 .is_some_and(|names| names.contains(name))
         {
             live_callspec_parameter(item, name, scope_lookup, callspec_reader.as_deref())?
-                .map(|parameter| parameter.value)
+                .map(|parameter| parameter.parameter.value)
                 .ok_or_else(|| PyAttributeError::new_err("param"))?
         } else if let Some(value) = plan
             .direct_parameters
