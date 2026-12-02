@@ -141,8 +141,14 @@ pub(super) fn format_skip_diagnostic_with_location(
         .getattr("ExceptionInfo")?
         .call_method1("from_exception", (error.value(py),))?;
     let crash = exception_info.call_method0("_getreprcrash")?;
-    let message = crash.getattr("message")?.extract::<String>()?;
-    let use_item_location = error.value(py).getattr("_use_item_location")?.is_truthy()?;
+    let message = if crash.is_none() {
+        exception_info.call_method1("exconly", (true,))?.extract()?
+    } else {
+        crash.getattr("message")?.extract::<String>()?
+    };
+    // The native caller has no Python runner frame when user frames are hidden.
+    let use_item_location =
+        crash.is_none() || error.value(py).getattr("_use_item_location")?.is_truthy()?;
     let location = if use_item_location {
         skip_item_location(item)?
     } else {
@@ -395,24 +401,12 @@ pub(super) fn canonical_pytest_exception(
         };
         return Ok(Some(value));
     }
-    if error.traceback(py).is_none() {
-        let message = error.to_string();
-        return Ok(Some(if outcome == ExecutionOutcome::Skipped {
-            message.trim_end().to_owned()
-        } else {
-            message
-        }));
-    }
     if outcome == ExecutionOutcome::Skipped {
-        let exception_info = py
-            .import("_pytest._code.code")?
-            .getattr("ExceptionInfo")?
-            .call_method1("from_exception", (error.value(py),))?;
-        return exception_info
-            .call_method0("_getreprcrash")?
-            .getattr("message")?
-            .extract()
-            .map(Some);
+        return format_skip_diagnostic_with_location(py, item, error)
+            .map(|diagnostic| Some(diagnostic.exception));
+    }
+    if error.traceback(py).is_none() {
+        return Ok(Some(error.to_string()));
     }
 
     // Diagnostic rendering can invoke user repr callbacks. Reuse the same

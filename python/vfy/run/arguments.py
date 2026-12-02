@@ -37,6 +37,7 @@ from .engine import (
     _report_native_plugin_omissions,
     _select_test_engine,
     _without_pytest_cov_loads,
+    _xdist_plugin_specified,
     native_plugin_plan,
 )
 from .plan import SelectionPlan, _selection_message
@@ -158,7 +159,7 @@ def _execution_plugin_arguments(
         plugins.extend(("-p", "no:vfy._pytest.native_pytest"))
     if plugins and not native_pytest and os.environ.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD"):
         configured = [*configuration.effective_args, *pytest_args]
-        if (
+        if not _xdist_plugin_specified(configuration, plugin_names) and (
             _explicit_numprocesses(configured)
             or _pytest_option(configured, "--dist") is not None
             or args.confirm_failures

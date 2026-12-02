@@ -295,6 +295,63 @@ def test_default_exclusions_cover_typed_protocol_and_overload_bodies(tmp_path: P
     _assert_statements_match(source, config_file=False)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "from typing import Protocol\nclass C(Protocol):\n\n    def f(self):\n        ...\n",
+        "class C:\n    # pragma: no cover\n    value = 1\n",
+        "if True:\n\n    def f():\n        ...\n",
+        "class C:\n    def f(self):\n        ...\n",
+        "class C:\n\n    # comment\n    def f(self):\n        ...\n",
+        "class C(\n    object,\n):  # pragma: no cover\n    value = 1\n",
+        "if (\n    True  # pragma: no cover\n):\n    value = 1\n",
+        "@decorator  # pragma: no cover\nclass C:\n    value = 1\n",
+        "if True: value = 1  # pragma: no cover\n",
+        "if True: value = (\n    1  # pragma: no cover\n)\n",
+        "match 1:\n\n    # pragma: no cover\n    case 1:\n        value = 1\n",
+        "def f():\n\n    ...\n",
+    ],
+)
+def test_exclusion_matches_compound_header_not_gap(tmp_path: Path, text: str) -> None:
+    source = tmp_path / "compound.py"
+    source.write_text(text, encoding="utf-8")
+    _assert_statements_match(source, config_file=False)
+    _assert_branch_records_match(source, tmp_path, config_file=False)
+
+    records = []
+    for tool in (CoveragePy, Coverage):
+        measured = tool(data_file=None, config_file=False)
+        try:
+            measured.get_data().add_lines({str(source): set(range(1, len(text.splitlines()) + 1))})
+            output = tmp_path / f"{tool.__module__}.json"
+            measured.json_report(morfs=[str(source)], outfile=str(output))
+            record = next(iter(json.loads(output.read_text(encoding="utf-8"))["files"].values()))
+            records.append(
+                {field: record[field] for field in ("executed_lines", "excluded_lines", "summary")}
+            )
+        finally:
+            measured.get_data().close(force=True)
+    assert records[1] == records[0]
+
+
+@pytest.mark.parametrize("patterns", [[], ["gap marker"], ["header marker"]])
+def test_compound_header_exclusions_respect_replacement_patterns(
+    tmp_path: Path, patterns: list[str]
+) -> None:
+    source = tmp_path / "configured.py"
+    source.write_text(
+        "if True:  # header marker\n    # gap marker\n    value = 1\n",
+        encoding="utf-8",
+    )
+    _assert_branch_records_match(source, tmp_path, config_file=False, exclude_lines=patterns)
+
+
+def test_compound_header_exclusions_respect_additive_pattern(tmp_path: Path) -> None:
+    source = tmp_path / "configured.py"
+    source.write_text("class C:\n    # gap marker\n    value = 1\n", encoding="utf-8")
+    _assert_branch_records_match(source, tmp_path, config_file=False, exclude=["gap marker"])
+
+
 def test_bare_annotations_follow_their_execution_scope(tmp_path: Path) -> None:
     source = tmp_path / "annotations.py"
     source.write_text(

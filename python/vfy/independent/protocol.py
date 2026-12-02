@@ -17,6 +17,7 @@ from collections.abc import (
 )
 from contextlib import AbstractContextManager
 from copy import deepcopy
+from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 from types import SimpleNamespace
@@ -340,6 +341,25 @@ class _InicfgView(Mapping[str, object]):
 class Config:
     """Expose configuration values already resolved by the native frontend."""
 
+    @dataclass(frozen=True)
+    class InvocationParams:
+        """The arguments, programmatic plug-ins, and directory of the invocation."""
+
+        args: tuple[str, ...]
+        plugins: Sequence[object] | None
+        dir: Path
+
+        def __init__(
+            self,
+            *,
+            args: Iterable[str],
+            plugins: Sequence[object] | None,
+            dir: Path,  # noqa: A002 - Pytest accepts this keyword in the public constructor.
+        ) -> None:
+            object.__setattr__(self, "args", tuple(args))
+            object.__setattr__(self, "plugins", plugins)
+            object.__setattr__(self, "dir", dir)
+
     cache: Cache
     _parser: Parser
 
@@ -371,6 +391,15 @@ class Config:
         self._cleanup: list[Callable[[], object]] = []
         self._configured = False
         self.stash = Stash()
+
+    @cached_property
+    def invocation_params(self) -> InvocationParams:
+        """Materialize the public invocation record when a caller needs it."""
+        return self.InvocationParams(
+            args=self._configuration.plugin_preparse_args().cli_args,
+            plugins=None,
+            dir=self._invocation_dir,
+        )
 
     @property
     def inicfg(self) -> Mapping[str, object]:
