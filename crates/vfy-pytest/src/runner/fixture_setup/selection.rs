@@ -181,7 +181,7 @@ pub(super) fn active_fixture_outcome(
     fixture_use: &FixtureUse,
     same_name_depth: usize,
 ) -> PyResult<Option<(CacheKey, PyResult<Py<PyAny>>)>> {
-    let mut state = runtime.lock();
+    let state = runtime.lock();
     if state
         .resolving
         .iter()
@@ -195,44 +195,74 @@ pub(super) fn active_fixture_outcome(
     let cached = state
         .active_by_fixture
         .get(&fixture_use.fixture)
-        .map(|key| -> PyResult<Option<(CacheKey, FixtureOutcome)>> {
-            let instance = state
-                .cache
-                .get(key)
-                .ok_or_else(|| PyRuntimeError::new_err("active fixture has no cached instance"))?;
-            let fixture = &state.suite.fixtures()[fixture_use.fixture.index()];
-            // An unparameterized leaf has no dependency invalidations or user
-            // equality callbacks to replay on the next test. Keep requests from
-            // inactive owners, async runners, and legacy finalizer ordering on
-            // the full setup path.
-            let reusable_leaf = instance.last_resolved_test != test_index
-                && !state.compatibility.legacy_fixture_order
-                && !fixture.parameterized
-                && fixture_use.param.is_none()
-                && instance.param.is_none()
-                && fixture.dependencies.iter().all(|name| name == "request")
-                && state.suite.fixture_bindings[fixture_use.fixture.index()]
-                    .callable
-                    .async_loop_scope
-                    .is_none()
-                && state.active_function == Some(TestId::from_index(test_index))
-                && state.active_nodes.contains(&fixture_use.owner)
-                && matches!(&instance.outcome, FixtureOutcome::Value(_));
-            if (instance.last_resolved_test != test_index && !reusable_leaf)
-                || (state.compatibility.legacy_fixture_order && instance.registered_owner.is_none())
-            {
-                return Ok(None);
-            }
-            Ok(Some((key.clone(), instance.outcome.clone_ref(py))))
-        })
+        .map(
+            |key| -> PyResult<Option<(CacheKey, FixtureOutcome, Option<_>)>> {
+                let instance = state.cache.get(key).ok_or_else(|| {
+                    PyRuntimeError::new_err("active fixture has no cached instance")
+                })?;
+                let fixture = &state.suite.fixtures()[fixture_use.fixture.index()];
+                // An unparameterized leaf has no dependency invalidations or user
+                // equality callbacks to replay on the next test. Keep requests from
+                // inactive owners, async runners, and legacy finalizer ordering on
+                // the full setup path.
+                let reusable_leaf = instance.last_resolved_test != test_index
+                    && !state.compatibility.legacy_fixture_order
+                    && !fixture.parameterized
+                    && fixture_use.param.is_none()
+                    && instance.param.is_none()
+                    && fixture.dependencies.iter().all(|name| name == "request")
+                    && state.suite.fixture_bindings[fixture_use.fixture.index()]
+                        .callable
+                        .async_loop_scope
+                        .is_none()
+                    && state.active_function == Some(TestId::from_index(test_index))
+                    && state.active_nodes.contains(&fixture_use.owner)
+                    && matches!(&instance.outcome, FixtureOutcome::Value(_));
+                if (instance.last_resolved_test != test_index && !reusable_leaf)
+                    || (state.compatibility.legacy_fixture_order
+                        && instance.registered_owner.is_none())
+                {
+                    return Ok(None);
+                }
+                let live_dependencies = reusable_leaf.then(|| {
+                    (
+                        state.suite.fixture_bindings[fixture_use.fixture.index()]
+                            .definition
+                            .clone_ref(py),
+                        fixture.dependencies.len(),
+                    )
+                });
+                Ok(Some((
+                    key.clone(),
+                    instance.outcome.clone_ref(py),
+                    live_dependencies,
+                )))
+            },
+        )
         .transpose()
         .map(Option::flatten)?;
-    if let Some((key, FixtureOutcome::Value(_))) = &cached
-        && let Some(instance) = state.cache.get_mut(key)
+    let restore_traceback = state.compatibility.cached_fixture_error_traceback;
+    drop(state);
+    let Some((key, outcome, live_dependencies)) = cached else {
+        return Ok(None);
+    };
+    if let Some((definition, expected_len)) = live_dependencies {
+        let names = definition.bind(py).getattr("argnames")?;
+        let mut count = 0;
+        for name in names.try_iter()? {
+            if name?.extract::<&str>()? != "request" {
+                return Ok(None);
+            }
+            count += 1;
+        }
+        if count != expected_len {
+            return Ok(None);
+        }
+    }
+    if matches!(&outcome, FixtureOutcome::Value(_))
+        && let Some(instance) = runtime.lock().cache.get_mut(&key)
     {
         instance.last_resolved_test = test_index;
     }
-    let restore_traceback = state.compatibility.cached_fixture_error_traceback;
-    drop(state);
-    Ok(cached.map(|(key, outcome)| (key, outcome.clone_result(py, restore_traceback))))
+    Ok(Some((key, outcome.clone_result(py, restore_traceback))))
 }
