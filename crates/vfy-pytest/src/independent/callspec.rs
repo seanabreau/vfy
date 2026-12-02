@@ -159,7 +159,7 @@ pub(crate) fn independent_callspec_setmulti(
     callspec: &Bound<'_, PyAny>,
     argnames: &Bound<'_, PyAny>,
     valset: &Bound<'_, PyAny>,
-    identifier: &str,
+    identifier: &Bound<'_, PyAny>,
     marks: &Bound<'_, PyAny>,
     scope: &Bound<'_, PyAny>,
     param_index: &Bound<'_, PyAny>,
@@ -206,7 +206,9 @@ pub(crate) fn independent_callspec_setmulti(
             .try_iter()?
             .collect::<PyResult<Vec<_>>>()?,
     )?;
-    ids.append(identifier)?;
+    if !identifier.is(&Module::Facade.get(py)?.getattr("HIDDEN_PARAM")?) {
+        ids.append(identifier)?;
+    }
     let combined_marks = PyList::new(
         py,
         callspec
