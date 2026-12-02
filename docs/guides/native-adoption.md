@@ -232,8 +232,14 @@ other execution hooks are rejected.
 
 Load pytest's `pytester` fixture with `-p pytester` or a root
 `conftest.py` declaration such as `pytest_plugins = ["pytester"]`.
-The helper plug-in `pytester_assertions` is also accepted. Nested pytester runs
-use stock pytest.
+With the default engine, use `--runpytest=subprocess` or call
+`runpytest_subprocess()` explicitly. The `pytester` and legacy `testdir`
+fixtures support creating Python and conftest files, running a nested pytest
+subprocess, and checking its outcomes and output lines. The nested command uses
+the active Python interpreter and requires installed pytest. In-process pytester
+runs are unsupported by the default engine. The `pytest-native` route also
+accepts the `pytester_assertions` helper plug-in and uses stock pytest for nested
+runs.
 
 <a id="project-phase-hooks"></a>
 

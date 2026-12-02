@@ -471,11 +471,21 @@ impl<'py> Collector<'py> {
         }
         match name {
             // pytest loads these builtin plug-ins itself; `-p` names them as no-ops.
-            // vfy does not run pytest in-process, so `pytester` is a no-op too and its
-            // fixture is absent; tests that request it report the missing fixture.
             "mark" | "main" | "runner" | "helpconfig" | "python" | "debugging" | "unittest"
             | "skipping" | "pastebin" | "assertion" | "freeze_support" | "setuponly"
-            | "setupplan" | "stepwise" | "reports" | "python_path" | "pytester" => {
+            | "setupplan" | "stepwise" | "reports" | "python_path" => {
+                return Ok(());
+            }
+            "pytester" => {
+                let context = self.context.as_ref().ok_or_else(|| {
+                    pyo3::exceptions::PyRuntimeError::new_err(
+                        "pytester requires a configured collector",
+                    )
+                })?;
+                let plugin = self.py.import("vfy.independent.pytester")?;
+                context.register(self.py, plugin.clone().into_any().unbind(), name)?;
+                self.plugins
+                    .insert(name.to_owned(), plugin.into_any().unbind());
                 return Ok(());
             }
             "warnings" => return self.activate_warning_provider(),
