@@ -14,6 +14,23 @@ pytestmark = requires_native_pytest
 _SOURCE = isolated_vfy_path()
 
 
+def test_ordinary_rewriting_does_not_load_mutation_support(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_assertions.py",
+        "import sys\n\ndef test_rewritten():\n"
+        "    assert 'vfy.mutation' not in sys.modules\n"
+        "    left, right = 1, 2\n"
+        "    assert left == right\n",
+    )
+    for engine in ("stock", "native"):
+        result = project.run_engine(
+            engine, "-q", env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PYTHONPATH": _SOURCE}
+        )
+        result.expect(1)
+        assert "assert 1 == 2" in result.stdout
+
+
 def test_assertion_values_messages_and_helper_registration_match_pytest(tmp_path: Path) -> None:
     project = VfyProject(tmp_path)
     project.write(
