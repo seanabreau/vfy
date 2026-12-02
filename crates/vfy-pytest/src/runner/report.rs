@@ -447,9 +447,19 @@ pub(super) fn canonical_pytest_exception(
 }
 
 pub(super) fn reject_anyio_test(py: Python<'_>) -> PyResult<()> {
-    let message = "vfy native execution does not support AnyIO tests.\n\
+    reject_async_backend_test(py, "AnyIO")
+}
+
+pub(super) fn reject_trio_test(py: Python<'_>) -> PyResult<()> {
+    reject_async_backend_test(py, "pytest-trio")
+}
+
+fn reject_async_backend_test(py: Python<'_>, backend: &str) -> PyResult<()> {
+    let message = format!(
+        "vfy native execution does not support {backend} tests.\n\
         Run them with stock pytest and vfy coverage:\n\
-        pytest -p no:pytest_cov -p vfy.pytest_plugin --cov";
+        pytest -p no:pytest_cov -p vfy.pytest_plugin --cov"
+    );
     let outcomes = py.import("_pytest.outcomes")?;
     if py.import("_pytest.python")?.hasattr("async_fail")? {
         let kwargs = PyDict::new(py);
@@ -460,7 +470,7 @@ pub(super) fn reject_anyio_test(py: Python<'_>) -> PyResult<()> {
         let warning = py
             .import("_pytest.warning_types")?
             .getattr("PytestUnhandledCoroutineWarning")?
-            .call1((message,))?;
+            .call1((&message,))?;
         py.import("warnings")?.call_method1("warn", (warning,))?;
         outcomes.call_method1("skip", (message,))?;
     }

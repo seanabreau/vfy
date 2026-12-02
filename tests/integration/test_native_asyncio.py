@@ -706,6 +706,33 @@ def test_case(rewrite): pass
     assert results["pytest-native"].returncode == results["pytest"].returncode
 
 
+@pytest.mark.parametrize("workers", [1, 2], ids=["serial", "xdist"])
+def test_unhandled_trio_test_reports_how_to_keep_pytest_trio(tmp_path: Path, workers: int) -> None:
+    project = VfyProject(tmp_path)
+    project.write("pytest.ini", "[pytest]\nmarkers = trio: requires pytest-trio\n")
+    project.write(
+        "test_case.py",
+        "from pathlib import Path\n"
+        "import pytest\n"
+        "@pytest.mark.trio\n"
+        "async def test_trio():\n"
+        "    Path('trio-ran').touch()\n"
+        "def test_sync():\n"
+        "    Path('sync-ran').touch()\n",
+    )
+    reference = project.run_pytest("-q", load_xdist=False)
+    (tmp_path / "sync-ran").unlink()
+    arguments = ["--numprocesses=2"] if workers == 2 else ["--workers=1"]
+    result = project.run_vfy("test", "--engine=pytest-native", "--no-cov", "-q", "-rs", *arguments)
+    output = result.stdout + result.stderr
+    assert result.returncode == reference.returncode, output
+    assert "native execution does not support pytest-trio tests" in output
+    assert "pytest -p no:pytest_cov -p vfy.pytest_plugin --cov" in output
+    assert "install a suitable plugin" not in output
+    assert (tmp_path / "sync-ran").exists()
+    assert not (tmp_path / "trio-ran").exists()
+
+
 @pytest.mark.parametrize("becomes_async", [False, True])
 def test_runner_acquisition_refreshes_fixture_callable(tmp_path: Path, becomes_async: bool) -> None:
     initial_kind = "" if becomes_async else "async "

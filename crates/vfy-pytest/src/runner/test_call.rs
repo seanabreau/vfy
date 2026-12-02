@@ -12,7 +12,8 @@ use super::report::{
     PhaseClock, PhaseTiming, canonical_pytest_exception, check_test_result,
     format_skip_diagnostic_with_location, handle_unhandled_async_test, is_control_error,
     is_skip_error, is_xfail_error, normalize_unittest_skip, phase_result, record_pytest_capture,
-    reject_anyio_test, render_item_failure, take_unittest_exception, xfail_matches_error,
+    reject_anyio_test, reject_trio_test, render_item_failure, take_unittest_exception,
+    xfail_matches_error,
 };
 use super::runtime::SharedRuntime;
 use super::skipping_plugin_enabled;
@@ -215,6 +216,12 @@ fn run_test_body(
         {
             let kwargs = kwargs.cloned().unwrap_or_else(|| PyDict::new(py));
             return execute_async_test(py, runtime, test_index, scope, &callable.unbind(), &kwargs);
+        }
+        if !item
+            .call_method1(intern!(py, "get_closest_marker"), ("trio",))?
+            .is_none()
+        {
+            return reject_trio_test(py);
         }
         return handle_unhandled_async_test(py, &plan.nodeid);
     }
