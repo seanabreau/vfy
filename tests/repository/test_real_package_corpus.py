@@ -457,6 +457,7 @@ def test_report_rejects_historical_counts_without_execution_evidence(
 def test_relative_source_is_anchored_to_invocation_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
     source = tmp_path / "python/vfy"
     source.parent.mkdir()
     vfy_spec = importlib.util.find_spec("vfy")
