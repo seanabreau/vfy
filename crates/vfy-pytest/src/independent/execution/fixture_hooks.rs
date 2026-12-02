@@ -104,7 +104,11 @@ fn execute_fixture_setup(
 ) -> PyResult<Py<PyAny>> {
     let suite = owner.suite()?;
     let fixture = &suite.plan.fixtures()[key.identity.fixture.index()];
-    let kwargs = owner.fixture_arguments(py, context, fixture, request)?;
+    let override_dependencies = binding.bind(py).borrow().dependency_override(py)?;
+    let dependencies = override_dependencies
+        .as_deref()
+        .unwrap_or(&fixture.dependencies);
+    let kwargs = owner.fixture_arguments(py, context, dependencies, request)?;
     let callable = super::fixture_function::resolve(
         py,
         binding.bind(py),
