@@ -126,10 +126,12 @@ import pytest
 
 events = {}
 
-@pytest.hookimpl(trylast=True)
+@pytest.hookimpl(wrapper=True)
 def pytest_sessionstart(session):
+    result = yield
     reporter = session.config.pluginmanager.getplugin('terminalreporter')
     events['initial'] = reporter.build_summary_stats_line()
+    return result
 
 def pytest_terminal_summary(terminalreporter, config):
     reporter = terminalreporter
