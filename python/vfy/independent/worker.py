@@ -70,17 +70,6 @@ class WorkerCollection:
         return self.worker.prepare_independent(nodeids)
 
 
-def result_status(result: native._pytest.NativeRunResult) -> int:
-    """Return the independent driver's public session status."""
-    if result.exitstatus is not None:
-        return result.exitstatus
-    if result.collection_errors:
-        return 2
-    if result.failed or result.errors:
-        return 1
-    return 0 if result.collected else 5
-
-
 def _publish_xdist_worker(index: int) -> dict[str, object] | None:
     """Publish pytest-xdist's worker environment and return its ``workerinput``.
 

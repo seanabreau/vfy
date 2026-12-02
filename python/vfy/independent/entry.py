@@ -20,7 +20,6 @@ from vfy._version import __version__
 from .facade import install_pytest_facade
 from .imports import install_import_hook
 from .outcomes import install_outcome_modules
-from .worker import run_parallel, run_worker
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -77,6 +76,7 @@ def _run_parallel_session(
     if session is None:
         raise RuntimeError("independent invocation has no configured session")
     from .coverage_support import as_coverage_plugin  # noqa: PLC0415 - worker startup
+    from .worker import run_parallel  # noqa: PLC0415 - parallel sessions only
 
     options = session.config.option
     maxfail = options.maxfail
@@ -133,6 +133,8 @@ def main(
             # Installed plug-ins import pytest's private modules when they load.
             bootstrap.callback(install_outcome_modules())
             if "VFY_NATIVE_PARALLEL_DIR" in os.environ:
+                from .worker import run_worker  # noqa: PLC0415 - parallel workers only
+
                 if invocation is None:
                     owner.bind_worker(
                         os.environ["VFY_NATIVE_PARALLEL_DIR"],
