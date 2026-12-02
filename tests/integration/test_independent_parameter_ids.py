@@ -286,3 +286,35 @@ def test_other(session_value, module_value, request):
     independent = project.run_vfy("test", "--engine=native", "--no-cov", "-q")
     independent.expect(0)
     assert json.loads((tmp_path / "events.json").read_text()) == expected
+
+
+def test_usefixtures_parameters_precede_function_arguments(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_order.py",
+        """import pytest
+
+@pytest.fixture(params=('extra1', 'extra2'))
+def extra(request):
+    return request.param
+
+@pytest.fixture(params=('arg1', 'arg2'))
+def argument(request):
+    return request.param
+
+@pytest.mark.usefixtures('extra')
+def test_order(argument, request):
+    assert argument.startswith('arg')
+    assert request.getfixturevalue('extra').startswith('extra')
+""",
+    )
+    expected = [
+        f"test_order.py::test_order[extra{extra}-arg{argument}]"
+        for extra in (1, 2)
+        for argument in (1, 2)
+    ]
+    for engine in ("stock", "native"):
+        collected = project.run_engine(engine, "--collect-only", "-q")
+        collected.expect(0)
+        assert [line for line in collected.stdout.splitlines() if "::" in line] == expected
+        assert "4 passed" in project.run_engine(engine, "-q").expect(0).stdout

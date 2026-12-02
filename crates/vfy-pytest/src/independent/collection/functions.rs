@@ -198,9 +198,9 @@ impl<'py> Collector<'py> {
         let (arguments, argument_keys) = arguments_with_keys(callable, binding)?;
         let eager = self.eager_fixtures(chains, &marks)?;
 
-        let mut roots = arguments
+        let mut roots = eager
             .iter()
-            .chain(eager.iter())
+            .chain(arguments.iter())
             .cloned()
             .collect::<Vec<_>>();
         let observed_marks = PyList::new(self.py, marks.iter())?;
