@@ -1,10 +1,11 @@
 //! Expand the pytest-asyncio loop-factory hook into native parameter rows.
 
-use super::test_requirement;
+use super::{classify, marker_scope_value, test_requirement};
 use crate::independent::lifecycle::Context;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 use vfy_core::AsyncioLoopScope;
+use vfy_core::test_plan::FixtureExecution;
 
 fn fail(py: Python<'_>, message: String) -> PyResult<()> {
     let kwargs = PyDict::new(py);
@@ -12,6 +13,55 @@ fn fail(py: Python<'_>, message: String) -> PyResult<()> {
     py.import("vfy.independent.facade")?
         .getattr("fail")?
         .call((message,), Some(&kwargs))?;
+    Ok(())
+}
+
+fn validate_marker(item: &Bound<'_, PyAny>, marker: &Bound<'_, PyAny>) -> PyResult<()> {
+    let py = item.py();
+    let options = marker.getattr("kwargs")?.cast_into::<PyDict>()?;
+    let nodeid = item.getattr("nodeid")?;
+    let unknown = options.keys().iter().any(|key| {
+        !matches!(
+            key.extract::<&str>(),
+            Ok("scope" | "loop_scope" | "loop_factories")
+        )
+    });
+    if !marker.getattr("args")?.is_empty()? || unknown {
+        return fail(
+            py,
+            format!(
+                "{nodeid}: mark.asyncio accepts only keyword arguments 'loop_scope' and 'loop_factories'."
+            ),
+        );
+    }
+    if options.contains("scope")? {
+        if options.contains("loop_scope")? {
+            return fail(
+                py,
+                format!(
+                    "{nodeid}: An asyncio pytest marker defines both \"scope\" and \"loop_scope\", but it should only use \"loop_scope\"."
+                ),
+            );
+        }
+        let category = py.import("pytest")?.getattr("PytestDeprecationWarning")?;
+        py.import("warnings")?.call_method1("warn", (
+            "The \"scope\" keyword argument to the asyncio marker has been deprecated. Please use the \"loop_scope\" argument instead.",
+            category,
+        ))?;
+    }
+    if let Some(scope) = marker_scope_value(&options)?.filter(|scope| !scope.is_none())
+        && !scope
+            .extract::<&str>()
+            .is_ok_and(|scope| AsyncioLoopScope::parse(scope).is_ok())
+    {
+        return fail(
+            py,
+            format!(
+                "{nodeid}: mark.asyncio got an unexpected loop scope value {}. Valid scopes are: function, class, module, package, session.",
+                scope.repr()?
+            ),
+        );
+    }
     Ok(())
 }
 
@@ -173,6 +223,9 @@ pub(in crate::independent) fn generate(
     metafunc: &Bound<'_, PyAny>,
 ) -> PyResult<()> {
     let py = callable.py();
+    if !super::enabled(Some(context), py)? {
+        return Ok(());
+    }
     let has_hook = context
         .registry
         .bind(py)
@@ -182,7 +235,7 @@ pub(in crate::independent) fn generate(
         let mut explicit = false;
         for mark in marks.iter() {
             if mark.getattr("name")?.extract::<String>()? == "asyncio"
-                && mark.getattr("kwargs")?.contains("loop_factories")?
+                && (!mark.getattr("args")?.is_empty()? || !mark.getattr("kwargs")?.is_empty()?)
             {
                 explicit = true;
                 break;
@@ -192,10 +245,19 @@ pub(in crate::independent) fn generate(
             return Ok(());
         }
     }
+    if !matches!(
+        classify(callable)?,
+        FixtureExecution::AsyncCoroutine | FixtureExecution::AsyncGenerator
+    ) {
+        return Ok(());
+    }
+    let mut marker = item.call_method1("get_closest_marker", ("asyncio",))?;
+    if !marker.is_none() {
+        validate_marker(item, &marker)?;
+    }
     let Some(scope) = test_requirement(Some(context), callable, marks)? else {
         return Ok(());
     };
-    let mut marker = item.call_method1("get_closest_marker", ("asyncio",))?;
     if marker.is_none() {
         item.call_method1("add_marker", ("asyncio",))?;
         marker = item.call_method1("get_closest_marker", ("asyncio",))?;
