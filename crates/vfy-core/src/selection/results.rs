@@ -337,6 +337,7 @@ fn write_json<T: Serialize>(
     write_json_formatted(path, value, operation, JsonStyle::Pretty)
 }
 
+#[derive(Clone, Copy)]
 enum JsonStyle {
     Pretty,
     Compact,
