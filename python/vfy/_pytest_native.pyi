@@ -119,6 +119,8 @@ __all__ = [
     "independent_node_warn",
     "independent_parameter_iterator_warning",
     "independent_parse_warning_filter",
+    "independent_pretty_builtin",
+    "independent_pretty_format",
     "independent_repr_entry_lines",
     "independent_repr_locals_terminal",
     "independent_saferepr_dict",
@@ -1657,6 +1659,25 @@ def create_independent_subtests(request: NativeIndependentRequest) -> Subtests: 
 def configure_subtests(config: object) -> None: ...
 def report_subtest_status(report: object, config: object) -> tuple[str, str, str] | None: ...
 def independent_saferepr_render(adapter: object, value: object) -> str: ...
+def independent_pretty_format(
+    printer: object,
+    value: object,
+    stream: TextIO,
+    indent: int,
+    allowance: int,
+    context: set[int],
+    level: int,
+) -> None: ...
+def independent_pretty_builtin(
+    printer: object,
+    kind: str,
+    value: object,
+    stream: TextIO,
+    indent: int,
+    allowance: int,
+    context: set[int],
+    level: int,
+) -> None: ...
 def independent_saferepr_instance(adapter: object, value: object) -> str: ...
 def independent_saferepr_dict(adapter: object, value: dict[object, object], level: int) -> str: ...
 

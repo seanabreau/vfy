@@ -46,6 +46,8 @@ mod approximation;
 mod containers;
 #[path = "assertions/iterable_diff.rs"]
 mod iterable_diff;
+#[path = "assertions/pretty.rs"]
+pub(crate) mod pretty;
 
 /// Map the live assertion verbosity level to its finite rendering policy.
 fn verbosity_level(level: Option<&Bound<'_, PyAny>>) -> PyResult<AssertionVerbosity> {
