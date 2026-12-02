@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from ._pytest.xdist_support import is_native_xdist, is_xdist_controller
+from ._pytest.xdist_support import is_native_xdist, is_xdist_controller, is_xdist_worker
 from .errors import VfyError
 from .native import (
     TestReportAccumulator,
@@ -617,7 +617,10 @@ class VfyCovPlugin:
             raise pytest.UsageError(
                 "native vfy coverage does not support an enclosing active Coverage session"
             )
+        worker_data_file = self._native_xdist_worker_data_file()
+        data_file_options = {"data_file": worker_data_file} if worker_data_file is not None else {}
         self.coverage = Coverage(
+            **data_file_options,
             source=self._source,
             branch=self.options.cov_branch,
             decisions=self.options.cov_decisions,
@@ -625,6 +628,11 @@ class VfyCovPlugin:
             or (self._is_distributed and not is_native_xdist(self.config)),
             config_file=self._config_file,
         )
+        # pytest-cov silences these warnings where the measured modules are expected
+        # to be absent: a worker sees part of the suite and the controller runs none.
+        controller = is_xdist_controller(self.config)
+        self.coverage._warn_unimported_source = not (controller or is_xdist_worker(self.config))
+        self.coverage._warn_no_data = not controller
         if self._native_bridge:
             data_path = Path(self.coverage.get_data().data_filename())
             if not data_path.parent.is_dir():
@@ -658,6 +666,22 @@ class VfyCovPlugin:
             raise
         self._started = True
         _profile_end("collector_startup", started)
+
+    def _native_xdist_worker_data_file(self) -> str | None:
+        """Keep collocated workers' shards inside the controller-owned directory."""
+        worker_input = getattr(self.config, "workerinput", {})
+        if (
+            self._native_bridge
+            and self._is_worker
+            and is_native_xdist(self.config)
+            and worker_input.get("vfy_master_host") == socket.gethostname()
+            and worker_input.get("vfy_master_topdir") == self._topdir
+        ):
+            worker_data_file = worker_input.get("vfy_native_worker_data_file")
+            if not isinstance(worker_data_file, str):
+                raise RuntimeError("native pytest-xdist worker lost its staged coverage path")
+            return worker_data_file
+        return None
 
     def _native_accept(self) -> None:
         """Allow the native runner to publish coverage after suite preflight."""
@@ -813,6 +837,10 @@ class VfyCovPlugin:
             node.workerinput["vfy_native_child_data_file"] = str(
                 Path(self._native_child_data.name) / Path(self.coverage.data.base_filename()).name
             )
+            worker_dir = tempfile.mkdtemp(prefix="worker-", dir=self._native_child_data.name)
+            node.workerinput["vfy_native_worker_data_file"] = str(
+                Path(worker_dir) / Path(self.coverage.data.base_filename()).name
+            )
 
     @pytest.hookimpl(optionalhook=True)
     def pytest_testnodedown(self, node: WorkerController, error: object) -> None:
@@ -946,7 +974,7 @@ class VfyCovPlugin:
                 }
             )
 
-    def _finish_master(self) -> None:
+    def _finish_master(self, session: pytest.Session) -> bool:
         from .data import (  # noqa: PLC0415 - only coverage finalization needs storage
             discover_parallel_files,
         )
@@ -956,6 +984,14 @@ class VfyCovPlugin:
         try:
             if self._native_bridge:
                 self.coverage.stop()
+                if (
+                    session.exitstatus == pytest.ExitCode.INTERNAL_ERROR
+                    and is_native_xdist(self.config)
+                    and is_xdist_controller(self.config)
+                ):
+                    # Suppress partial result and history publication as well as coverage.
+                    self._native_finalization_failed = True
+                    return False
                 if is_native_xdist(self.config) and self._failed_workers:
                     raise RuntimeError(
                         "native pytest-xdist workers did not publish coverage: "
@@ -1020,6 +1056,7 @@ class VfyCovPlugin:
             if records:
                 update_test_history(history_path, records)
         _profile_end("persistence", started)
+        return True
 
     def _merge_worker_payloads(self) -> bool:
         from .data import CoverageData  # noqa: PLC0415 - remote coverage payloads need storage
@@ -1085,7 +1122,8 @@ class VfyCovPlugin:
             if self._fork_worker:
                 self._finish_fork_worker()
                 return
-            self._finish_master()
+            if not self._finish_master(session):
+                return
         except BaseException:
             if self._native_bridge:
                 self._native_finalization_failed = True
