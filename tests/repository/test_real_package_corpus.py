@@ -178,6 +178,41 @@ def test_distributed_report_requires_observed_workers(
 
 
 @pytest.mark.skipif(os.name == "nt", reason="corpus environments use POSIX bin/python paths")
+def test_parallel_recipe_requires_workers_and_compares_case_multiplicity(
+    recorded_pair: Path, corpus: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = recorded_pair / "example.json"
+    result = json.loads(path.read_text())
+    entry = {"name": "example", "parallel_workers": 2, "pytest_args": ["--numprocesses=2"]}
+    monkeypatch.setattr(corpus, "manifest", lambda: {"example": entry})
+    for route in ("pytest", "vfy"):
+        result[route]["provenance"]["recipe"] = corpus._recipe(entry)
+    result["pytest"]["command"].insert(-1, "--numprocesses=2")
+    result["vfy"]["command"].insert(-2, "--workers=2")
+    result["vfy"]["vfy_workers"] = 2
+    result["vfy"]["execution_topology"] = {
+        "requested_workers": 2,
+        "active_workers": 2,
+        "worker_pids": [101, 102],
+    }
+    result["vfy"]["cases"].reverse()
+    log = recorded_pair / "example.pytest.log"
+    log.write_text("bringing up nodes...\n" + log.read_text())
+    path.write_text(json.dumps(result))
+    assert corpus.report(recorded_pair)
+    monkeypatch.setattr(corpus, "manifest", dict)
+    assert not corpus.report(recorded_pair)
+    monkeypatch.setattr(corpus, "manifest", lambda: {"example": entry})
+    result["vfy"]["cases"][0] = result["vfy"]["cases"][1]
+    path.write_text(json.dumps(result))
+    assert not corpus.report(recorded_pair)
+    result["vfy"]["cases"] = list(reversed(result["pytest"]["cases"]))
+    result["pytest"]["command"][-2] = "--numprocesses=1"
+    path.write_text(json.dumps(result))
+    assert not corpus.report(recorded_pair)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="corpus environments use POSIX bin/python paths")
 @pytest.mark.parametrize(
     ("damage", "verdict"),
     [

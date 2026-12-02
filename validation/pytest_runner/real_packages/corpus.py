@@ -24,7 +24,9 @@ the pytest dependencies nothing else needs (see ``prune.py``).
 
 ``run`` executes ``python -m pytest -q -p no:randomly -p no:cacheprovider``
 and ``python -m vfy test --no-cov -q`` and compares their exit statuses and
-final outcome counts and ordered JUnit identities and outcomes. A matching
+final outcome counts and JUnit identities and outcomes. Serial comparisons retain
+order; explicitly declared parallel recipes compare case multiplicities after
+verifying the worker topology. A matching
 failing test run is labeled ``baseline_not_green``; incomplete runs do not count
 as clean matches. JUnit does not establish full phase or diagnostic parity.
 Warning counts, output text, coverage, and timing are not compared. Runs record
@@ -55,6 +57,7 @@ import time
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -479,6 +482,52 @@ def _cases(path: Path) -> list[list[object]]:
     ]
 
 
+def _parallel_workers(entry: Entry) -> int | None:
+    workers = entry.get("parallel_workers")
+    if workers is None:
+        return None
+    if not isinstance(workers, int) or isinstance(workers, bool) or workers < 2:
+        raise ValueError("parallel_workers must be an integer of at least two")
+    if entry.get("pytest_args", [])[-1:] != [f"--numprocesses={workers}"]:
+        raise ValueError("parallel recipe must end pytest_args with its explicit worker count")
+    return workers
+
+
+def _same_cases(stock: list[Any], vfy: list[Any], *, parallel: bool) -> bool:
+    if not parallel:
+        return stock == vfy
+    return Counter(json.dumps(case, sort_keys=True) for case in stock) == Counter(
+        json.dumps(case, sort_keys=True) for case in vfy
+    )
+
+
+def _parallel_evidence(entry: Entry, stock: dict[str, Any], vfy: dict[str, Any]) -> bool:
+    workers = _parallel_workers(entry)
+    if workers is None:
+        return False
+    stock_command = stock.get("command", [])
+    vfy_command = vfy.get("command", [])
+    if (
+        stock.get("provenance", {}).get("recipe") != _recipe(entry)
+        or len(stock_command) < 2
+        or stock_command[-2] != f"--numprocesses={workers}"
+        or not stock.get("parallel_started")
+        or [arg for arg in vfy_command if arg.startswith("--workers=")][-1:]
+        != [f"--workers={workers}"]
+        or vfy.get("vfy_workers") != workers
+        or not _verified(vfy, "vfy")
+    ):
+        raise ValueError("parallel recipe lacks verified matching worker evidence")
+    return True
+
+
+def _effective_workers(entry: Entry, override: int | None) -> int | None:
+    declared = _parallel_workers(entry)
+    if declared is not None and override not in (None, declared):
+        raise ValueError("worker override differs from parallel recipe")
+    return declared if declared is not None else override
+
+
 def _execute(
     entry: Entry,
     route: str,
@@ -489,6 +538,7 @@ def _execute(
     vfy_workers: int | None = None,
     vfy_scheduling: str | None = None,
 ) -> dict[str, object]:
+    vfy_workers = _effective_workers(entry, vfy_workers)
     _validate_work_root()
     directory = _checkout_path(entry)
     execution_directory = (directory / entry.get("cwd", ".")).resolve()
@@ -590,6 +640,8 @@ def _execute(
         "command": command,
         "provenance": provenance,
     }
+    if route == "vfy" and vfy_workers is not None:
+        result["vfy_workers"] = vfy_workers
     try:
         result["cases"] = _cases(xml)
         if route == "vfy":
@@ -656,13 +708,14 @@ def _route(directory: Path, name: str, route: str) -> dict[str, Any] | None:
         return None
     if route not in result:
         return None
+    text = log.read_text(encoding="utf-8")
     return {
         **result[route],
-        "counts": summary(log.read_text(encoding="utf-8")),
+        "counts": summary(text),
+        "parallel_started": "bringing up nodes..." in text if route == "pytest" else False,
         "inventory_verified": inventory.exists(),
-        "vfy_workers": json.loads(inventory.read_text()).get("vfy_workers")
-        if inventory.exists()
-        else None,
+        "vfy_workers": result[route].get("vfy_workers")
+        or (json.loads(inventory.read_text()).get("vfy_workers") if inventory.exists() else None),
         "artifact": (
             json.loads(inventory.read_text()).get("artifact") if inventory.exists() else None
         ),
@@ -782,7 +835,14 @@ def report(output: Path, pytest_results: Path | None = None) -> bool:
                 for name, version in vfy["provenance"]["distributions"].items()
                 if name not in excluded
             }
-            same = all(stock[key] == vfy[key] for key in ("exit", "counts", "cases"))
+            try:
+                parallel = _parallel_evidence(manifest().get(name, {}), stock, vfy)
+            except ValueError:
+                parallel = False
+                compatible = False
+            same = all(stock[key] == vfy[key] for key in ("exit", "counts")) and _same_cases(
+                stock["cases"], vfy["cases"], parallel=parallel
+            )
             if not compatible:
                 verdict = "incompatible provenance"
             elif stock["exit"] != 0:

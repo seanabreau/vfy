@@ -1228,7 +1228,10 @@
    "dev"
   ],
   "python": "3.13",
-  "notes": "Uses the upstream development group. Its configured xdist worker count is retained. Stock and vfy parity has not yet been verified for this recipe."
+  "pytest_args": ["--numprocesses=8"],
+  "vfy_args": ["-o", "addopts=-rxXs --strict-config --strict-markers"],
+  "parallel_workers": 8,
+  "notes": "Uses the upstream development group and eight workers. The vfy route retains the other configured addopts while replacing xdist scheduling with native workers."
  },
  {
   "name": "vcrpy",
