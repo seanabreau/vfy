@@ -56,7 +56,7 @@ def test_unreviewed_trio_versions_fail_preflight_and_diagnostics(
     assert any(f"plug-in request {alias!r}" in row["detail"] for row in conflicts)
 
     result = project.run_python("-c", shim, "test", "--engine=pytest-native", "--no-cov", env=env)
-    assert "requires an installed pytest-trio==0.8.0" in result.expect(4).stderr
+    assert "requires an installed pytest-trio==0.8.0" in result.expect(1).stderr
 
 
 @pytest.mark.parametrize("use_xdist", [False, True], ids=["serial", "xdist"])
