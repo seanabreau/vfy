@@ -56,7 +56,9 @@ def _remove_ansi_escape_sequences(text: str) -> str:
     return _ANSI_ESCAPE_SEQ.sub("", text)
 
 
-_PACKAGES = frozenset({"_pytest", "_pytest._code", "_pytest.assertion", "_pytest.config"})
+_PACKAGES = frozenset(
+    {"_pytest", "_pytest._code", "_pytest.assertion", "_pytest.config", "_pytest.mark"}
+)
 
 
 def _exports() -> dict[str, dict[str, object]]:
@@ -85,6 +87,13 @@ def _exports() -> dict[str, dict[str, object]]:
     )
     from .terminal import TerminalReporter  # noqa: PLC0415 - avoids a facade cycle
 
+    marks = {
+        "MARK_GEN": facade.mark,
+        "Mark": facade.MarkDecorator,
+        "MarkDecorator": facade.MarkDecorator,
+        "MarkGenerator": facade.MarkGenerator,
+        "ParameterSet": facade.ParameterSet,
+    }
     return {
         "_pytest": {"__version__": "9.1.1"},
         "_pytest._code": {
@@ -110,6 +119,8 @@ def _exports() -> dict[str, dict[str, object]]:
         },
         "_pytest.config": {"Config": Config, "ExitCode": facade.ExitCode},
         "_pytest.config.argparsing": {"Parser": Parser},
+        "_pytest.mark": marks,
+        "_pytest.mark.structures": marks,
         "_pytest.outcomes": {
             "Exit": facade.Exit,
             "Failed": facade.Failed,
