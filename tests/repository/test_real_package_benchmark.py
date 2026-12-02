@@ -246,6 +246,20 @@ def test_benchmark_guard_rejects_suppressed_or_instrumented_measurements() -> No
             benchmark._check_benchmark_options(options, environment, stock, {})
 
 
+def test_benchmark_rejects_reports_from_programmatically_enabled_coverage(
+    matching_receipts: tuple[Path, Path, dict[str, object]],
+) -> None:
+    full, bare, wheel = matching_receipts
+    stock_log = full / "example.pytest.log"
+    original = stock_log.read_text()
+    benchmark._route_gate("example", _example_entry(), full, bare, wheel)
+    stock_log.write_text(
+        original + "\x1b[33m___ coverage: platform linux, python 3.13 ___\x1b[0m\n"
+    )
+    with pytest.raises(ValueError, match="coverage was measured during corpus preflight"):
+        benchmark._route_gate("example", _example_entry(), full, bare, wheel)
+
+
 def test_tooling_identity_changes_when_the_process_helper_changes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
