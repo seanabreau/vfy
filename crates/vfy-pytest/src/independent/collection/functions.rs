@@ -138,6 +138,7 @@ impl<'py> Collector<'py> {
             .import("vfy.independent.protocol")?
             .getattr("Metafunc")?
             .call1((&item, class, &module))?;
+        asyncio::factories::generate(context, callable, marks, item.bind(self.py), &metafunc)?;
         let kwargs = PyDict::new(self.py);
         kwargs.set_item("metafunc", &metafunc)?;
         context.registry.bind(self.py).call_method1(

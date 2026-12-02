@@ -136,12 +136,9 @@ or a test requests it. Override this session fixture to supply a custom policy.
 The explicitly loaded `vfy.asyncio_plugin` adapter and pytest-asyncio compatibility
 activation keep the autouse policy behavior.
 
-To run each test on custom event loops with `vfy test --engine=pytest-native` or direct
-pytest, add a hook to `conftest.py`. Each test runs once per factory, and
-`@pytest.mark.asyncio(loop_factories=["debug"])` picks the factories. The default
-independent engine rejects the hook with a usage error (exit status 4) and the
-marker argument with a collection error (exit status 2); both recommend
-`--engine=pytest-native`:
+To run each test on custom event loops, add a hook to `conftest.py`. Each test
+runs once per factory, and `@pytest.mark.asyncio(loop_factories=["debug"])`
+picks the factories:
 
 ```python
 import asyncio

@@ -15,6 +15,8 @@ const CO_ASYNC_GENERATOR: u32 = 0x200;
 #[cfg(test)]
 mod tests;
 
+pub(super) mod factories;
+
 pub(super) fn enabled(context: Option<&Context>, py: Python<'_>) -> PyResult<bool> {
     context.map_or(Ok(false), |context| {
         let enabled = context
@@ -133,13 +135,7 @@ pub(super) fn test_scope(
         let kwargs = marker.getattr("kwargs")?.cast_into::<PyDict>()?;
         for (name, _) in kwargs.iter() {
             let name = name.extract::<String>()?;
-            if name == "loop_factories" {
-                return Err(PyValueError::new_err(
-                    "the asyncio marker argument loop_factories is not supported by the \
-                     independent engine; use --engine=pytest-native",
-                ));
-            }
-            if name != "loop_scope" {
+            if name != "loop_scope" && name != "loop_factories" {
                 return Err(PyValueError::new_err(format!(
                     "unsupported asyncio marker option: {name}"
                 )));
