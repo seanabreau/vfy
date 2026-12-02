@@ -90,6 +90,7 @@ def _compiled_at_other_path(code: CodeType, filename: str) -> bool:
 def _install_plugin_rewrite() -> Callable[[], None] | None:
     if not plugin_rewrite_enabled():
         return None
+    from _pytest import version_tuple  # noqa: PLC0415 - a worker lets xdist import pytest first
     from _pytest.config import Config  # noqa: PLC0415 - a worker lets xdist import pytest first
 
     # Pytest marks distributions before it imports any configured -p plug-ins.
@@ -116,7 +117,9 @@ def _install_plugin_rewrite() -> Callable[[], None] | None:
 
         def mark(hook: AssertionRewritingHook, _disable_autoload: bool) -> None:
             original_mark(hook, False)
-            _refresh_relocated_xdist_bytecode(hook)
+            # Pytest 9.2 corrects cached code filenames in its own loader.
+            if version_tuple[:2] == (9, 1):
+                _refresh_relocated_xdist_bytecode(hook)
 
         attributes[name] = mark
         try:

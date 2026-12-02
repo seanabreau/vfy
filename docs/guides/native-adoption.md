@@ -172,7 +172,10 @@ installation; other versions and project-local copies are not supported.
 
 `--engine=pytest-native` loads the installed pytest-examples entry point.
 Use `-p examples` for explicit loading or `-p no:examples` to disable it.
-When Platformdirs is also enabled, load it first with `-p platformdirs -p examples`.
+Default launchers on pytest 9.1 and 9.2 register installed plug-ins for
+assertion rewriting before imports, including on local pytest-xdist workers.
+With a custom launcher or a nonlocal gateway, load Platformdirs first with
+`-p platformdirs -p examples` when using both plug-ins.
 The `eval_example` fixture, `--update-examples`, and its summary options come
 from the plug-in. Use a serial run when several tests update examples in the
 same file.
