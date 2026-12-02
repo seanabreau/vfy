@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from tests.support import VfyProject
 from tests.support.isolated_package import isolated_vfy_path
 from tests.support.platforms import requires_native_pytest
@@ -195,8 +197,10 @@ def test_restored_path():
         project.run_engine(engine, "-q", "-p", "pytester", env=env).expect(0)
 
 
+@pytest.mark.parametrize("workers", [1, 2])
 def test_pytester_inline_collection_returns_live_items_and_restores_outer_session(
     tmp_path: Path,
+    workers: int,
 ) -> None:
     project = VfyProject(tmp_path)
     project.write("pytest.ini", "[pytest]\n")
@@ -267,6 +271,8 @@ def test_outer_after_inline(tmp_path):
     observation = tmp_path / "inline-observation.json"
     expected = json.loads(observation.read_text())
     observation.unlink()
-    candidate = project.run_engine("native", "-q", "-p", "pytester", env=env)
+    candidate = project.run_engine(
+        "native", "-q", "-p", "pytester", f"--workers={workers}", env=env
+    )
     candidate.expect(0)
     assert json.loads(observation.read_text()) == expected

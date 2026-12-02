@@ -102,6 +102,7 @@ def main(
     topology_output: str | None = None,
     startup: StartupOptions | None = None,
     plugins: Sequence[object] = (),
+    inline: bool = False,
 ) -> int:
     """Run tests without loading the installed pytest engine."""
     root = str(Path.cwd())
@@ -123,7 +124,9 @@ def main(
                 bootstrap.callback(modules.pop, "pytest", None)
             hook = install_import_hook()
             bootstrap.callback(hook.close)
-            requested_topology = os.environ.pop("VFY_INDEPENDENT_TOPOLOGY_OUTPUT", None)
+            requested_topology = (
+                None if inline else os.environ.pop("VFY_INDEPENDENT_TOPOLOGY_OUTPUT", None)
+            )
             if topology_output is None:
                 topology_output = requested_topology
             values["_cli_skip_observations"] = not topology_output
@@ -135,7 +138,7 @@ def main(
                 return 0
             # Installed plug-ins import pytest's private modules when they load.
             bootstrap.callback(install_outcome_modules())
-            if "VFY_NATIVE_PARALLEL_DIR" in os.environ:
+            if not inline and "VFY_NATIVE_PARALLEL_DIR" in os.environ:
                 if invocation is None:
                     owner.bind_worker(
                         os.environ["VFY_NATIVE_PARALLEL_DIR"],

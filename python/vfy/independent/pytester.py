@@ -279,7 +279,9 @@ class Pytester:
                 recorder = HookRecorder(config.pluginmanager)
 
         try:
-            status = main([os.fspath(arg) for arg in args], plugins=[*plugins, RecorderPlugin()])
+            status = main(
+                [os.fspath(arg) for arg in args], plugins=[*plugins, RecorderPlugin()], inline=True
+            )
             recorder.ret = _exit_code(status)
             if status == ExitCode.INTERRUPTED and not no_reraise_ctrlc:
                 calls = recorder.getcalls("pytest_keyboard_interrupt")
