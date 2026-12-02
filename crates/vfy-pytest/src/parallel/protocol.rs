@@ -186,6 +186,8 @@ pub(super) struct ParallelControlOwned {
 
 #[derive(Serialize)]
 pub(super) struct WorkerResultBundle<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) collect_only_counts: Option<crate::results::CollectOnlyCounts>,
     pub(super) result: NativeRunResultTransport<'a>,
     pub(super) junit_properties: WorkerJUnitProperties,
     pub(super) metadata: Vec<(String, String)>,

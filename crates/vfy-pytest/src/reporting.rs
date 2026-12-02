@@ -18,6 +18,15 @@ use vfy_core::test_execution::{
 pub(crate) type SummaryParts = Vec<(String, String, bool)>;
 pub(crate) type SummaryStats = (SummaryParts, String);
 
+pub(crate) const SUMMARY_TYPE_COLORS: &[(&str, &str)] = &[
+    ("failed", "red"),
+    ("error", "red"),
+    ("warnings", "yellow"),
+    ("passed", "green"),
+    ("subtests passed", "green"),
+    ("subtests failed", "red"),
+];
+
 pub(crate) struct TerminalSummary {
     pub(crate) short_lines: Vec<Py<PyAny>>,
     pub(crate) duration_heading: Option<String>,
@@ -98,11 +107,10 @@ pub(crate) fn terminal_summary(
             ("warning", _) => "warnings".to_owned(),
             _ => name.to_owned(),
         };
-        let color = match name {
-            "failed" | "error" => "red",
-            "passed" | "subtests passed" => "green",
-            _ => "yellow",
-        };
+        let color = SUMMARY_TYPE_COLORS
+            .iter()
+            .find_map(|(category, color)| (*category == name).then_some(*color))
+            .unwrap_or("yellow");
         summary_parts.push((
             format!("{count} {label}"),
             color.to_owned(),

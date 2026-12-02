@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable, Generator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from types import MethodType
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, TextIO, cast
 
 from vfy.native import _pytest
@@ -320,33 +321,44 @@ class TerminalReporter:
         else:
             self.write_line(line)
 
-    def collect_only_summary(self, selected: int, deselected: int) -> None:
-        """Write pytest's ``--collect-only`` counts through ``summary_stats``."""
-        errors = self._status_index.terminal_bucket_count(self, "error")
-        parts, color = self._status_index.terminal_collect_only_parts(
-            selected + deselected, deselected, errors
-        )
-        self.summary_stats(parts, color)
-
     def _build_collect_only_summary_stats_line(
         self,
     ) -> tuple[list[tuple[str, dict[str, bool]]], str]:
         parts, main_color = self._status_index.terminal_live_collect_only_parts(self)
         return [(text, {color: True}) for text, color, _ in parts], main_color
 
-    def summary_stats(self, parts: Sequence[tuple[str, str, bool]], main_color: str) -> None:
+    def build_summary_stats_line(self) -> tuple[list[tuple[str, dict[str, bool]]], str]:
+        """Return summary text and markup from this reporter's live state."""
+        if self.config.getoption("collectonly"):
+            return self._build_collect_only_summary_stats_line()
+        return self._build_normal_summary_stats_line()
+
+    def _build_normal_summary_stats_line(
+        self,
+    ) -> tuple[list[tuple[str, dict[str, bool]]], str]:
+        main_color, categories = self._get_main_color()
+        parts = self._status_index.terminal_live_normal_parts(self, main_color, categories)
+        return parts, main_color
+
+    def summary_stats(self) -> None:
         """Write pytest's final counts with the session duration."""
         if self.verbosity < -1:
             return
         seconds = time.perf_counter() - self._session_start
+        build = self.build_summary_stats_line
+        if type(build) is MethodType and build.__func__ is _DEFAULT_SUMMARY_BUILDER:
+            # The default footer includes finalized worker counts and warnings.
+            counts, main_color = self._status_index.terminal_summary_parts(self)
+            parts = [(text, {color: True, "bold": bold}) for text, color, bold in counts]
+        else:
+            parts, main_color = build()
         duration = f" in {seconds:.2f}s"
         if seconds >= 60:
             duration += f" ({datetime.timedelta(seconds=int(seconds))})"
         display_sep = self.verbosity >= 0
         fullwidth = self._tw.fullwidth
         rendered = []
-        for text, color, bold in parts:
-            markup = {color: True, "bold": bold}
+        for text, markup in parts:
             with_markup = cast("str", self._tw.markup(text, **markup))
             fullwidth += len(with_markup) - len(text)
             rendered.append(with_markup)
@@ -486,3 +498,6 @@ class TerminalReporter:
 
     def line(self, msg: str, **markup: bool) -> None:
         self._tw.line(msg, **markup)
+
+
+_DEFAULT_SUMMARY_BUILDER = TerminalReporter.build_summary_stats_line

@@ -1,9 +1,57 @@
 //! Native operations over the terminal's mutable Python protocol resources.
 
+use crate::reporting::SUMMARY_TYPE_COLORS;
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::PyAssertionError;
 use pyo3::prelude::*;
-use pyo3::types::{PyList, PyString, PyTuple};
+use pyo3::types::{PyDict, PyList, PyString, PyTuple};
+
+pub(super) fn live_normal_parts(
+    reporter: &Bound<'_, PyAny>,
+    main_color: &Bound<'_, PyAny>,
+    categories: &Bound<'_, PyAny>,
+) -> PyResult<Py<PyList>> {
+    let py = reporter.py();
+    let colors = PyDict::new(py);
+    for (category, color) in SUMMARY_TYPE_COLORS {
+        colors.set_item(*category, *color)?;
+    }
+    let default = PyString::new(py, "yellow");
+    let inflected = PyTuple::new(py, ["error", "warnings", "test"])?;
+    let format = PyString::new(py, "%d %s");
+    let parts = PyList::empty(py);
+    for category in categories.try_iter()? {
+        let category = category?;
+        let reports = reporter.call_method1("_get_reports_to_display", (&category,))?;
+        if !reports.is_truthy()? {
+            continue;
+        }
+        let count = reports.len()?;
+        let color = colors
+            .get_item(&category)?
+            .unwrap_or_else(|| default.clone().into_any());
+        let markup = PyDict::new(py);
+        markup.set_item(&color, true)?;
+        markup.set_item("bold", color.rich_compare(main_color, CompareOp::Eq)?)?;
+        let label = if inflected.contains(&category)? {
+            let singular = category.call_method1("replace", ("warnings", "warning"))?;
+            if count == 1 {
+                singular
+            } else {
+                singular.add("s")?
+            }
+        } else {
+            category
+        };
+        parts.append((format.rem((count, label))?, markup))?;
+    }
+    if parts.is_empty() {
+        let markup = PyDict::new(py);
+        markup.set_item(default, true)?;
+        parts.append(("no tests ran", markup))?;
+    }
+    Ok(parts.unbind())
+}
 
 pub(super) fn live_collect_only_parts(
     reporter: &Bound<'_, PyAny>,

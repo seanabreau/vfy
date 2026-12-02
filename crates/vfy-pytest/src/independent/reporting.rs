@@ -28,7 +28,7 @@ mod collection;
 mod diagnostics;
 mod failure;
 mod graph;
-pub(super) mod graph_wire;
+pub(crate) mod graph_wire;
 pub(in crate::independent) mod html;
 pub(in crate::independent) mod origin;
 pub(crate) use failure::{independent_collector_repr_failure, independent_item_repr_failure};

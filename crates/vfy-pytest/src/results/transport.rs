@@ -21,6 +21,8 @@ pub(crate) struct NativeRunResultTransport<'a> {
     pub(super) record: &'a RunRecord,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) report_locations: &'a Option<Vec<(String, ReportLocation)>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) worker_graphs: &'a Option<Vec<Vec<Option<serde_json::Value>>>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) html_extras: &'a BTreeMap<String, Vec<vfy_core::PytestHtmlExtra>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -51,6 +53,8 @@ pub(super) struct NativeRunResultTransportOwned {
     #[serde(default)]
     pub(super) report_locations: Option<Vec<(String, ReportLocation)>>,
     #[serde(default)]
+    pub(super) worker_graphs: Option<Vec<Vec<Option<serde_json::Value>>>>,
+    #[serde(default)]
     pub(super) html_extras: BTreeMap<String, Vec<vfy_core::PytestHtmlExtra>>,
     #[serde(default)]
     pub(super) html_errors: BTreeMap<String, String>,
@@ -60,6 +64,8 @@ pub(super) struct NativeRunResultTransportOwned {
 pub(super) struct NativeParallelWorkerResult<Header = serde::de::IgnoredAny> {
     independent: Option<Header>,
     pub(super) result: NativeRunResultTransportOwned,
+    #[serde(default)]
+    pub(super) collect_only_counts: Option<super::CollectOnlyCounts>,
     #[serde(default)]
     pub(super) junit_properties: reporting::WorkerJUnitProperties,
     #[serde(default)]

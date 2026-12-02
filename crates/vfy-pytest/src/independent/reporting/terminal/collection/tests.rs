@@ -8,7 +8,7 @@ fn authenticated_children_skip_automatic_ids_before_touching_output_operands() {
     Python::attach(|py| {
         for purpose in [InvocationPurpose::Parallel, InvocationPurpose::FreshSerial] {
             let invocation = Rc::new(InvocationState::new());
-            invocation.mark_worker(purpose);
+            invocation.mark_worker(purpose, 0);
             let consumer = callback(py, &invocation).expect("bound native collection consumer");
             // None has neither writer nor config: child admission must precede both.
             consumer

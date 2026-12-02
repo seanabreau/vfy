@@ -34,14 +34,6 @@ impl NativeSessionReports {
         terminal::replace_stats(slf, stats);
     }
 
-    fn terminal_bucket_count(
-        _slf: &Bound<'_, Self>,
-        reporter: &Bound<'_, PyAny>,
-        category: &str,
-    ) -> PyResult<usize> {
-        terminal_stats::bucket_count(reporter, category)
-    }
-
     fn terminal_collection_counts(
         _slf: &Bound<'_, Self>,
         reporter: &Bound<'_, PyAny>,
@@ -49,25 +41,20 @@ impl NativeSessionReports {
         terminal_stats::collection_counts(reporter)
     }
 
-    fn terminal_collect_only_parts(
-        _slf: &Bound<'_, Self>,
-        collected: &Bound<'_, PyAny>,
-        deselected: usize,
-        errors: usize,
-    ) -> PyResult<crate::reporting::SummaryStats> {
-        terminal_stats::collect_only_parts(
-            collected.py(),
-            || Ok(collected.clone()),
-            deselected,
-            errors,
-        )
-    }
-
     fn terminal_live_collect_only_parts(
         _slf: &Bound<'_, Self>,
         reporter: &Bound<'_, PyAny>,
     ) -> PyResult<crate::reporting::SummaryStats> {
         terminal_stats::live_collect_only_parts(reporter)
+    }
+
+    fn terminal_live_normal_parts(
+        _slf: &Bound<'_, Self>,
+        reporter: &Bound<'_, PyAny>,
+        main_color: &Bound<'_, PyAny>,
+        categories: &Bound<'_, PyAny>,
+    ) -> PyResult<Py<PyList>> {
+        terminal_stats::live_normal_parts(reporter, main_color, categories)
     }
 
     /// Retain the item children through the terminal's public count update.
@@ -138,6 +125,13 @@ impl NativeSessionReports {
 
     fn terminal_summary_after(_slf: &Bound<'_, Self>, reporter: &Bound<'_, PyAny>) -> PyResult<()> {
         terminal::session::after(reporter)
+    }
+
+    fn terminal_summary_parts(
+        _slf: &Bound<'_, Self>,
+        reporter: &Bound<'_, PyAny>,
+    ) -> PyResult<crate::reporting::SummaryStats> {
+        terminal::session::summary_parts(reporter)
     }
 
     fn warning_scope(_slf: &Bound<'_, Self>, config: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
