@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from tests.support import VfyProject
 from tests.support.isolated_package import isolated_vfy_path
 from tests.support.platforms import requires_native_pytest
@@ -168,3 +170,38 @@ def test_subprocess_does_not_succeed_without_installed_pytest(tmp_path: Path) ->
         env={"PYTHONPATH": isolated_vfy_path()},
     )
     result.expect(0)
+
+
+def test_pytester_spawns_a_pytest_child_with_a_terminal(tmp_path: Path) -> None:
+    pexpect = pytest.importorskip("pexpect")
+    if not hasattr(pexpect, "spawn"):
+        pytest.skip("pexpect.spawn not available")
+
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_outer.py",
+        """import pexpect
+
+def test_spawn(pytester):
+    pytester.makepyfile('''
+        import sys
+        def test_terminal():
+            assert sys.stdin.isatty()
+            print("READY")
+            assert input() == "continue"
+    ''')
+    child = pytester.spawn_pytest("-qs", expect_timeout=10)
+    try:
+        child.expect(b"READY")
+        child.sendline(b"continue")
+        child.expect(b"1 passed")
+        child.expect(pexpect.EOF)
+    finally:
+        child.close()
+    assert child.exitstatus == 0
+    assert b"READY" in (pytester.path / "spawn.out").read_bytes()
+""",
+    )
+    env = {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+    for engine in ("stock", "native"):
+        project.run_engine(engine, "-q", "-p", "pytester", env=env).expect(0)
