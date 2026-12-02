@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -479,8 +480,9 @@ def _sample(
     destination.mkdir(parents=True, exist_ok=False)
     command = settings["command"]
     environment = settings["env"].copy()
-    if settings.get("cold_bytecode"):
-        environment["PYTHONPYCACHEPREFIX"] = str(destination / "bytecode")
+    bytecode = destination / "bytecode" if settings.get("cold_bytecode") else None
+    if bytecode is not None:
+        environment["PYTHONPYCACHEPREFIX"] = str(bytecode)
     expected_cases = settings.get("expected_cases")
     report = destination / "cases.xml"
     if expected_cases is not None:
@@ -568,6 +570,8 @@ def _sample(
         raise ValueError(
             f"{name} {route}: sample JUnit outcomes differ or are missing; see {destination}"
         )
+    if bytecode is not None and bytecode.is_dir():
+        shutil.rmtree(bytecode)
     return row
 
 

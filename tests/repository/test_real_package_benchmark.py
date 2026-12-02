@@ -390,6 +390,7 @@ def test_timing_cold_bytecode_uses_a_fresh_prefix_per_command(
     assert len(set(seen)) == 2
     assert environment["PYTHONPYCACHEPREFIX"] == str(tmp_path / "default")
     for prefix in seen:
+        assert not prefix.exists()
         command = json.loads((prefix.parent / "command.json").read_text())
         assert command["environment"]["PYTHONPYCACHEPREFIX"] == str(prefix)
 
