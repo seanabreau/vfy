@@ -83,11 +83,19 @@ enum InvocationRole {
     FreshCollection,
 }
 
+#[derive(Clone, Copy)]
+pub(in crate::independent) enum CollectOnlyFooter {
+    Inactive,
+    Pending,
+    Captured(crate::results::CollectOnlyCounts),
+}
+
 pub(in crate::independent) struct InvocationState {
     pub(in crate::independent) retain_session: Cell<bool>,
     pub(in crate::independent) directory: Cell<super::directory::DirectoryRestore>,
     role: Cell<InvocationRole>,
     pub(in crate::independent) surplus: Cell<bool>,
+    pub(in crate::independent) collect_only_footer: Cell<CollectOnlyFooter>,
     assignment: RefCell<std::sync::Weak<crate::parallel::independent::AssignedInvocation>>,
     pub(in crate::independent) worker: RefCell<Option<Py<crate::parallel::NativeParallelWorker>>>,
     worker_failures: Cell<usize>,
@@ -117,6 +125,7 @@ impl InvocationState {
             directory: Cell::default(),
             role: Cell::new(InvocationRole::Local),
             surplus: Cell::new(false),
+            collect_only_footer: Cell::new(CollectOnlyFooter::Inactive),
             assignment: RefCell::new(std::sync::Weak::new()),
             worker: RefCell::new(None),
             worker_failures: Cell::new(0),

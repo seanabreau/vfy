@@ -1,10 +1,10 @@
 //! Compact collection IDs belong to the authenticated invocation's terminal owner.
 
-use crate::independent::lifecycle::{Context, state::InvocationState};
+use crate::independent::lifecycle::state::InvocationState;
 use crate::results::CollectOnlyCounts;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
-use pyo3::types::PyString;
+use pyo3::types::{PyInt, PyString};
 use std::rc::{Rc, Weak};
 
 pub(in crate::independent::reporting) fn start(reporter: &Bound<'_, PyAny>) -> PyResult<()> {
@@ -136,23 +136,26 @@ pub(in crate::independent) fn callback(
 }
 
 pub(in crate::independent) fn collect_only_counts(
-    py: Python<'_>,
-    context: &Context,
+    reporter: &Bound<'_, PyAny>,
 ) -> PyResult<Option<CollectOnlyCounts>> {
-    let reporter = context
-        .registry
-        .bind(py)
-        .call_method1("get_plugin", ("terminalreporter",))?;
-    if reporter.is_none()
-        || !reporter.get_type().is(&py
-            .import("vfy.independent.terminal")?
-            .getattr("TerminalReporter")?)
+    let py = reporter.py();
+    if !reporter.get_type().is(&py
+        .import("vfy.independent.terminal")?
+        .getattr("TerminalReporter")?)
+        || super::super::terminal_stats::verbosity(reporter)?.lt(-1)?
     {
         return Ok(None);
     }
-    let collected = reporter.getattr("_numcollected")?.extract()?;
+    let collected = reporter.getattr("_numcollected")?;
+    let Some(collected) = collected
+        .cast_exact::<PyInt>()
+        .ok()
+        .and_then(|value| value.extract::<usize>().ok())
+    else {
+        return Ok(None);
+    };
     let deselected = super::super::terminal_stats::reports(
-        &reporter,
+        reporter,
         PyString::new(py, "deselected").as_any(),
         super::super::terminal_stats::ReportFilter::SummaryCounted,
     )?;

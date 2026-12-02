@@ -232,6 +232,8 @@ def pytest_terminal_summary(terminalreporter):
         ("silent", (), 0, "3 tests collected"),
         ("repeated", (), 0, "-1/3 tests collected (4 deselected)"),
         ("replicas", (), 0, "3 tests collected"),
+        ("finish-hook", (), 0, "4 tests collected"),
+        ("outer-finish", (), 0, "3 tests collected"),
         ("all-deselected", ("-k", "missing"), 5, "no tests collected (3 deselected)"),
         ("empty", (), 5, "no tests collected"),
     ],
@@ -249,6 +251,8 @@ def test_worker_collect_only_footer_uses_reporter_counts(
         "conftest.py",
         """import os
 
+import pytest
+
 def pytest_collection_modifyitems(config, items):
     scenario = os.environ['COLLECTION_SCENARIO']
     if scenario not in ('silent', 'repeated', 'replicas'):
@@ -259,6 +263,16 @@ def pytest_collection_modifyitems(config, items):
             config.hook.pytest_deselected(items=[omitted])
     if scenario == 'replicas' and os.environ.get('PYTEST_XDIST_WORKER') == 'gw1':
         config.hook.pytest_deselected(items=[omitted])
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_sessionfinish(session):
+    reporter = session.config.pluginmanager.get_plugin('terminalreporter')
+    if os.environ['COLLECTION_SCENARIO'] == 'finish-hook':
+        reporter._numcollected += 1
+    result = yield
+    if os.environ['COLLECTION_SCENARIO'] == 'outer-finish':
+        reporter._numcollected += 1
+    return result
 """,
     )
     args = ("--collect-only", "-q", *arguments)

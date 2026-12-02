@@ -1008,12 +1008,18 @@ fn execute_prepared(
             .context
             .invocation
             .validate_execution_mode(collect_only)?;
-        let collect_only_counts = if collect_only && suite.context.invocation.is_worker() {
-            reporting::terminal::collection::collect_only_counts(py, &suite.context)?
-        } else {
-            None
-        };
         assignment::publish(py, &mut suite, options)?;
+        let invocation = &suite.context.invocation;
+        if collect_only
+            && invocation.transports_summary()
+            && invocation
+                .worker(py)
+                .is_some_and(|worker| worker.borrow(py).is_primary_collection_worker())
+        {
+            invocation
+                .collect_only_footer
+                .set(lifecycle::state::CollectOnlyFooter::Pending);
+        }
         let collected = suite.plan.tests().len();
         let collection_reports = std::mem::take(&mut suite.collection_reports);
         let deselected_nodeids = std::mem::take(&mut suite.deselected_nodeids);
@@ -1077,9 +1083,7 @@ fn execute_prepared(
             warnings: Vec::new(),
             cases: outcome.cases,
         };
-        let mut native_result = native_run_result(record, None);
-        native_result.collect_only_counts = collect_only_counts;
-        let result = Py::new(py, native_result)?;
+        let result = Py::new(py, native_run_result(record, None))?;
         if let Some(failure) = &outcome.session_failure {
             failure.retain_worker_stop(py, &context);
         }
@@ -1101,6 +1105,11 @@ fn execute_prepared(
             collection_warnings,
             options,
         )?;
+        if let lifecycle::state::CollectOnlyFooter::Captured(counts) =
+            context.invocation.collect_only_footer.get()
+        {
+            result.borrow_mut(py).collect_only_counts = Some(counts);
+        }
         vfy_core::test_execution::validate_run_record(result.borrow(py).record())
             .map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
         reporting::html::complete(py, &context, &result)?;
