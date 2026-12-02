@@ -378,6 +378,7 @@ class InputCaptureIO:
     def __init__(self, *, redirect_fd: bool) -> None:
         self._original = sys.stdin
         self._stream = UnreadableInput()
+        self._state = "initialized"
         self._saved: int | None = None
         self._null: IO[bytes] | None = None
         with ExitStack() as resources:
@@ -388,6 +389,7 @@ class InputCaptureIO:
             self._resources: ExitStack | None = resources.pop_all()
 
     def start(self) -> None:
+        self._assert_state("start", ("initialized",))
         try:
             if self._null is not None:
                 os.dup2(self._null.fileno(), 0)
@@ -395,6 +397,32 @@ class InputCaptureIO:
         except BaseException:
             self.close()
             raise
+        self._state = "started"
+
+    def _assert_state(self, operation: str, states: tuple[str, ...]) -> None:
+        assert self._state in states, (
+            f"cannot {operation} in state {self._state!r}: expected one of {', '.join(states)}"
+        )
+
+    def suspend(self) -> None:
+        """Temporarily restore the input stream and descriptor held by this capture."""
+        self._assert_state("suspend", ("started", "suspended"))
+        if self._state == "suspended":
+            return
+        sys.stdin = self._original
+        if self._saved is not None:
+            os.dup2(self._saved, 0)
+        self._state = "suspended"
+
+    def resume(self) -> None:
+        """Reinstall the same captured input after suspension."""
+        self._assert_state("resume", ("started", "suspended"))
+        if self._state == "started":
+            return
+        sys.stdin = self._stream
+        if self._null is not None:
+            os.dup2(self._null.fileno(), 0)
+        self._state = "started"
 
     def close(self) -> None:
         resources, self._resources = self._resources, None
@@ -404,4 +432,14 @@ class InputCaptureIO:
                 if self._saved is not None:
                     os.dup2(self._saved, 0)
             finally:
-                resources.close()
+                try:
+                    resources.close()
+                finally:
+                    self._state = "done"
+
+
+class GlobalCaptureView:
+    """Expose the stdin resource held by the native global capture owner."""
+
+    def __init__(self, input_capture: InputCaptureIO | None) -> None:
+        self.in_ = input_capture
