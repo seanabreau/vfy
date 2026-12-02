@@ -42,6 +42,46 @@ def _output(result: CommandResult) -> str:
     return result.stdout + result.stderr
 
 
+@pytest.mark.parametrize("engine", ["stock", "native"])
+def test_assertion_cache_reader_override_supplies_executed_code(
+    tmp_path: Path, engine: str
+) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "conftest.py",
+        """import os
+
+def pytest_configure(config):
+    if not os.environ.get('TEST_PATCH_CACHE'):
+        return
+
+    from _pytest.assertion import rewrite
+    original = rewrite._read_pyc
+
+    def patched(source, pyc, trace=lambda message: None):
+        code = original(source, pyc, trace)
+        if source.name == 'test_cache.py' and code is not None:
+            return code.replace(co_filename='patched-cache-entry')
+        return code
+
+    rewrite._read_pyc = patched
+""",
+    )
+    project.write(
+        "test_cache.py",
+        """import os
+import sys
+
+filename = sys._getframe().f_code.co_filename
+
+def test_module_filename():
+    assert (filename == 'patched-cache-entry') == bool(os.environ.get('TEST_PATCH_CACHE'))
+""",
+    )
+    project.run_engine(engine, "-q", "test_cache.py").expect(0)
+    project.run_engine(engine, "-q", "test_cache.py", env={"TEST_PATCH_CACHE": "1"}).expect(0)
+
+
 def test_cache_entry_is_written_once_and_reused_until_the_source_changes(tmp_path: Path) -> None:
     project = VfyProject(tmp_path)
     project.write("test_cache.py", _module(5))

@@ -16,7 +16,7 @@ pub use specification::{
 use std::path::{Path, PathBuf};
 
 /// A test file and explicit node selectors attached to that file.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CollectionFile {
     pub path: PathBuf,
     pub nodeid: String,

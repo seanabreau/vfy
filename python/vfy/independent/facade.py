@@ -296,7 +296,7 @@ class TracebackEntry:
     def statement(self) -> str:
         return linecache.getline(self.frame.f_code.co_filename, self.lineno + 1).strip()
 
-    def ishidden(self, excinfo: ExceptionInfo | None) -> bool:
+    def ishidden(self, excinfo: ExceptionInfo[BaseException] | None) -> bool:
         """Return whether the frame's ``__tracebackhide__`` hides it.
 
         A callable ``__tracebackhide__`` receives ``excinfo`` and decides.
@@ -345,7 +345,7 @@ class Traceback(list[TracebackEntry]):
         return self
 
     def filter(
-        self, excinfo_or_fn: ExceptionInfo | Callable[[TracebackEntry], bool], /
+        self, excinfo_or_fn: ExceptionInfo[BaseException] | Callable[[TracebackEntry], bool], /
     ) -> Traceback:
         """Return the entries kept by a predicate, or those an ``ExceptionInfo`` does not hide."""
         if isinstance(excinfo_or_fn, ExceptionInfo):
@@ -359,7 +359,7 @@ class Traceback(list[TracebackEntry]):
         return Traceback(entry for entry in self if keep(entry))
 
 
-class ExceptionInfo:
+class ExceptionInfo[E: BaseException]:
     """Wrap a captured exception with pytest's public ``ExceptionInfo`` API."""
 
     _assert_start_repr = "AssertionError('assert "
@@ -527,7 +527,7 @@ def raises(
     func: Callable[..., object],
     *args: object,
     **kwargs: object,
-) -> ExceptionInfo: ...
+) -> ExceptionInfo[BaseException]: ...
 
 
 def raises(
@@ -535,7 +535,7 @@ def raises(
     func: Callable[..., object] | None = None,
     *args: object,
     **kwargs: object,
-) -> RaisesExc[BaseException] | ExceptionInfo:
+) -> RaisesExc[BaseException] | ExceptionInfo[BaseException]:
     """Check a context or callable; callable keywords are forwarded unchanged."""
     context_form = func is None and not args
     if not context_form and not expected_exception:

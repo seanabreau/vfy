@@ -469,6 +469,24 @@ class Config:
             raise ValueError(f"configuration value {name!r} is not a list")
         value.append(line)
 
+    def issue_config_time_warning(self, warning: Warning, stacklevel: int) -> None:
+        if self.pluginmanager.is_blocked("warnings"):
+            return
+        with warnings.catch_warnings(record=True) as records:
+            warnings.simplefilter("always", type(warning))
+            native._pytest.independent_apply_warning_filters(self)
+            warnings.warn(warning, stacklevel=stacklevel)
+        if records:
+            frame = sys._getframe(stacklevel - 1)
+            self.hook.pytest_warning_recorded.call_historic(
+                kwargs={
+                    "warning_message": records[0],
+                    "when": "config",
+                    "nodeid": "",
+                    "location": (frame.f_code.co_filename, frame.f_lineno, frame.f_code.co_name),
+                }
+            )
+
     def getini(self, name: str) -> object:
         canonical = name
         if name not in self._ini:
@@ -604,6 +622,15 @@ class Node:
                 if name is None or mark.name == name:
                     yield mark
             node = node.parent
+
+    def iter_markers_with_node(
+        self, name: str | None = None
+    ) -> Iterator[tuple[Node, MarkDecorator]]:
+        """Yield each marker with its declaring node, starting with this node."""
+        for node in reversed(self.listchain()):
+            for mark in node.own_markers:
+                if name is None or mark.name == name:
+                    yield node, mark
 
     def get_closest_marker(
         self, name: str, default: MarkDecorator | None = None
@@ -874,8 +901,7 @@ class Item(Node):
 
     @cached_property
     def location(self) -> tuple[str, int | None, str]:
-        path, lineno, domain = self.reportinfo()
-        return self.session._node_location_to_relpath(Path(path)), lineno, str(domain)
+        return native._pytest.independent_item_location(self)
 
     def repr_failure(self, excinfo: object) -> object:
         style = self.config.getoption("tbstyle", "auto")
@@ -914,11 +940,6 @@ class Function(Item):
         self._vfy_item_fields()
 
     reportinfo = native._pytest.NativeFunctionReportInfo()
-
-    @override
-    @cached_property
-    def location(self) -> tuple[str, int | None, str]:
-        return native._pytest.independent_item_location(self)
 
     @property
     def _fixtureinfo(self) -> FuncFixtureInfo:

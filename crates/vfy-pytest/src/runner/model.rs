@@ -1003,6 +1003,7 @@ pub(super) fn scope_node(
 }
 
 pub(super) struct SuiteBindings {
+    pub(super) trio_fixture_hook: Option<Py<PyAny>>,
     pub(super) callspec_reader: Option<Arc<DenseCallSpecReader>>,
     pub(super) asyncio_adapter: AsyncioAdapter,
     pub(super) core: CoreSuitePlan,
@@ -1065,6 +1066,7 @@ impl SuiteBindings {
             }
         }
         let plan = Self {
+            trio_fixture_hook: None,
             callspec_reader: None,
             asyncio_adapter: AsyncioAdapter::Disabled,
             core,

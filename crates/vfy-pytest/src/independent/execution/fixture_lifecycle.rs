@@ -24,6 +24,11 @@ impl Executor {
         resolved: &Py<NativeResolvedFixtureDefinitions>,
     ) -> PyResult<Py<PyAny>> {
         let suite = self.suite()?;
+        let binding = suite.fixtures[fixture.id.index()].runtime.clone_ref(py);
+        let override_dependencies = binding.bind(py).borrow().dependency_override(py)?;
+        let dependencies = override_dependencies
+            .as_deref()
+            .unwrap_or(&fixture.dependencies);
         let finalizers = suite.fixtures[fixture.id.index()]
             .runtime
             .bind(py)
@@ -36,12 +41,12 @@ impl Executor {
             FinalizerTarget::Fixture(finalizers.clone().unbind()),
             resolved,
         )?;
-        if fixture.dependencies.iter().all(|name| name == "request") {
+        if dependencies.iter().all(|name| name == "request") {
             // No dependency values need resolving or retaining across cache comparison.
             // Keep the request's cleared-state check performed by fixture_arguments.
             request.bind(py).get().fixture_definitions(py)?;
         } else {
-            self.fixture_arguments(py, context, fixture, &request)?;
+            self.fixture_arguments(py, context, dependencies, &request)?;
         }
         let comparison = self.reusable_fixture(py, context, fixture)?;
         if let Some(cached) = comparison.key.clone() {
@@ -51,7 +56,7 @@ impl Executor {
             self.remember(py, context, &fixture.name, &cached, resolved)?;
             return self.cached(py, &cached, CacheRead::RequestValue);
         }
-        for dependency in &fixture.dependencies {
+        for dependency in dependencies {
             if dependency != "request" {
                 self.register_dependency(py, dependency, key, &request, resolved)?;
             }
@@ -59,7 +64,6 @@ impl Executor {
         if !finalizers.is_empty() {
             return Err(PyAssertionError::new_err(()));
         }
-        let binding = suite.fixtures[fixture.id.index()].runtime.clone_ref(py);
         let inserted = self.state.borrow_mut().insert_instance(FixtureInstance {
             order: 0,
             key: key.clone(),

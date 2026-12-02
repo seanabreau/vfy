@@ -191,6 +191,13 @@ impl NativeCollectionArena {
             .ok_or_else(|| PyValueError::new_err("unknown collection node"))
     }
 
+    pub(in crate::independent) fn parent(
+        &self,
+        id: CollectionNodeId,
+    ) -> PyResult<Option<CollectionNodeId>> {
+        Ok(self.node(id)?.parent)
+    }
+
     pub(in crate::independent) fn is_unittest_class(&self, id: CollectionNodeId) -> PyResult<bool> {
         Ok(self.node(id)?.unittest)
     }

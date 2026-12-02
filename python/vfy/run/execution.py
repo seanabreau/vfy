@@ -25,6 +25,9 @@ class ExecutionConfiguration(Protocol):
     """The configured collection facts needed to record a run."""
 
     @property
+    def coverage_enabled(self) -> bool: ...
+
+    @property
     def projection(self) -> PytestConfigRecord: ...
 
 
@@ -129,10 +132,15 @@ def _record_execution_evidence(
     pytest_args: list[str],
     obsolete_check: Callable[[], bool] | None,
 ) -> bool:
-    if invocation.configuration.projection["collect_only"]:
+    projection = invocation.configuration.projection
+    if projection["collect_only"]:
         return False
-    # Every frontend's successful single-version response omits test evidence.
-    if completed == 0 and _version_query(pytest_args) and not primary_result_path.exists():
+    # Successful fixture and version queries can finish before recording any tests.
+    if (
+        completed == 0
+        and (projection["fixture_listing"] or _version_query(pytest_args))
+        and not primary_result_path.exists()
+    ):
         return False
     if (
         getattr(args, "_test_engine", "pytest-native") in {"pytest-native", "native"}
@@ -249,7 +257,8 @@ class Execution:
         self.temporary_path = temporary_path
         self.environment = environment
         self.run_data = temporary_path / ".coverage" if incremental else Path(args.data_file)
-        self.environment["COVERAGE_FILE"] = str(self.run_data.resolve())
+        if invocation.configuration.coverage_enabled:
+            self.environment["COVERAGE_FILE"] = str(self.run_data.resolve())
         self.primary_result_path = temporary_path / "primary-results.json"
         self.environment["VFY_TEST_RESULTS"] = str(self.primary_result_path)
         if selected is not None:

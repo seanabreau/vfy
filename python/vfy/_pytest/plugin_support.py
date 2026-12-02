@@ -10,14 +10,15 @@ import site
 import sys
 import sysconfig
 from collections.abc import MutableMapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from vfy.native import native_pytest_plugin_module_supported, pytest_plugin_version_supported
 
 if TYPE_CHECKING:
-    from importlib.metadata import Distribution, EntryPoint
+    from importlib.metadata import Distribution, EntryPoint, PackagePath
 
     from _pytest.config import Config as PytestConfig
 
@@ -25,8 +26,6 @@ if TYPE_CHECKING:
 
 # pytest's own pytester plug-ins, which native execution runs unchanged.
 PYTESTER_PLUGIN_NAMES = frozenset({"pytester", "pytester_assertions"})
-PYTEST_RANDOMLY_PLUGIN_NAMES = frozenset({"randomly", "pytest_randomly"})
-PYTEST_ENV_PLUGIN_NAMES = frozenset({"env", "pytest_env.plugin"})
 PYTEST_RANDOMLY_PHASE_HOOKS = frozenset(
     {"pytest_runtest_setup", "pytest_runtest_call", "pytest_runtest_teardown"}
 )
@@ -158,6 +157,7 @@ _NATIVE_POLICY_ENTRY_POINTS = frozenset(
         "pytest_mock",
         "slipcover",
         "timeout",
+        "trio",
         "xdist",
         "xdist.looponfail",
     }
@@ -188,70 +188,96 @@ def _module_source(name: str) -> str | None:
     return spec.origin if spec.origin.endswith(".py") else None
 
 
-def _reviewed_env_distribution(distribution: Distribution) -> bool:
+@dataclass(frozen=True)
+class ReviewedPlugin:
+    entry: Literal["env", "examples", "randomly"]
+    module: str
+    distribution: str
+    source: str
+    diagnostic: str
+
+
+_PYTEST_ENV = ReviewedPlugin(
+    "env",
+    "pytest_env.plugin",
+    "pytest-env",
+    "pytest_env/plugin.py",
+    "native pytest requires the installed upstream pytest-env==1.8.8 plugin",
+)
+PYTEST_EXAMPLES = ReviewedPlugin(
+    "examples",
+    "pytest_examples",
+    "pytest-examples",
+    "pytest_examples/__init__.py",
+    "native pytest requires the installed upstream pytest-examples>=0.0.18,<0.1 plugin",
+)
+PYTEST_RANDOMLY = ReviewedPlugin(
+    "randomly",
+    "pytest_randomly",
+    "pytest-randomly",
+    "pytest_randomly/__init__.py",
+    "--engine=pytest-native requires the installed upstream pytest-randomly plugin "
+    "from a final 5.x release. Use --engine=pytest for other versions or project-local plug-ins",
+)
+_REVIEWED_PLUGINS = (_PYTEST_ENV, PYTEST_EXAMPLES, PYTEST_RANDOMLY)
+_REVIEWED_BY_ENTRY: dict[str, ReviewedPlugin] = {
+    review.entry: review for review in _REVIEWED_PLUGINS
+}
+_REVIEWED_BY_MODULE = {review.module: review for review in _REVIEWED_PLUGINS}
+
+
+def _reviewed_distribution(review: ReviewedPlugin, installed: Distribution) -> bool:
+    metadata = installed.metadata
+    version = metadata.get("Version")
     return (
-        distribution.metadata["Name"].lower() == "pytest-env"
-        and distribution.version == "1.8.8"
+        metadata["Name"].lower() == review.distribution
+        and isinstance(version, str)
+        and pytest_plugin_version_supported(review.entry, version)
         and [
             (entry.name, entry.value)
-            for entry in distribution.entry_points
+            for entry in installed.entry_points
             if entry.group == "pytest11"
         ]
-        == [("env", "pytest_env.plugin")]
+        == [(review.entry, review.module)]
     )
 
 
-def trusted_native_env_plugin(plugin: object, plugin_name: str) -> bool:
+def _trusted_reviewed_plugin(
+    review: ReviewedPlugin, plugin: object, plugin_name: str, installed: Distribution | None
+) -> bool:
     if (
-        plugin_name not in PYTEST_ENV_PLUGIN_NAMES
+        plugin_name not in (review.entry, review.module)
         or not isinstance(plugin, ModuleType)
-        or plugin.__name__ != "pytest_env.plugin"
-        or sys.modules.get("pytest_env.plugin") is not plugin
+        or plugin.__name__ != review.module
+        or sys.modules.get(review.module) is not plugin
     ):
         return False
     origin = getattr(plugin, "__file__", None)
-    installed = installed_plugin_distribution("pytest-env")
     return (
         isinstance(origin, str)
         and installed is not None
-        and _reviewed_env_distribution(installed)
-        and Path(origin).resolve()
-        == Path(str(installed.locate_file("pytest_env/plugin.py"))).resolve()
+        and _reviewed_distribution(review, installed)
+        and Path(origin).resolve() == Path(str(installed.locate_file(review.source))).resolve()
     )
 
 
-def _reviewed_randomly_distribution(distribution: Distribution) -> bool:
-    metadata = distribution.metadata
-    return (
-        metadata["Name"].lower() == "pytest-randomly"
-        and pytest_plugin_version_supported("randomly", metadata["Version"])
-        and [
-            (entry.name, entry.value)
-            for entry in distribution.entry_points
-            if entry.group == "pytest11"
-        ]
-        == [("randomly", "pytest_randomly")]
+def reviewed_native_plugin(plugin: object, plugin_name: str) -> ReviewedPlugin | None:
+    """Validate reserved providers before their extra hooks can register."""
+    by_module = _REVIEWED_BY_MODULE.get(plugin.__name__) if isinstance(plugin, ModuleType) else None
+    review = (
+        by_module or _REVIEWED_BY_ENTRY.get(plugin_name) or _REVIEWED_BY_MODULE.get(plugin_name)
     )
+    if review is None:
+        return None
+    installed = installed_plugin_distribution(review.distribution)
+    if by_module is None and installed is None and review is not PYTEST_RANDOMLY:
+        # An unrelated distribution may use an otherwise unclaimed entry point.
+        return None
+    if not _trusted_reviewed_plugin(review, plugin, plugin_name, installed):
+        from .native_state import UnsupportedExtensionError  # noqa: PLC0415 - requires pytest
 
-
-def trusted_native_randomly_plugin(plugin: object, plugin_name: str) -> bool:
-    """Recognize the reviewed upstream module before its phase hooks register."""
-    if (
-        plugin_name not in PYTEST_RANDOMLY_PLUGIN_NAMES
-        or not isinstance(plugin, ModuleType)
-        or plugin.__name__ != "pytest_randomly"
-        or sys.modules.get("pytest_randomly") is not plugin
-    ):
-        return False
-    origin = getattr(plugin, "__file__", None)
-    installed = installed_plugin_distribution("pytest-randomly")
-    return (
-        isinstance(origin, str)
-        and installed is not None
-        and _reviewed_randomly_distribution(installed)
-        and Path(origin).resolve()
-        == Path(str(installed.locate_file("pytest_randomly/__init__.py"))).resolve()
-    )
+        raise UnsupportedExtensionError(review.diagnostic)
+    return review
 
 
 def trusted_native_seed_xdist_plugin(plugin: object) -> bool:
@@ -263,7 +289,12 @@ def trusted_native_seed_xdist_plugin(plugin: object) -> bool:
     if not isinstance(module, ModuleType) or vars(module).get("XdistHooks") is not plugin_type:
         return False
     if plugin_type.__module__ == "pytest_randomly":
-        return trusted_native_randomly_plugin(module, "pytest_randomly")
+        return _trusted_reviewed_plugin(
+            PYTEST_RANDOMLY,
+            module,
+            PYTEST_RANDOMLY.module,
+            installed_plugin_distribution(PYTEST_RANDOMLY.distribution),
+        )
     if plugin_type.__module__ != "random_order.xdist":
         return False
     origin = getattr(module, "__file__", None)
@@ -279,43 +310,47 @@ def trusted_native_seed_xdist_plugin(plugin: object) -> bool:
 
 def native_compatible_entry_points(
     plugins: Sequence[tuple[Distribution, list[EntryPoint]]] | None = None,
+    *,
+    requested_names: set[str] | None = None,
 ) -> frozenset[tuple[str, str]]:
     """Return installed ``(entry point, module)`` plug-ins that native execution loads.
 
     Rust inspects ordinary modules without importing them. Reviewed adapters
-    also verify their installed distribution identities. Every admitted hook
+    verify their installed distribution identities. Every admitted hook
     runs unchanged under native execution.
 
     Each call scans the installed distributions, so a long-lived watch process
     sees plug-ins installed or removed between runs. Callers scan once per
     operation and pass the result to the helpers below.
+    Explicit admission inspects only the providers for the requested names.
     """
     admitted = set()
     discovered = installed_pytest_plugins() if plugins is None else plugins
-    has_env_distribution = any(
-        any(entry.name == "env" for entry in declared)
-        and distribution.metadata["Name"].lower() == "pytest-env"
+    reserved_entries = {
+        entry.name
         for distribution, declared in discovered
-    )
+        for entry in declared
+        if (review := _REVIEWED_BY_ENTRY.get(entry.name)) is not None
+        and distribution.metadata["Name"].lower() == review.distribution
+    }
     for distribution, declared in discovered:
-        entries = [
-            entry
-            for entry in declared
-            if entry.name not in _NATIVE_POLICY_ENTRY_POINTS and ":" not in entry.value
-        ]
-        if not entries:
-            continue
-        files = {str(path).replace("\\", "/"): path for path in distribution.files or ()}
-        for entry in entries:
-            # Reserve both aliases: structural compatibility must not bypass
-            # the reviewed early-hook provider and version.
-            if entry.value == "pytest_env.plugin" or (entry.name == "env" and has_env_distribution):
-                if (entry.name, entry.value) == (
-                    "env",
-                    "pytest_env.plugin",
-                ) and _reviewed_env_distribution(distribution):
+        files: dict[str, PackagePath] | None = None
+        for entry in declared:
+            if entry.name in _NATIVE_POLICY_ENTRY_POINTS or ":" in entry.value:
+                continue
+            if requested_names is not None and not {entry.name, entry.value} & requested_names:
+                continue
+            review = _REVIEWED_BY_MODULE.get(entry.value)
+            if entry.name in reserved_entries:
+                review = _REVIEWED_BY_ENTRY[entry.name]
+            if review is not None:
+                if (entry.name, entry.value) == (review.entry, review.module) and (
+                    _reviewed_distribution(review, distribution)
+                ):
                     admitted.add((entry.name, entry.value))
                 continue
+            if files is None:
+                files = {str(path).replace("\\", "/"): path for path in distribution.files or ()}
             relative = entry.value.replace(".", "/")
             recorded = files.get(f"{relative}.py") or files.get(f"{relative}/__init__.py")
             source = (
@@ -323,22 +358,18 @@ def native_compatible_entry_points(
                 if recorded is not None
                 else _module_source(entry.value)
             )
-            if source is not None and (
-                native_pytest_plugin_module_supported(source)
-                or (
-                    entry.name == "randomly"
-                    and entry.value == "pytest_randomly"
-                    and _reviewed_randomly_distribution(distribution)
-                )
-            ):
+            if source is not None and native_pytest_plugin_module_supported(source):
                 admitted.add((entry.name, entry.value))
     return frozenset(admitted)
 
 
 def trusted_native_compatible_plugin(plugin: ModuleType, distribution_name: str) -> bool:
     """Check admission using the loaded plug-in's installed distribution."""
-    if plugin.__name__ == "pytest_randomly":
-        return trusted_native_randomly_plugin(plugin, plugin.__name__)
+    review = _REVIEWED_BY_MODULE.get(plugin.__name__)
+    if review is not None:
+        return distribution_name.lower() == review.distribution and _trusted_reviewed_plugin(
+            review, plugin, review.module, installed_plugin_distribution(review.distribution)
+        )
     installed = installed_plugin_distribution(distribution_name)
     if installed is None:
         return False

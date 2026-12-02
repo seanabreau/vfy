@@ -168,6 +168,15 @@ its environment settings before conftests load. Use `-p no:env` or disable
 plugin autoload to opt out. The reviewed plugin must come from the active
 installation; other versions and project-local copies are not supported.
 
+### Use pytest-examples
+
+`--engine=pytest-native` loads the installed pytest-examples entry point.
+Use `-p examples` for explicit loading or `-p no:examples` to disable it.
+When Platformdirs is also enabled, load it first with `-p platformdirs -p examples`.
+The `eval_example` fixture, `--update-examples`, and its summary options come
+from the plug-in. Use a serial run when several tests update examples in the
+same file.
+
 ### Use pytest-randomly
 
 The independent engine loads the installed pytest-randomly entry point.
@@ -195,6 +204,22 @@ discard the `thread` method's stack dump before it exits the process. vfy reject
 it before the affected timer starts. Embedded pytest runs must start signal
 timers in the main thread, since pytest-timeout substitutes the thread method
 outside it.
+
+### Use pytest-trio
+
+Install `pytest-trio==0.8.0` and load it explicitly.
+
+```console
+vfy test --engine=pytest-native -p trio
+vfy test --engine=pytest-native -p trio --numprocesses=2
+```
+
+The second command requires pytest-xdist. Mixed Trio and asyncio projects must
+use `asyncio_mode = strict`. Mark asyncio tests with `@pytest.mark.asyncio` and
+declare asyncio fixtures with `@pytest_asyncio.fixture`. Select one async mark
+per test. In a mixed project, use explicit Trio marks to prevent `trio_mode`
+from adding a Trio mark to asyncio tests. If your project depends on
+`asyncio_mode = auto` or combines marks on one test, use `vfy test --engine=pytest`.
 
 ### Use pytest-benchmark
 
