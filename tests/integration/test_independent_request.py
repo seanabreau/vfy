@@ -22,6 +22,26 @@ def event(text):
 """
 
 
+def test_request_module_uses_collected_owner_after_sys_modules_changes(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_modules.py",
+        """import sys
+
+def test_remove_module(request):
+    assert request.module is sys.modules.pop(__name__)
+
+def test_collected_module(request):
+    assert __name__ not in sys.modules
+    assert request.module.__dict__ is globals()
+""",
+    )
+    for engine in ("stock", "native"):
+        result = project.run_engine(engine, "-q")
+        result.expect(0)
+        assert "2 passed" in result.stdout
+
+
 def _compare_events(project: VfyProject, *, returncode: int = 0) -> str:
     native = project.run_python("-m", "vfy.independent.entry", env={"PYTHONPATH": _SOURCE})
     assert native.returncode == returncode, (native.stdout, native.stderr)
