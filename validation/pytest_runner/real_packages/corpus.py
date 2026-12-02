@@ -23,8 +23,8 @@ the pytest dependencies nothing else needs (see ``prune.py``).
 ``--pytest-results`` compares with pytest runs recorded in another directory.
 
 ``run`` executes ``python -m pytest -q -p no:randomly -p no:cacheprovider``
-and ``python -m vfy test --no-cov -q`` and compares their exit statuses and
-final outcome counts and ordered JUnit identities and outcomes. A matching
+and ``python -m vfy test`` with the same plug-ins disabled and coverage off. It
+compares exit statuses, outcome counts, and ordered JUnit identities and outcomes. A matching
 failing test run is labeled ``baseline_not_green``; incomplete runs do not count
 as clean matches. JUnit does not establish full phase or diagnostic parity.
 Warning counts, output text, coverage, and timing are not compared. Runs record
@@ -526,8 +526,8 @@ def _execute(
     xml = (output / f"{entry['name']}.{route}.xml").resolve()
     native = (output / f"{entry['name']}.native.json").resolve()
     xml.unlink(missing_ok=True)
+    options = ["-q", "-p", "no:randomly", "-p", "no:cacheprovider"]
     if route == "pytest":
-        options = ["-q", "-p", "no:randomly", "-p", "no:cacheprovider"]
         command = [
             python,
             "-m",
@@ -545,9 +545,9 @@ def _execute(
             "-m",
             "vfy",
             "test",
+            *options,
             *extra,
             "--no-cov",
-            "-q",
             *arguments,
             *([f"--workers={vfy_workers}"] if vfy_workers is not None else []),
             *([f"--native-scheduling={vfy_scheduling}"] if vfy_scheduling is not None else []),
