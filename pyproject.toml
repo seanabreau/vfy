@@ -64,6 +64,9 @@ exclude = [
 ]
 
 [dependency-groups]
+pytest-examples = [
+  "pytest-examples==0.0.18",
+]
 benchmark = [
   "tomlkit>=0.15,<0.16",
   "pytest-cov>=7.1,<8",
