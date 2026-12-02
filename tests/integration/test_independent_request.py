@@ -27,6 +27,8 @@ def test_request_module_uses_collected_owner_after_sys_modules_changes(tmp_path:
     project.write(
         "test_modules.py",
         """import sys
+from types import ModuleType
+import pytest
 
 def test_remove_module(request):
     assert request.module is sys.modules.pop(__name__)
@@ -34,6 +36,13 @@ def test_remove_module(request):
 def test_collected_module(request):
     assert __name__ not in sys.modules
     assert request.module.__dict__ is globals()
+    collector = request.node.getparent(pytest.Module)
+    original, replacement = collector.obj, ModuleType('replacement')
+    try:
+        collector.obj = replacement
+        assert request.module is replacement
+    finally:
+        collector.obj = original
 """,
     )
     for engine in ("stock", "native"):
