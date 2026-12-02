@@ -62,6 +62,7 @@ from .xdist_support import (
     XDIST_VERSION_RANGE,
     is_native_xdist,
     is_serial_xdist,
+    register_xdist_distinfo,
     trusted_xdist_plugin,
     xdist_supported_version,
 )
@@ -515,7 +516,10 @@ def _guard_plugin_registration(manager: PytestPluginManager) -> None:
         previous = state.get("_native_guarded_registration")
         state["_native_guarded_registration"] = plugin
         try:
-            return original_register(current_manager, plugin, name)
+            registered = original_register(current_manager, plugin, name)
+            if registered == "xdist.plugin" and current_manager.get_plugin(registered) is plugin:
+                register_xdist_distinfo(current_manager, plugin)
+            return registered
         finally:
             if previous is None:
                 state.pop("_native_guarded_registration", None)
