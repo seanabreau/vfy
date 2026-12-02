@@ -12,7 +12,6 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 import time
@@ -226,6 +225,11 @@ def _route_gate(
             )
         if not corpus._verified(outcome, "pytest" if route == "pytest" else "vfy"):
             raise ValueError(f"{name} {route}: corpus evidence is unverified")
+        environment = outcome["provenance"].get("environment", {})
+        if "PYTEST_DISABLE_PLUGIN_AUTOLOAD" not in environment or (
+            environment["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] not in (None, "")
+        ):
+            raise ValueError(f"{name} {route}: plug-in autoload was not attested as enabled")
         if outcome["provenance"].get("recipe") != corpus._recipe(entry):
             raise ValueError(f"{name} {route}: manifest recipe changed")
         if outcome["provenance"].get("pytest_available") is not (route != "vfy-bare"):
@@ -263,6 +267,49 @@ def _route_gate(
     assert bare_outcome is not None
     _check_recorded_benchmarks(name, full, stock, bare_outcome)
     return {route: outcome for route, outcome in outcomes.items() if outcome is not None}
+
+
+def _inventories(full: Path, bare: Path, names: list[str], wheel: dict[str, Any]) -> dict[str, str]:
+    hashes = {}
+    for directory, required in ((full, {"pytest", "vfy"}), (bare, {"vfy"})):
+        path = directory / corpus.INVENTORY
+        inventory = json.loads(path.read_text(encoding="utf-8"))
+        if (
+            inventory.get("schema") != 1
+            or not isinstance(inventory.get("run_id"), str)
+            or not inventory["run_id"]
+            or not isinstance(inventory.get("names"), list)
+            or not set(names).issubset(inventory["names"])
+            or not isinstance(inventory.get("routes"), list)
+            or not required.issubset(inventory["routes"])
+            or not isinstance(inventory.get("artifact"), dict)
+            or any(inventory["artifact"].get(key) != wheel.get(key) for key in ("sha256", "files"))
+        ):
+            raise ValueError(f"{path}: corpus inventory does not attest requested runs and wheel")
+        hashes[str(path.resolve())] = _digest(path)
+    return hashes
+
+
+def _vfy_extra(outcomes: dict[str, dict[str, Any]]) -> list[str]:
+    extras: list[list[str]] = []
+    for route in ("vfy-full", "vfy-bare"):
+        raw = outcomes[route]["command"]
+        if not isinstance(raw, list) or any(not isinstance(value, str) for value in raw):
+            raise ValueError(f"{route}: invalid corpus command")
+        command = [value for value in raw if isinstance(value, str)]
+        try:
+            end = command.index("--no-cov", 4)
+        except (ValueError, AttributeError) as error:
+            raise ValueError(f"{route}: receipt lacks corpus command options") from error
+        if command[1:4] != ["-m", "vfy", "test"]:
+            raise ValueError(f"{route}: receipt does not use the corpus vfy command")
+        extras.append(command[4:end])
+    if extras[0] != extras[1]:
+        raise ValueError("vfy corpus routes use different extra arguments")
+    blocked = {name for flag, name in pairwise(extras[0]) if flag == "-p"}
+    if not {"no:randomly", "no:cacheprovider"} <= blocked:
+        raise ValueError("vfy corpus recipe does not block the same two stock plug-ins")
+    return extras[0]
 
 
 def _environment(entry: dict[str, Any], venv: Path) -> dict[str, str]:
@@ -376,7 +423,10 @@ def _probe(
         if current.get(key) != expected.get(key):
             raise ValueError(f"installed environment changed: {python} ({key})")
     recorded_env = corpus._recorded_environment(entry, env)
-    if recorded_env != expected.get("environment"):
+    expected_env = dict(expected.get("environment", {}))
+    if expected_env.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD") == "":
+        expected_env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = None
+    if recorded_env != expected_env:
         raise ValueError(f"execution environment changed: {python}")
     return current
 
@@ -474,13 +524,13 @@ def _run_package(
     entry: dict[str, Any],
     wheel: dict[str, Any],
     output: Path,
-    vfy_extra: list[str],
 ) -> dict[str, Any]:
     project = corpus._checkout_path(entry)
     cwd = (project / entry.get("cwd", ".")).resolve()
     if not cwd.is_relative_to(project.resolve()):
         raise ValueError(f"{name}: working directory resolves outside checkout")
     outcomes = _route_gate(name, entry, args.full_results, args.bare_results, wheel)
+    vfy_extra = _vfy_extra(outcomes)
     receipt_hashes = _receipt_hashes(name, args.full_results, args.bare_results)
     identity = _identity(project, entry)
     routes: dict[str, dict[str, Any]] = {}
@@ -591,34 +641,17 @@ def run(args: argparse.Namespace) -> bool:
         "requested_names": names,
         "packages": {},
     }
-    inventory_path = corpus.WORK / "run-inventory.json"
-    inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
-    manifest_path = Path(corpus.__file__).with_name("manifest.json")
-    if (
-        inventory.get("autoload_disabled_unset") is not True
-        or inventory.get("wheel_sha256") != wheel["sha256"]
-        or inventory.get("manifest_sha256") != _digest(manifest_path)
-        or inventory.get("harness_sha256") != _digest(Path(corpus.__file__))
-        or not set(names).issubset(inventory.get("names", []))
-    ):
-        raise ValueError(
-            "corpus run inventory does not attest wheel, manifest, and autoload policy"
-        )
-    vfy_extra = shlex.split(inventory["vfy_extra_args"])
-    blocked = {name for flag, name in pairwise(vfy_extra) if flag == "-p"}
-    if not {"no:randomly", "no:cacheprovider"} <= blocked:
-        raise ValueError("vfy corpus recipe does not block the same two stock plug-ins")
-    inventory_hash = _digest(inventory_path)
-    results["run_inventory_sha256"] = inventory_hash
-    results["artifact_revision_reported"] = inventory.get("source_revision")
-    results["artifact_revision_source"] = "corpus run inventory; wheel bound by sha256"
+    inventory_hashes = _inventories(args.full_results, args.bare_results, names, wheel)
+    results["run_inventory_sha256"] = inventory_hashes
+    results["artifact_revision_source"] = "wheel bound by sha256; source revision not attested"
     tooling = _tooling_identity()
     results["tooling"] = tooling
     results["tooling_unchanged"] = True
     eligible = []
     for name in names:
         try:
-            _route_gate(name, entries[name], args.full_results, args.bare_results, wheel)
+            outcomes = _route_gate(name, entries[name], args.full_results, args.bare_results, wheel)
+            _vfy_extra(outcomes)
         except (OSError, ValueError, KeyError, TypeError) as error:
             results["packages"][name] = {"status": "ineligible", "reason": str(error)}
         else:
@@ -627,7 +660,7 @@ def run(args: argparse.Namespace) -> bool:
     write_atomic(output / "results.json", results)
     for name in eligible:
         try:
-            row = _run_package(args, name, entries[name], wheel, output, vfy_extra)
+            row = _run_package(args, name, entries[name], wheel, output)
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
             results["packages"][name] = {"status": "ineligible", "reason": str(error)}
         else:
@@ -637,7 +670,7 @@ def run(args: argparse.Namespace) -> bool:
             write_atomic(output / "results.json", results)
             raise ValueError("benchmark tooling or controller revision changed during sampling")
         write_atomic(output / "results.json", results)
-    if _digest(inventory_path) != inventory_hash:
+    if _inventories(args.full_results, args.bare_results, names, wheel) != inventory_hashes:
         raise ValueError("corpus run inventory changed during sampling")
     return all(row["status"] == "passed" for row in results["packages"].values())
 
