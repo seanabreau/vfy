@@ -23,7 +23,15 @@
    "requirements/test.in"
   ],
   "python": "3.13",
-  "notes": "Initializes the llhttp submodule and uses the upstream Makefile to generate llhttp and Cython sources required by the accelerated build. Uses upstream test.in rather than its compiled lock, whose pytest 9.2 pin conflicts with the corpus pytest 9.1.1. Stock and vfy parity has not yet been verified for this recipe.",
+  "run_env": {
+   "HTTP_PROXY": "",
+   "HTTPS_PROXY": "",
+   "ALL_PROXY": "",
+   "http_proxy": "",
+   "https_proxy": "",
+   "all_proxy": ""
+  },
+  "notes": "Initializes the llhttp submodule and uses the upstream Makefile to generate llhttp and Cython sources required by the accelerated build. Uses upstream test.in rather than its compiled lock, whose pytest 9.2 pin conflicts with the corpus pytest 9.1.1. Clear inherited proxies during execution, matching the upstream test environment. Stock and vfy parity has not yet been verified for this recipe.",
   "pre": [
    "git submodule update --init",
    "make generate-llhttp",
@@ -492,9 +500,10 @@
   "commit": "bce5dfd3b435b1d1658507d7e095ad7a9919bf1c",
   "install": [
    "-e",
-   ".[dev]"
+   ".[dev]",
+   "py==1.11.0"
   ],
-  "notes": "Test deps are the dev extra: it pins pytest==9.1.1 (same as the harness pin) and pytest-mypy-plugins==4.0.3, which adds YAML test items. The dev extra also pulls docs, lint, and packaging tools, so the install is larger than the test run needs. Stock pytest reproduces 1,679 passed, 46 skipped; vfy rejects the YAML items (see migration.md).",
+  "notes": "The dev extra pins pytest==9.1.1 and pytest-mypy-plugins==4.0.3, which adds YAML test items. Both routes also install standalone py==1.11.0 for the plug-in's py.path import. The dev extra includes docs, lint, and packaging tools.",
   "python": "3.13"
  },
  {
@@ -778,7 +787,7 @@
    ".[testing]"
   ],
   "python": "3.13",
-  "env": {
+  "run_env": {
    "HTTP_PROXY": "",
    "HTTPS_PROXY": "",
    "ALL_PROXY": "",
@@ -995,7 +1004,7 @@
    "werkzeug"
   ],
   "python": "3.13",
-  "env": {
+  "run_env": {
    "HTTP_PROXY": "",
    "HTTPS_PROXY": "",
    "ALL_PROXY": "",
