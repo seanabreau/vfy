@@ -136,6 +136,25 @@ for label, error in [("context_ok", ExceptionGroup("x", [ValueError()])),
                      ("context_none", None), ("context_leaf", TypeError("bad")),
                      ("context_wrong", ExceptionGroup("x", [TypeError("bad")]))]:
     capture(label, lambda error=error: context(error))
+capture("group_match_failure", lambda: match(
+    [ValueError], ExceptionGroup("outer", [ValueError()]), match="nomatch"))
+capture("group_match_hint", lambda: match(
+    [ValueError], ExceptionGroup("outer", [ValueError("nomatch")]), match="nomatch"))
+capture("rawmatch", lambda: match(
+    [ValueError], ExceptionGroup("outerx", [ValueError()]), match="^outer$"))
+capture("flatten_hint", lambda: match(
+    [ValueError], ExceptionGroup("x", [ExceptionGroup("y", [ValueError()])])))
+capture("too_few", lambda: match(
+    [ValueError, TypeError], ExceptionGroup("x", [ValueError()])))
+capture("too_few_unexpected", lambda: match(
+    [ValueError, TypeError], ExceptionGroup("x", [ValueError(), KeyError()])))
+capture("group_check_matched", lambda: match(
+    [ValueError], ExceptionGroup("x", [ValueError()]),
+    check=Check("never", lambda _: False)))
+capture("bad_instance", lambda: repr(api.RaisesGroup(ValueError())))
+capture("bad_class", lambda: repr(api.RaisesGroup(int)))
+capture("bad_regex", lambda: repr(api.RaisesGroup(ValueError, match="(")))
+capture("bad_generic", lambda: repr(api.RaisesGroup(ExceptionGroup[ValueError, TypeError])))
 print(json.dumps(rows))
 """
 
