@@ -1,8 +1,8 @@
 //! Setup, call and teardown phase dispatch.
 
-use super::super::asyncio;
 use super::super::global_capture::Capture;
 use super::super::reporting::call::PhaseCompletion;
+use super::super::{CollectedSuite, asyncio};
 use super::callbacks::{
     FixtureCaptureAction, PhaseCallback, PhaseCallbackOwner, PhaseInvocation, PhaseOperation,
 };
@@ -144,49 +144,31 @@ impl Executor {
             })?;
             return super::super::unittest::run(py, item.bind(py));
         }
-        let kwargs = PyDict::new(py);
         if let Some(item) = item
             && plugin_pyfunc_call(py, suite.context.registry.bind(py), item.bind(py))?
         {
             return Ok(());
         }
-        let arguments = if let Some(item) = item {
-            item.bind(py)
-                .getattr(pyo3::intern!(py, "funcargs"))?
-                .cast_into::<PyDict>()?
-                .unbind()
-        } else {
-            self.state
-                .borrow()
-                .tests
-                .get(&context.test_index)
-                .map(|test| test.arguments.clone_ref(py))
-                .ok_or_else(|| PyAssertionError::new_err("test arguments are unavailable"))?
-        };
-        for argument in suite.tests[context.test_index]
-            .argument_keys
-            .bind(py)
-            .iter()
-        {
-            if let Some(value) = arguments.bind(py).get_item(&argument)? {
-                kwargs.set_item(&argument, value)?;
-            }
-        }
+        let kwargs = self.test_keywords(py, &suite, context.test_index, item)?;
         let callable = item.map_or_else(
             || self.callable(py, context.test_index),
             |item| Ok(item.bind(py).getattr(pyo3::intern!(py, "obj"))?.unbind()),
         )?;
         let kind = asyncio::classify(callable.bind(py))?;
+        let hypothesis = if kind == FixtureExecution::Callable && test.async_loop_scope.is_some() {
+            asyncio::hypothesis_handle(callable.bind(py))?
+        } else {
+            None
+        };
         if matches!(
             kind,
             FixtureExecution::AsyncCoroutine | FixtureExecution::AsyncGenerator
-        ) {
+        ) || hypothesis.is_some()
+        {
             if !asyncio::enabled(Some(&suite.context), py)? {
                 return asyncio::unhandled_test(py);
             }
-            // `classify` evaluates `iscoroutinefunction` first and returns
-            // `AsyncCoroutine` exactly when it is true, so no second probe is needed.
-            if kind == FixtureExecution::AsyncCoroutine {
+            if kind == FixtureExecution::AsyncCoroutine || hypothesis.is_some() {
                 let item = item
                     .ok_or_else(|| PyAssertionError::new_err("test item is unavailable"))?
                     .bind(py);
@@ -203,10 +185,18 @@ impl Executor {
                     &request,
                     &resolved,
                 )?;
-                py.import("vfy.asyncio_adapter")?.call_method1(
-                    "run_async_test",
-                    (runner, callable.bind(py), PyTuple::empty(py), &kwargs),
-                )?;
+                let adapter = py.import("vfy.asyncio_adapter")?;
+                if let Some(handle) = hypothesis {
+                    adapter.call_method1(
+                        "run_async_hypothesis",
+                        (runner, callable.bind(py), handle, &kwargs),
+                    )?;
+                } else {
+                    adapter.call_method1(
+                        "run_async_test",
+                        (runner, callable.bind(py), PyTuple::empty(py), &kwargs),
+                    )?;
+                }
                 return Ok(());
             }
         }
@@ -220,6 +210,36 @@ impl Executor {
             return asyncio::unhandled_test(py);
         }
         Ok(())
+    }
+
+    /// Select the collected arguments the test function accepts.
+    fn test_keywords<'py>(
+        &self,
+        py: Python<'py>,
+        suite: &CollectedSuite,
+        test_index: usize,
+        item: Option<&Py<PyAny>>,
+    ) -> PyResult<Bound<'py, PyDict>> {
+        let kwargs = PyDict::new(py);
+        let arguments = if let Some(item) = item {
+            item.bind(py)
+                .getattr(pyo3::intern!(py, "funcargs"))?
+                .cast_into::<PyDict>()?
+                .unbind()
+        } else {
+            self.state
+                .borrow()
+                .tests
+                .get(&test_index)
+                .map(|test| test.arguments.clone_ref(py))
+                .ok_or_else(|| PyAssertionError::new_err("test arguments are unavailable"))?
+        };
+        for argument in suite.tests[test_index].argument_keys.bind(py).iter() {
+            if let Some(value) = arguments.bind(py).get_item(&argument)? {
+                kwargs.set_item(&argument, value)?;
+            }
+        }
+        Ok(kwargs)
     }
 
     pub(super) fn perform_phase(

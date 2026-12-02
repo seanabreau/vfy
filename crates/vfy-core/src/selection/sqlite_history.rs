@@ -1,6 +1,6 @@
 //! Incremental bounded test history. Explicit JSON paths retain their JSON contract.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, hash_map::Entry};
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::Path;
@@ -547,9 +547,9 @@ impl PreviousTest {
                 .update
                 .execute(params![self.id, duration, negative_zero(duration)])?;
         }
-        // Newly inserted tests have no earlier rows; before position 20 the
-        // bounded-history DELETE cannot match anything.
-        if !self.created_in_run || self.last_position >= MAX_OBSERVATIONS {
+        // The schema permits only nonnegative positions, so a negative
+        // pruning cutoff cannot match rows from any run.
+        if self.last_position >= MAX_OBSERVATIONS {
             statements
                 .prune
                 .execute(params![self.id, self.last_position - MAX_OBSERVATIONS])?;
@@ -562,13 +562,12 @@ fn validate_affected_tests<'a>(
     path: &Path,
     statements: &mut RunStatements<'_>,
     run: &'a TestRun,
-) -> Result<BTreeMap<&'a str, Option<PreviousTest>>, CoreError> {
-    let mut tests = BTreeMap::new();
+) -> Result<HashMap<&'a str, Option<PreviousTest>>, CoreError> {
+    let mut tests = HashMap::with_capacity(run.tests.len());
     // Validate every affected entry before changing any rows. The transaction also
     // prevents another writer from changing those entries between validation and use.
     for test in &run.tests {
-        let std::collections::btree_map::Entry::Vacant(slot) = tests.entry(test.nodeid.as_str())
-        else {
+        let Entry::Vacant(slot) = tests.entry(test.nodeid.as_str()) else {
             continue;
         };
         let previous = statements
@@ -614,7 +613,7 @@ pub(super) fn record_run(
     let mut statements =
         RunStatements::new(&transaction).map_err(|error| sql_error(path, error))?;
     let mut tests = if run.tests.is_empty() {
-        BTreeMap::new()
+        HashMap::new()
     } else if transaction
         .query_row("SELECT EXISTS(SELECT 1 FROM tests)", [], |row| {
             row.get::<_, bool>(0)

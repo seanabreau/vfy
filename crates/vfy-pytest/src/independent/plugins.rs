@@ -142,19 +142,14 @@ pub(super) fn exclude_cli_plugins(
     manager: &Bound<'_, PyAny>,
     arguments: &[String],
 ) -> PyResult<()> {
-    install_aliases(manager)?;
+    let aliases = manager.getattr("_plugin_aliases")?;
+    for &(alias, canonical) in ALIASES {
+        aliases.set_item(alias, canonical)?;
+    }
     for argument in plugin_arguments(arguments) {
         if let PluginDirective::Disable(name) = PluginDirective::parse(argument) {
             block_plugin(manager, name)?;
         }
-    }
-    Ok(())
-}
-
-fn install_aliases(manager: &Bound<'_, PyAny>) -> PyResult<()> {
-    let aliases = manager.getattr("_plugin_aliases")?;
-    for &(alias, canonical) in ALIASES {
-        aliases.set_item(alias, canonical)?;
     }
     Ok(())
 }
@@ -383,7 +378,6 @@ impl<'py> Collector<'py> {
     fn configure_plugin(&mut self, argument: &str, origin: PluginOrigin) -> PyResult<()> {
         let context = self.context.as_ref().expect("initialized plugin context");
         let manager = context.config.bind(self.py).getattr("pluginmanager")?;
-        install_aliases(&manager)?;
         match PluginDirective::parse(argument) {
             PluginDirective::Disable(name) => block_plugin(&manager, name),
             PluginDirective::Enable(name) => {
@@ -422,11 +416,10 @@ impl<'py> Collector<'py> {
             .as_ref()
             .map(|context| context.config.bind(self.py).getattr("pluginmanager"))
             .transpose()?;
-        if let Some(manager) = &manager {
-            install_aliases(manager)?;
-            if manager.call_method1("is_blocked", (name,))?.is_truthy()? {
-                return Ok(());
-            }
+        if let Some(manager) = &manager
+            && manager.call_method1("is_blocked", (name,))?.is_truthy()?
+        {
+            return Ok(());
         }
         // Owned support has no upstream dependency. Explicit aliases still need
         // admission when the owned plugin was already cached.

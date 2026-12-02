@@ -109,7 +109,7 @@ fn plain_lifecycle_runtime(py: pyo3::Python<'_>, objects: &PlainLifecycleObjects
             .expect("pytest Python module")
             .getattr("get_direct_param_fixture_func")
             .expect("direct parameter fixture"),
-        vfy_core::AsyncioMode::Strict,
+        Some(vfy_core::AsyncioMode::Strict),
         objects.fixture_definition.bind(py),
         &["request".to_owned()],
     )

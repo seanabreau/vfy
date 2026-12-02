@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from textwrap import dedent
 
@@ -28,6 +29,109 @@ def test_builtin_asyncio_does_not_add_scope_warnings_to_synchronous_tests(tmp_pa
         )
         assert result.returncode == 0, result.stdout + result.stderr
         assert (project.root / "ran.txt").exists()
+
+
+def _blocked_asyncio_junit_outcomes(project: VfyProject) -> dict[str, list[str]]:
+    return {
+        case.attrib["name"]: [child.tag for child in case if child.tag != "properties"]
+        for case in ET.parse(project.root / "junit.xml").iter("testcase")
+    }
+
+
+@pytest.mark.parametrize("distributed", [False, True])
+def test_blocked_asyncio_adapter_leaves_marked_coroutines_unhandled(
+    tmp_path: Path, distributed: bool
+) -> None:
+    options = ["-p", "no:anyio", "-p", "no:asyncio", "-p", "no:vfy.asyncio_plugin"]
+    options += ["-q", "--junitxml=junit.xml"]
+    if distributed:
+        pytest.importorskip("xdist")
+        options += ["-p", "xdist", "--numprocesses=2", "--dist=loadfile"]
+    observations = []
+    for engine in ("stock", "pytest-native"):
+        project = VfyProject(tmp_path / engine)
+        project.write("pytest.ini", "[pytest]\nmarkers = asyncio: run on an asyncio loop\n")
+        project.write(
+            "test_sync.py",
+            dedent("""\
+                import sys
+                from pathlib import Path
+                import pytest
+
+                @pytest.fixture
+                def event_loop_policy():
+                    return 'project value'
+
+                def test_sync(request):
+                    assert 'vfy.asyncio_plugin' not in sys.modules
+                    assert request.getfixturevalue('event_loop_policy') == 'project value'
+                    Path('ran-sync').touch()
+                """),
+        )
+        project.write(
+            "test_async.py",
+            dedent("""\
+                from pathlib import Path
+                import pytest
+
+                @pytest.fixture
+                def anyio_backend():
+                    return 'project value'
+
+                @pytest.mark.asyncio
+                async def test_async(anyio_backend):
+                    Path('ran-async').touch()
+                """),
+        )
+        result = (
+            project.run_pytest(*options, load_xdist=False)
+            if engine == "stock"
+            else project.run_vfy("test", "--engine=pytest-native", "--no-cov", *options)
+        )
+        transcript = result.stdout + result.stderr
+        assert "async def functions are not natively supported" in transcript
+        assert "event_loop_policy fixture override is deprecated" not in transcript
+        assert (project.root / "ran-sync").is_file()
+        assert not (project.root / "ran-async").exists()
+        outcomes = _blocked_asyncio_junit_outcomes(project)
+        assert outcomes["test_sync"] == []
+        assert outcomes["test_async"] in (["failure"], ["skipped"])
+        observations.append((result.returncode, outcomes))
+    assert observations[0] == observations[1]
+
+
+def test_blocked_asyncio_adapter_reports_unhandled_decorated_fixtures(tmp_path: Path) -> None:
+    observations = []
+    for engine in ("stock", "pytest-native"):
+        project = VfyProject(tmp_path / engine)
+        project.write(
+            "test_fixture.py",
+            dedent("""\
+                from pathlib import Path
+                import vfy
+
+                @vfy.async_fixture
+                async def resource():
+                    Path('ran-fixture').touch()
+
+                def test_declared(resource):
+                    resource.close()
+
+                def test_dynamic(request):
+                    request.getfixturevalue('resource').close()
+                """),
+        )
+        options = ("-q", "-p", "no:asyncio", "-p", "no:vfy.asyncio_plugin", "--junitxml=junit.xml")
+        result = (
+            project.run_pytest(*options, load_xdist=False)
+            if engine == "stock"
+            else project.run_vfy("test", "--engine=pytest-native", "--no-cov", *options)
+        )
+        assert not (project.root / "ran-fixture").exists()
+        outcomes = _blocked_asyncio_junit_outcomes(project)
+        assert sorted(outcomes) == ["test_declared", "test_dynamic"], result.stdout + result.stderr
+        observations.append((result.returncode, outcomes))
+    assert observations[0] == observations[1]
 
 
 @pytest.mark.parametrize("activation", ["built-in", "blocked", "upstream", "explicit"])

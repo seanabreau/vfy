@@ -6,7 +6,7 @@ use crate::runner::fixture_lookup::{
     bound_fixture_callable, unhandled_async_fixture_error_for_item,
     warn_unhandled_async_fixture_for_item,
 };
-use crate::runner::model::{FixtureCallable, FixtureStack, UnhandledAsyncFixture, asyncio_mode};
+use crate::runner::model::{AsyncioAdapter, FixtureCallable, FixtureStack, UnhandledAsyncFixture};
 use crate::runner::runtime::{FixtureFinalizer, SharedRuntime};
 use pyo3::exceptions::{PyAttributeError, PyRuntimeError, PyValueError};
 use pyo3::intern;
@@ -46,11 +46,14 @@ fn current_fixture_callable(
     definition: &Bound<'_, PyAny>,
 ) -> PyResult<FixtureCallable> {
     // Dependencies can replace the function or its code before this setup.
-    let current = {
+    let (current, asyncio_adapter) = {
         let state = runtime.lock();
-        state.suite.fixture_bindings[fixture.index()]
-            .callable
-            .clone_ref(py)
+        (
+            state.suite.fixture_bindings[fixture.index()]
+                .callable
+                .clone_ref(py),
+            state.suite.asyncio_adapter,
+        )
     };
     let live = definition.getattr(intern!(py, "func"))?;
     if current.is_current(&live)? {
@@ -69,7 +72,7 @@ fn current_fixture_callable(
         &config,
         &inspect,
         &direct_callable,
-        asyncio_mode(&config)?,
+        asyncio_adapter.mode(&config)?,
         definition,
         &dependencies,
     )?;
@@ -242,6 +245,24 @@ fn direct_parameter(
         .ok_or_else(|| PyAttributeError::new_err("param"))
 }
 
+fn warn_event_loop_policy_override(
+    py: Python<'_>,
+    runtime: &SharedRuntime,
+    fixture_name: &str,
+    callable: &Py<PyAny>,
+) -> PyResult<()> {
+    if fixture_name == "event_loop_policy"
+        && runtime.lock().suite.asyncio_adapter == AsyncioAdapter::Enabled
+    {
+        // Share pytest's asyncio warning while this item's warning filters are active.
+        py.import("vfy.asyncio_plugin")?.call_method1(
+            intern!(py, "_warn_event_loop_policy_override"),
+            (fixture_name, callable.bind(py)),
+        )?;
+    }
+    Ok(())
+}
+
 pub(super) fn execute_fixture_setup(
     py: Python<'_>,
     runtime: &SharedRuntime,
@@ -292,13 +313,7 @@ pub(super) fn execute_fixture_setup(
         &refreshed
     };
     handle_unhandled_async_fixture(py, runtime, test_index, plan, current.execution)?;
-
-    if plan.name == "event_loop_policy" {
-        // Share pytest's asyncio warning while this item's warning filters are active.
-        py.import("vfy.asyncio_plugin")?
-            .getattr(intern!(py, "_warn_event_loop_policy_override"))?
-            .call1((plan.name.as_str(), current.callable.bind(py)))?;
-    }
+    warn_event_loop_policy_override(py, runtime, &plan.name, &current.callable)?;
 
     if current.execution == FixtureExecution::DirectParameter && names == ["request"] {
         return direct_parameter(py, plan);
