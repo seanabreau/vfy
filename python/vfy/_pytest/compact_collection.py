@@ -28,6 +28,7 @@ from _pytest.scope import Scope
 
 from vfy.native import _pytest
 
+from .asyncio_state import _NATIVE_PLAIN_SYNC_FUNCTION
 from .compatibility import pytest_callspec_type
 from .native_state import _NATIVE_ADAPTER_MODULES
 
@@ -405,10 +406,6 @@ def _compact_genfunctions(self: PyCollector, name: str, funcobj: object) -> Iter
     ):
         _require_inventory(self.session)
     self.ihook.pytest_generate_tests.call_extra(methods, {"metafunc": metafunc})
-
-    from vfy.asyncio_plugin import (  # noqa: PLC0415 - classification is available after generation
-        _NATIVE_PLAIN_SYNC_FUNCTION,
-    )
 
     if not definition.stash.get(_NATIVE_PLAIN_SYNC_FUNCTION, False):
         _require_inventory(self.session)
