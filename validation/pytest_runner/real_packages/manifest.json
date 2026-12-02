@@ -926,7 +926,10 @@
    "-e",
    ".[tests]"
   ],
-  "notes": "Test deps are the tests extra (aiohttp, httpbin, pytest-aiohttp, pytest-httpbin, requests, urllib3, and others). runtests.sh sets REQUESTS_CA_BUNDLE from pytest_httpbin.certs; this recipe does not, and the expected 49 failures come from the stock run as recorded. Network-dependent tests may vary slightly.",
+  "notes": "Use the upstream test extra and the pytest-httpbin client CA that runtests.sh supplies to Requests. Both routes trust the same local test server certificate.",
+  "env_paths": {
+   "REQUESTS_CA_BUNDLE": ".venv/lib/python3.13/site-packages/pytest_httpbin/certs/client.pem"
+  },
   "python": "3.13"
  },
  {
