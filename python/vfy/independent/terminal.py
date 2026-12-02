@@ -15,6 +15,7 @@ from vfy.native import _pytest
 
 from . import terminal_resources
 from .facade import hookimpl
+from .protocol import Item
 
 if TYPE_CHECKING:
     from vfy._pytest_native import (
@@ -131,6 +132,7 @@ class TerminalReporter:
         self._status_index = status_index
         self.reportchars = status_index.terminal_reportchars(config)
         self._collection_finish = collection_finish
+        self._numcollected = 0
         self._session: Session | None = None
         self._session_start = time.perf_counter()
         self._progress_nodeids_reported: set[str] = set()
@@ -171,6 +173,8 @@ class TerminalReporter:
             self._add_stats("error", [report])
         elif report.skipped:
             self._add_stats("skipped", [report])
+        items = self._status_index.terminal_collected_items(report.result, Item)
+        self._numcollected += len(items)
 
     def pytest_deselected(self, items: Sequence[Any]) -> None:
         self._add_stats("deselected", items)

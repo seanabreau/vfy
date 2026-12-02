@@ -39,6 +39,86 @@ def _collect(
     return result
 
 
+@pytest.mark.parametrize("workers", [1, 2])
+def test_reporter_collection_count_tracks_live_item_reports(tmp_path: Path, workers: int) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_a.py",
+        """import pytest
+
+@pytest.mark.parametrize('value', [1, 2])
+def test_keep(value):
+    raise AssertionError('collection only')
+
+def test_omit():
+    raise AssertionError('collection only')
+
+class TestNested:
+    def test_other(self):
+        raise AssertionError('collection only')
+""",
+    )
+    project.write(
+        "test_b.py", "def test_keep_other():\n    raise AssertionError('collection only')\n"
+    )
+    project.write(
+        "conftest.py",
+        """import json
+from pathlib import Path
+
+import pytest
+
+events = []
+
+def observed_count():
+    return getattr(reporter, '_numcollected', None)
+
+def pytest_sessionstart(session):
+    global reporter
+    reporter = session.config.pluginmanager.getplugin('terminalreporter')
+    events.append(['start', observed_count()])
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_collectreport(report):
+    if report.nodeid == 'test_a.py':
+        report.result = [node for node in report.result if node.name != 'test_omit']
+    before = observed_count()
+    result = yield
+    if report.nodeid.startswith(('test_a.py', 'test_b.py')):
+        events.append([report.nodeid, before, observed_count()])
+    return result
+
+def pytest_collection_finish(session):
+    events.append(['finish', observed_count(), len(session.items)])
+    Path('collection-count.json').write_text(json.dumps(events))
+""",
+    )
+    stock = project.run_pytest("--collect-only", "-q", "-k", "keep", load_xdist=False)
+    stock.expect(0)
+    receipt = project.root / "collection-count.json"
+    observed = json.loads(receipt.read_text())
+    assert observed == [
+        ["start", 0],
+        ["test_a.py::TestNested", 0, 1],
+        ["test_a.py", 1, 3],
+        ["test_b.py", 3, 4],
+        ["finish", 4, 3],
+    ]
+    receipt.unlink()
+    native = project.run_vfy(
+        "test",
+        "--engine=native",
+        "--no-cov",
+        f"--workers={workers}",
+        "--collect-only",
+        "-q",
+        "-k",
+        "keep",
+    )
+    native.expect(0)
+    assert json.loads(receipt.read_text()) == observed
+
+
 @pytest.mark.parametrize("engine", ["stock", "native"])
 @pytest.mark.parametrize("custom", [False, True])
 def test_collection_ids_precede_live_summary_and_unconfigure(
