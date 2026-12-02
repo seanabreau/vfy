@@ -61,6 +61,74 @@ def test_collection_error_continuation_matches_pytest(
         assert record["execution_topology"]["active_workers"] == workers
 
 
+@pytest.mark.parametrize(
+    ("failure", "repeat", "collect_only"),
+    [("all", True, True), ("peer", False, True), ("peer", True, False)],
+)
+def test_collection_abort_keeps_first_worker_collection(
+    tmp_path: Path, failure: str, repeat: bool, collect_only: bool
+) -> None:
+    project = VfyProject(tmp_path)
+    project.write("pytest.ini", "[pytest]\nmarkers =\n    chosen: kept\n    late: added late\n")
+    project.write(
+        "test_a.py",
+        "import pytest\n\n@pytest.mark.chosen\ndef test_first(): ...\n\ndef test_second(): ...\n",
+    )
+    project.write(
+        "test_error.py",
+        """import os
+
+if os.environ['COLLECTION_FAILURE'] == 'all' or os.environ.get('PYTEST_XDIST_WORKER') == 'gw1':
+    raise ValueError('controlled collection failure')
+""",
+    )
+    project.write(
+        "conftest.py",
+        """import os
+
+def pytest_collection_modifyitems(items):
+    peer = os.environ.get('PYTEST_XDIST_WORKER') == 'gw1'
+    if os.environ['COLLECTION_FAILURE'] == 'peer' and peer:
+        items.pop(0)
+    elif os.environ['REPEAT_ID'] == '1':
+        items.insert(1, items[0])
+
+def pytest_sessionfinish(session):
+    if os.environ.get('PYTEST_XDIST_WORKER') == 'gw0':
+        for item in session.items:
+            item.add_marker('late')
+""",
+    )
+    env = {"COLLECTION_FAILURE": failure, "REPEAT_ID": "1" if repeat else "0"}
+    oracle = project.run_pytest("--collect-only", "-q", load_xdist=False, env=env)
+    oracle.expect(2 if failure == "all" else 0)
+    native = project.run_vfy(
+        "test",
+        "--engine=native",
+        "--no-cov",
+        "--workers=2",
+        "--native-result-json=result.json",
+        *(("--collect-only", "-q") if collect_only else ("-q",)),
+        env=env,
+    ).expect(2)
+    assert "controlled collection failure" in native.stdout
+
+    first = {"nodeid": "test_a.py::test_first", "names": ["chosen"]}
+    second = {"nodeid": "test_a.py::test_second", "names": []}
+    expected = [first, first, second] if repeat else [first, second]
+    nodeids = [item["nodeid"] for item in expected]
+
+    def listed_ids(stdout: str) -> list[str]:
+        return [line for line in stdout.splitlines() if line.startswith("test_a.py::")]
+
+    assert listed_ids(oracle.stdout) == nodeids
+    assert listed_ids(native.stdout) == (nodeids if collect_only else [])
+    record = json.loads((project.root / "result.json").read_text())
+    assert record["collected"] == len(expected)
+    assert record["case_markers"] == expected
+    assert record["counts"]["errors"] == 1
+
+
 def test_continuing_collection_without_valid_tests_completes(tmp_path: Path) -> None:
     project = VfyProject(tmp_path, timeout=15)
     project.write("test_bad.py", "raise ValueError('actual empty collection failure')\n")

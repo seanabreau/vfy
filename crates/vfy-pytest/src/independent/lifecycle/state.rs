@@ -88,6 +88,9 @@ pub(in crate::independent) struct InvocationState {
     pub(in crate::independent) directory: Cell<super::directory::DirectoryRestore>,
     role: Cell<InvocationRole>,
     pub(in crate::independent) surplus: Cell<bool>,
+    /// Markers of the collection a parallel worker published before aborting.
+    pub(in crate::independent) aborted_collection_markers:
+        RefCell<Option<Vec<vfy_core::test_execution::CaseMarkerObservation>>>,
     assignment: RefCell<std::sync::Weak<crate::parallel::independent::AssignedInvocation>>,
     pub(in crate::independent) worker: RefCell<Option<Py<crate::parallel::NativeParallelWorker>>>,
     worker_failures: Cell<usize>,
@@ -117,6 +120,7 @@ impl InvocationState {
             directory: Cell::default(),
             role: Cell::new(InvocationRole::Local),
             surplus: Cell::new(false),
+            aborted_collection_markers: RefCell::default(),
             assignment: RefCell::new(std::sync::Weak::new()),
             worker: RefCell::new(None),
             worker_failures: Cell::new(0),
@@ -210,6 +214,10 @@ impl InvocationState {
     }
 
     pub(in crate::independent) fn transports_summary(&self) -> bool {
+        self.is_parallel_worker()
+    }
+
+    pub(in crate::independent) fn is_parallel_worker(&self) -> bool {
         matches!(self.role.get(), InvocationRole::Worker)
     }
 
