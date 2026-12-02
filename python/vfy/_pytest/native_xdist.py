@@ -114,9 +114,17 @@ class _PhasePublisher:
         extras: list[dict[str, str]] | None = (
             [] if getattr(item.config.option, "htmlpath", None) else None
         )
+        html_error = None
         if report[1] == "teardown" and extras is not None:
-            extras = result._pytest_html_extras()
-        return self.publish_phase(report, start, stop, extras=extras)
+            try:
+                extras = result._pytest_html_extras()
+            except ValueError as error:
+                if not is_xdist_worker(item.config):
+                    raise
+                # Raise the report error on the controller, where pytest can
+                # set the session status before running its finalizers.
+                html_error = str(error)
+        return self.publish_phase(report, start, stop, extras=extras, html_error=html_error)
 
     def publish_phase(
         self,
@@ -125,6 +133,7 @@ class _PhasePublisher:
         stop: float,
         *,
         extras: list[dict[str, str]] | None = None,
+        html_error: str | None = None,
     ) -> bool:
         item = self.item
         assert item is not None
@@ -147,6 +156,8 @@ class _PhasePublisher:
         )
         if extras is not None:
             report.__dict__["vfy_html_extras"] = extras
+        if html_error is not None:
+            report.__dict__["vfy_html_error"] = html_error
         if wasxfail is not None:
             report.wasxfail = wasxfail
         item.ihook.pytest_runtest_logreport(report=report)
