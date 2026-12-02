@@ -739,15 +739,14 @@
  {
   "name": "pytest-asyncio",
   "url": "https://github.com/pytest-dev/pytest-asyncio",
-  "commit": "94366a2b91a1fabad238acafdd85f85239d89815",
+  "commit": "0c7805eb7576eccfa7776a22a23e2d71201f172e",
   "install": [
-   "-e",
-   ".",
+   "pytest-asyncio==1.5.0",
    "--group",
    "test"
   ],
   "python": "3.13",
-  "notes": "Uses the upstream test group and configured async examples; pytest is installed by the corpus. Stock and vfy parity has not yet been verified for this recipe."
+  "notes": "Uses the public 1.5.0 wheel and the upstream test group, matching the upstream wheel-based tox environment. Stock pytest passed all supported tests in a full run; vfy independent rejected the pytest_asyncio_loop_factories hook before collection, so parity remains unverified."
  },
  {
   "name": "pytest-cov",
