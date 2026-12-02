@@ -666,7 +666,10 @@
    ".[test]"
   ],
   "python": "3.13",
-  "notes": "test extra from pyproject (pytest, pytest-cov, pytest-benchmark)."
+  "pytest_args": [
+   "--benchmark-disable"
+  ],
+  "notes": "The upstream test extra includes pytest-benchmark. Both routes collect the configured suite and execute the benchmark bodies once."
  },
  {
   "name": "platformdirs",
@@ -1234,9 +1237,14 @@
    "tests"
   ],
   "python": "3.13",
-  "notes": "Test deps are the [dependency-groups] tests group (coverage, mypy, ty, pytest>=9 (harness pin pytest==9.1.1 used), pytest-cov, pytest-sugar, pytest-xdist, rich, ruff, shellingham); pytest-sugar and pytest-xdist are installed but not used (no -n). env _TYPER_FORCE_DISABLE_TERMINAL=1 (from scripts/test.sh) is needed; without it 5 tests fail (rich wraps the Error panel, and the root user makes the permission tests differ). The expected run's single failure is tests/test_types_file.py::test_file_error ('unknown error' is not in the output); it fails with this env and passes with TERMINAL_WIDTH=3000. The full scripts/test.sh env (TERMINAL_WIDTH=3000 plus this) gives 0 failures instead. scripts/test.sh also sets _TYPER_RUN_INSTALL_COMPLETION_TESTS=1 and --numprocesses=auto, which are not used here.",
-  "env": {
-   "_TYPER_FORCE_DISABLE_TERMINAL": "1"
+  "pytest_args": [
+   "-p",
+   "no:sugar"
+  ],
+  "notes": "Uses the upstream tests group and the terminal settings from scripts/test.sh. Both routes use the default terminal reporter and the configured serial test scope.",
+  "run_env": {
+   "_TYPER_FORCE_DISABLE_TERMINAL": "1",
+   "TERMINAL_WIDTH": "3000"
   }
  },
  {
