@@ -425,7 +425,7 @@ impl NativeExecutionSession {
             state,
             ExecutionRequest {
                 schedule: ExecutionSchedule::Protocols,
-                output: ExecutionOutput::PhaseWarnings,
+                output: ExecutionOutput::NoSnapshot,
                 logging: LoggingAnnouncements::Native,
             },
             maxfail,
@@ -453,7 +453,7 @@ impl NativeExecutionSession {
                     index,
                     next: next_index,
                 },
-                output: ExecutionOutput::PhaseWarnings,
+                output: ExecutionOutput::NoSnapshot,
                 // The pytest worker publishes logstart, report, and logfinish hooks.
                 logging: LoggingAnnouncements::PytestHooks,
             },
@@ -482,11 +482,22 @@ impl NativeExecutionSession {
         let state = self.state.as_mut().ok_or_else(|| {
             PyRuntimeError::new_err("native pytest execution session has already ended")
         })?;
-        let cleanup = execute_native_session(py, state, ExecutionSchedule::Finish, 0, 0, None);
+        let cleanup = execute_native_session_output(
+            py,
+            state,
+            ExecutionRequest {
+                schedule: ExecutionSchedule::Finish,
+                output: ExecutionOutput::NoSnapshot,
+                logging: LoggingAnnouncements::Native,
+            },
+            0,
+            0,
+            None,
+        )
+        .map(|_| state.warning_service.take_messages());
         let restored = state.restore_worker_setup_state(py);
-        let mut cleanup = cleanup?;
+        let warning_messages = cleanup?;
         restored?;
-        let warning_messages = cleanup.take_warning_messages();
         let state = self.state.take().ok_or_else(|| {
             PyRuntimeError::new_err("native pytest execution session disappeared during cleanup")
         })?;
@@ -814,7 +825,7 @@ pub(crate) fn run_native_suite(
 #[derive(Clone, Copy)]
 pub(super) enum ExecutionOutput {
     Snapshot,
-    PhaseWarnings,
+    NoSnapshot,
 }
 
 #[derive(Clone, Copy)]

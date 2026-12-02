@@ -282,7 +282,7 @@ impl FixtureCallable {
         config: &Bound<'_, PyAny>,
         inspect: &Bound<'_, PyAny>,
         direct_callable: &Bound<'_, PyAny>,
-        mode: AsyncioMode,
+        mode: Option<AsyncioMode>,
         definition: &Bound<'_, PyAny>,
         dependencies: &[String],
     ) -> PyResult<Self> {
@@ -291,11 +291,12 @@ impl FixtureCallable {
         let explicitly_async = callable
             .getattr(intern!(definition.py(), "_force_asyncio_fixture"))
             .is_ok_and(|value| value.is_truthy().unwrap_or(false));
-        let async_loop_scope = if explicitly_async
-            || matches!(
-                execution,
-                FixtureExecution::AsyncCoroutine | FixtureExecution::AsyncGenerator
-            ) {
+        let async_loop_scope = if mode.is_some()
+            && (explicitly_async
+                || matches!(
+                    execution,
+                    FixtureExecution::AsyncCoroutine | FixtureExecution::AsyncGenerator
+                )) {
             let scope = parse_fixture_scope(
                 &definition
                     .getattr(intern!(definition.py(), "scope"))?
@@ -415,7 +416,7 @@ impl CompiledFixtureDefinition {
         config: &Bound<'_, PyAny>,
         inspect: &Bound<'_, PyAny>,
         direct_callable: &Bound<'_, PyAny>,
-        mode: AsyncioMode,
+        mode: Option<AsyncioMode>,
         definition: &Bound<'_, PyAny>,
     ) -> PyResult<Self> {
         let dependencies = definition
@@ -473,14 +474,40 @@ impl CompiledFixtureDefinition {
     }
 }
 
-pub(super) fn asyncio_mode(config: &Bound<'_, PyAny>) -> PyResult<AsyncioMode> {
-    let value = config.call_method1(intern!(config.py(), "getoption"), ("asyncio_mode",))?;
-    let value = if value.is_none() {
-        config.call_method1(intern!(config.py(), "getini"), ("asyncio_mode",))?
-    } else {
-        value
-    };
-    AsyncioMode::parse(&value.extract::<String>()?).map_err(PyValueError::new_err)
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum AsyncioAdapter {
+    Enabled,
+    Disabled,
+}
+
+impl AsyncioAdapter {
+    pub(super) fn from_config(config: &Bound<'_, PyAny>) -> PyResult<Self> {
+        let py = config.py();
+        let enabled = config
+            .getattr(intern!(py, "pluginmanager"))?
+            .call_method1(intern!(py, "has_plugin"), ("vfy.asyncio_plugin",))?
+            .is_truthy()?;
+        Ok(if enabled {
+            Self::Enabled
+        } else {
+            Self::Disabled
+        })
+    }
+
+    pub(super) fn mode(self, config: &Bound<'_, PyAny>) -> PyResult<Option<AsyncioMode>> {
+        if self == Self::Disabled {
+            return Ok(None);
+        }
+        let value = config.call_method1(intern!(config.py(), "getoption"), ("asyncio_mode",))?;
+        let value = if value.is_none() {
+            config.call_method1(intern!(config.py(), "getini"), ("asyncio_mode",))?
+        } else {
+            value
+        };
+        AsyncioMode::parse(&value.extract::<String>()?)
+            .map(Some)
+            .map_err(PyValueError::new_err)
+    }
 }
 
 fn planned_asyncio_scope(
@@ -523,8 +550,11 @@ pub(super) fn test_async_loop_scope(
     item: &Bound<'_, PyAny>,
     callspec: Option<&Bound<'_, PyAny>>,
     config: &Bound<'_, PyAny>,
-    mode: AsyncioMode,
+    mode: Option<AsyncioMode>,
 ) -> PyResult<Option<AsyncioLoopScope>> {
+    let Some(mode) = mode else {
+        return Ok(None);
+    };
     let mut marker = item.call_method1(intern!(item.py(), "get_closest_marker"), ("asyncio",))?;
     if let Some(callspec) = callspec {
         // Function marks precede parameter marks, which precede inherited marks.
@@ -575,7 +605,7 @@ fn fixture_execution(
     callable: &Bound<'_, PyAny>,
     dependencies: &[String],
     direct_callable: &Bound<'_, PyAny>,
-    async_mode: AsyncioMode,
+    async_mode: Option<AsyncioMode>,
 ) -> PyResult<FixtureExecution> {
     let coroutine = inspect
         .call_method1(intern!(callable.py(), "iscoroutinefunction"), (callable,))?
@@ -584,6 +614,9 @@ fn fixture_execution(
         .call_method1(intern!(callable.py(), "isasyncgenfunction"), (callable,))?
         .is_truthy()?;
     if coroutine || async_generator {
+        let Some(async_mode) = async_mode else {
+            return Ok(FixtureExecution::UnsupportedAsync);
+        };
         let marked = match callable.getattr(intern!(callable.py(), "_force_asyncio_fixture")) {
             Ok(value) => value.is_truthy()?,
             Err(error) if error.is_instance_of::<PyAttributeError>(callable.py()) => false,
@@ -972,6 +1005,7 @@ pub(super) fn scope_node(
 pub(super) struct SuiteBindings {
     pub(super) trio_fixture_hook: Option<Py<PyAny>>,
     pub(super) callspec_reader: Option<Arc<DenseCallSpecReader>>,
+    pub(super) asyncio_adapter: AsyncioAdapter,
     pub(super) core: CoreSuitePlan,
     pub(super) test_bindings: Vec<TestBindings>,
     pub(super) fixture_bindings: Vec<FixtureBindings>,
@@ -1034,6 +1068,7 @@ impl SuiteBindings {
         let plan = Self {
             trio_fixture_hook: None,
             callspec_reader: None,
+            asyncio_adapter: AsyncioAdapter::Disabled,
             core,
             test_bindings,
             fixture_bindings,
