@@ -1526,12 +1526,15 @@ def coverage_run(
                 raise ValueError("native coverage run has incomplete execution records")
         except (OSError, KeyError, TypeError, ValueError) as error:
             run["record_errors"].append(str(error))
+    return run, coverage_result(root, output, config_file=coverage_config_file(root, command))
+
+
+def coverage_config_file(root: Path, command: list[str]) -> str | bool:
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument("--cov-config", default=True)
     options, _ = parser.parse_known_args(command)
     configured = options.cov_config
-    config_file = str((root / configured).resolve()) if isinstance(configured, str) else True
-    return run, coverage_result(root, output, config_file=config_file)
+    return str((root / configured).resolve()) if isinstance(configured, str) else True
 
 
 def coverage_result(
