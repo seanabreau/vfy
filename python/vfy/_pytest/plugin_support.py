@@ -279,6 +279,8 @@ def trusted_native_seed_xdist_plugin(plugin: object) -> bool:
 
 def native_compatible_entry_points(
     plugins: Sequence[tuple[Distribution, list[EntryPoint]]] | None = None,
+    *,
+    requested_names: set[str] | None = None,
 ) -> frozenset[tuple[str, str]]:
     """Return installed ``(entry point, module)`` plug-ins that native execution loads.
 
@@ -289,6 +291,7 @@ def native_compatible_entry_points(
     Each call scans the installed distributions, so a long-lived watch process
     sees plug-ins installed or removed between runs. Callers scan once per
     operation and pass the result to the helpers below.
+    Explicit admission inspects only the providers for the requested names.
     """
     admitted = set()
     discovered = installed_pytest_plugins() if plugins is None else plugins
@@ -301,7 +304,13 @@ def native_compatible_entry_points(
         entries = [
             entry
             for entry in declared
-            if entry.name not in _NATIVE_POLICY_ENTRY_POINTS and ":" not in entry.value
+            if entry.name not in _NATIVE_POLICY_ENTRY_POINTS
+            and ":" not in entry.value
+            and (
+                requested_names is None
+                or entry.name in requested_names
+                or entry.value in requested_names
+            )
         ]
         if not entries:
             continue
