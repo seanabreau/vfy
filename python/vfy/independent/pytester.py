@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from types import ModuleType
     from typing import IO
 
-    from vfy._pytest_native import NativeIndependentRequest
+    from vfy._pytest_native import NativeIndependentRequest, NativeParsedConfiguration
 
     from .helpers import MonkeyPatch, TempPathFactory
     from .protocol import Config, Item, Parser, PluginManager
@@ -243,7 +243,7 @@ class Pytester:
 
         assert isinstance(request.config, Config)
         self._method = request.config.getoption("--runpytest")
-        self.plugins: list[str] = []
+        self.plugins: list[object] = []
         monkeypatch.chdir(self.path)
         monkeypatch.setenv("PYTEST_DEBUG_TEMPROOT", str(self._test_tmproot))
         monkeypatch.delenv("TOX_ENV_DIR", raising=False)
@@ -255,6 +255,25 @@ class Pytester:
     def _finalize(self) -> None:
         _restore_modules(self._modules)
         sys.path[:], sys.meta_path[:] = self._paths
+
+    def _parsed_configuration(
+        self, args: Sequence[str | os.PathLike[str]]
+    ) -> NativeParsedConfiguration:
+        from vfy import native  # noqa: PLC0415 - a parsed configuration is created on demand
+
+        configuration = native._pytest.NativeParsedConfiguration(
+            str(Path.cwd()), [str(arg) for arg in self._with_basetemp(args)], self.plugins
+        )
+        self._request.addfinalizer(configuration.close)
+        return configuration
+
+    def parseconfig(self, *args: str | os.PathLike[str]) -> Config:
+        return self._parsed_configuration(args).config
+
+    def parseconfigure(self, *args: str | os.PathLike[str]) -> Config:
+        configuration = self._parsed_configuration(args)
+        configuration.configure()
+        return configuration.config
 
     def inline_genitems(self, *args: str | os.PathLike[str]) -> tuple[list[Item], HookRecorder]:
         recorder = self.inline_run("--collect-only", *args)
@@ -341,9 +360,15 @@ class Pytester:
     def syspathinsert(self, path: str | os.PathLike[str] | None = None) -> None:
         self._monkeypatch.syspath_prepend(str(self.path if path is None else path))
 
+    def _with_basetemp(
+        self, args: Sequence[str | os.PathLike[str]]
+    ) -> Sequence[str | os.PathLike[str]]:
+        if any(str(arg).startswith("--basetemp") for arg in args):
+            return args
+        return (*args, f"--basetemp={self.path.parent / 'basetemp'}")
+
     def runpytest(self, *args: str | os.PathLike[str], timeout: float | None = None) -> RunResult:
-        if not any(str(arg).startswith("--basetemp") for arg in args):
-            args = (*args, f"--basetemp={self.path.parent / 'basetemp'}")
+        args = self._with_basetemp(args)
         if self._method == "inprocess":
             if timeout is not None:
                 raise TypeError("timeout is only supported for subprocess runs")
@@ -503,6 +528,12 @@ class Testdir:
 
     def syspathinsert(self, path: str | os.PathLike[str] | None = None) -> None:
         self._pytester.syspathinsert(path)
+
+    def parseconfig(self, *args: str | os.PathLike[str]) -> Config:
+        return self._pytester.parseconfig(*args)
+
+    def parseconfigure(self, *args: str | os.PathLike[str]) -> Config:
+        return self._pytester.parseconfigure(*args)
 
     def inline_genitems(self, *args: str | os.PathLike[str]) -> tuple[list[Item], HookRecorder]:
         return self._pytester.inline_genitems(*args)

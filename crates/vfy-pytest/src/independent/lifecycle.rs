@@ -496,10 +496,22 @@ impl Context {
 
     fn start_session(&self, py: Python<'_>) -> PyResult<()> {
         self.enter_session_directory();
+        self.initialize_reports(py)?;
+        self.register(py, self.session.clone_ref(py), "session")?;
+        self.configure(py)?;
+        self.stage.set(LifecycleStage::SessionStarting);
+        super::parameter_order::session_start(py, self)?;
+        self.stage.set(LifecycleStage::Collecting);
+        Ok(())
+    }
+
+    pub(super) fn initialize_reports(&self, py: Python<'_>) -> PyResult<()> {
         let reports = Py::new(py, super::reporting::NativeSessionReports::new(py, self))?;
         super::reporting::install_copy_cleanup(py, &reports, self.config.bind(py))?;
-        self.session.bind(py).setattr("_vfy_report", reports)?;
-        self.register(py, self.session.clone_ref(py), "session")?;
+        self.session.bind(py).setattr("_vfy_report", reports)
+    }
+
+    pub(super) fn configure(&self, py: Python<'_>) -> PyResult<()> {
         let values = self.parser.bind(py).call_method0("defaults")?;
         let options = self.config.bind(py).getattr("option")?;
         for (name, value) in values.cast::<PyDict>()?.iter() {
@@ -512,9 +524,6 @@ impl Context {
         self.stage.set(LifecycleStage::Configuring);
         self.config.bind(py).setattr("_configured", true)?;
         self.call(py, "pytest_configure", &[])?;
-        self.stage.set(LifecycleStage::SessionStarting);
-        super::parameter_order::session_start(py, self)?;
-        self.stage.set(LifecycleStage::Collecting);
         Ok(())
     }
 

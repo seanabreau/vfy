@@ -341,3 +341,50 @@ def test_cleanup_policy(pytester, pytestconfig):
     stock.expect(0)
     native = project.run_engine("native", "-q", "-p", "pytester", env=env)
     native.expect(0)
+
+
+def test_pytester_parse_configuration_matches_pytest(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_outer.py",
+        """from pathlib import Path
+import pytest
+
+events = []
+
+class Options:
+    def pytest_addoption(self, parser):
+        parser.addoption("--value", default="unset")
+
+    def pytest_configure(self, config):
+        value = config.getoption("value")
+        events.append(("configure", value))
+        config.add_cleanup(lambda: events.append(("cleanup", value)))
+
+    def pytest_sessionstart(self, session):
+        pytest.fail("parseconfigure started a session")
+
+    def pytest_unconfigure(self, config):
+        events.append(("unconfigure", config.getoption("value")))
+
+def test_parse(pytester):
+    pytester.plugins.append(Options())
+    pytester.makeini("[pytest]\\naddopts = --value=ini")
+    parsed = pytester.parseconfig()
+    assert parsed.getoption("value") == "ini"
+    assert parsed.rootpath == pytester.path
+    assert Path(parsed.getoption("basetemp")) == pytester.path.parent / "basetemp"
+    assert events == []
+
+    configured = pytester.parseconfigure("--value", "cli")
+    assert configured.pluginmanager is not parsed.pluginmanager
+    assert configured.getoption("value") == "cli"
+    assert events == [("configure", "cli")]
+
+def test_cleaned():
+    assert events == [("configure", "cli"), ("unconfigure", "cli"), ("cleanup", "cli")]
+""",
+    )
+    env = {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+    project.run_engine("stock", "-q", "-p", "pytester", env=env).expect(0)
+    project.run_engine("native", "-q", "-p", "pytester", env=env).expect(0)

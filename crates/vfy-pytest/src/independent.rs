@@ -133,6 +133,7 @@ mod observations;
 pub(crate) use node::register as register_node_protocol;
 mod parameter_order;
 mod parameters;
+pub(crate) mod parsed_configuration;
 pub(crate) use parameters::independent_parameter_iterator_warning;
 pub(crate) mod reporting;
 mod selection;

@@ -104,6 +104,7 @@ pub fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     independent::reporting::writer::register(module)?;
     module.add_class::<independent::NativeIndependentSession>()?;
     module.add_class::<independent::NativeIndependentInvocation>()?;
+    module.add_class::<independent::parsed_configuration::NativeParsedConfiguration>()?;
     module.add_class::<independent::monkeypatch::NativeMonkeyPatchState>()?;
     module.add_function(wrap_pyfunction!(
         independent::session_hooks::render_terminal_separator,

@@ -19,6 +19,7 @@ from _pytest.scope import Scope
 from vfy.independent.diagnostics import ReprEntry, TerminalRepr as IndependentTerminalRepr
 from vfy.independent.fixture_lookup import FixtureLookupError, FixtureLookupErrorRepr
 from vfy.independent.parameters import CallSpec2 as IndependentCallSpec2
+from vfy.independent.protocol import Config as IndependentConfig
 from vfy.independent.threadexception import ThreadExceptionMeta
 from vfy.independent.unraisable import UnraisableMeta
 
@@ -59,6 +60,7 @@ __all__ = [
     "NativeParallelError",
     "NativeParallelSession",
     "NativeParallelWorker",
+    "NativeParsedConfiguration",
     "NativeRaisesGroupMatcher",
     "NativeRaisesMatcher",
     "NativeRelativePath",
@@ -1040,6 +1042,13 @@ class NativeCollectionArena:
     def set_module_object(self, /, module: object, value: object) -> None: ...
     def is_async_test(self, /, item: object) -> bool: ...
     def is_initial_path(self, /, path: str, with_parents: bool) -> bool: ...
+
+class NativeParsedConfiguration:
+    def __init__(self, root: str, arguments: Sequence[str], plugins: Sequence[object]) -> None: ...
+    @property
+    def config(self) -> IndependentConfig: ...
+    def configure(self) -> None: ...
+    def close(self) -> None: ...
 
 class NativeIndependentInvocation:
     def __init__(self, *, parent_pid: int | None = None) -> None: ...

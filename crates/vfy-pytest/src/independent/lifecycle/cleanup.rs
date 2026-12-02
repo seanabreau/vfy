@@ -41,7 +41,7 @@ impl Context {
         }
     }
 
-    pub(super) fn close(&self, py: Python<'_>) -> PyResult<()> {
+    pub(in crate::independent) fn close(&self, py: Python<'_>) -> PyResult<()> {
         if let Err(error) = self.restore_session_directory(py) {
             self.note_error(py, &error)?;
             // pytest.main still unconfigures if the session's final chdir fails.
