@@ -239,6 +239,15 @@ impl NativeIndependentRequest {
     }
 
     #[getter]
+    fn keywords(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        Ok(self
+            .node(py)?
+            .bind(py)
+            .getattr(pyo3::intern!(py, "keywords"))?
+            .unbind())
+    }
+
+    #[getter]
     fn function(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         self.item_attribute(py, "function", "obj", FixtureScope::Function)
     }

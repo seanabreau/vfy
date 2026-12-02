@@ -33,6 +33,37 @@ def _compare_events(project: VfyProject, *, returncode: int = 0) -> str:
     return events
 
 
+def test_request_keywords_exposes_the_underlying_scope_mapping(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write("pytest.ini", "[pytest]\nmarkers =\n    module_label\n    case_label\n")
+    project.write(
+        "test_keywords.py",
+        """import pytest
+
+pytestmark = pytest.mark.module_label
+
+@pytest.fixture(scope="module")
+def module_keywords(request):
+    keywords = request.keywords
+    assert keywords is request.node.keywords
+    assert keywords["module_label"].name == "module_label"
+    assert "case_label" not in keywords
+    return keywords
+
+@pytest.mark.case_label
+def test_keywords(request, module_keywords):
+    keywords = request.keywords
+    assert keywords is request.node.keywords
+    assert keywords is not module_keywords
+    assert keywords["case_label"].name == "case_label"
+    keywords["temporary_key"] = "value"
+    assert request.node.keywords["temporary_key"] == "value"
+""",
+    )
+    for engine in ("stock", "native"):
+        project.run_engine(engine, "-q").expect(0)
+
+
 def test_nested_dynamic_requests_preserve_cache_and_finalizer_registration_order(
     tmp_path: Path,
 ) -> None:
