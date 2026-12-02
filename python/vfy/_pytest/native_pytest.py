@@ -251,12 +251,25 @@ def pytest_plugin_registered(
 
 @pytest.hookimpl(optionalhook=True)
 def pytest_configure_node(node: WorkerController) -> None:
+    from . import rewrite_startup  # noqa: PLC0415 - only an xdist controller configures nodes
     from .xdist_codec import install_decoder  # noqa: PLC0415 - optional execnet dependency
 
     install_decoder(node)
     # Module-name xdist activation skips the ordering plugins' entry-point detection.
     for name, seed in worker_seed_options(node.config).items():
         node.workerinput.setdefault(name, seed)
+    if (
+        node.gateway.spec.popen
+        and rewrite_startup.plugin_rewrite_enabled()
+        and not node.config.getoption("disable_plugin_autoload", default=False)
+        and node.config.getoption("assertmode", default="plain") == "rewrite"
+        and all(
+            trusted_xdist_plugin(hook.plugin, hook.plugin_name)
+            for hook in node.config.hook.pytest_xdist_getremotemodule.get_hookimpls()
+        )
+    ):
+        # The default remote imports pytest at module start, then parses its options.
+        node.gateway.remote_exec(rewrite_startup).waitclose()
 
 
 @pytest.hookimpl(tryfirst=True)

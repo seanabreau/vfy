@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 from collections.abc import Mapping, Sequence
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from pathlib import Path
 from types import FrameType, TracebackType
 from typing import Literal, NamedTuple, Protocol, Self
@@ -179,6 +179,7 @@ class PytestRunner:
         environment = dict(request.environment)
         in_process = environment.pop("VFY_IN_PROCESS_PYTEST", None) == "1"
         force_subprocess = environment.pop("VFY_FORCE_PYTEST_SUBPROCESS", None) == "1"
+        native_bridge = environment.get("VFY_NATIVE_COVERAGE_BRIDGE") == "1"
         if (
             in_process
             and not force_subprocess
@@ -196,7 +197,16 @@ class PytestRunner:
             if not sys.path or sys.path[0] != working_directory:
                 sys.path.insert(0, working_directory)
             try:
-                return int(pytest.main(list(request.arguments)))
+                if native_bridge:
+                    from ._pytest.rewrite_startup import (  # noqa: PLC0415 - native bridge only
+                        plugin_rewrite_scope,
+                    )
+
+                    startup = plugin_rewrite_scope()
+                else:
+                    startup = nullcontext()
+                with startup:
+                    return int(pytest.main(list(request.arguments)))
             except BrokenPipeError:
                 raise  # vfy.entry ends the process quietly.
             except Exception as error:  # noqa: BLE001 - Match unhandled subprocess errors.
@@ -208,9 +218,12 @@ class PytestRunner:
                 os.environ.update(previous)
         if "VFY_PROFILE_DIR" in environment:
             environment["VFY_PROFILE_PYTEST_CHILD_SPAWN_NS"] = str(time.perf_counter_ns())
+        executable = self._executable
+        if self._default_executable and native_bridge:
+            executable = (sys.executable, "-m", "vfy._pytest.bridge_main")
         with _ChildTermination() as termination:
             process = subprocess.Popen(
-                [*self._executable, *request.arguments],
+                [*executable, *request.arguments],
                 cwd=request.cwd,
                 env=environment,
                 stdout=sys.stderr if request.stdout == "stderr" else None,

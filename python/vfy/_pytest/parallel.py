@@ -404,7 +404,7 @@ def run(
         try:
             result = coordinator.run(
                 sys.executable,
-                ["-m", "pytest", *session.config.invocation_params.args],
+                ["-m", "vfy._pytest.bridge_main", *session.config.invocation_params.args],
                 environment,
                 str(session.config.invocation_params.dir),
             )
