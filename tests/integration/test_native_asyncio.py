@@ -726,7 +726,7 @@ def test_unhandled_trio_test_reports_how_to_keep_pytest_trio(tmp_path: Path, wor
     result = project.run_vfy("test", "--engine=pytest-native", "--no-cov", "-q", "-rs", *arguments)
     output = result.stdout + result.stderr
     assert result.returncode == reference.returncode, output
-    assert "native execution does not support pytest-trio tests" in output
+    assert "vfy test --engine=pytest-native does not support pytest-trio tests" in output
     assert "pytest -p no:pytest_cov -p vfy.pytest_plugin --cov" in output
     assert "install a suitable plugin" not in output
     assert (tmp_path / "sync-ran").exists()

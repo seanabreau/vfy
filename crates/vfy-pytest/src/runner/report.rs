@@ -447,16 +447,19 @@ pub(super) fn canonical_pytest_exception(
 }
 
 pub(super) fn reject_anyio_test(py: Python<'_>) -> PyResult<()> {
-    reject_async_backend_test(py, "AnyIO")
+    reject_async_backend_test(py, "vfy native execution does not support AnyIO tests.")
 }
 
 pub(super) fn reject_trio_test(py: Python<'_>) -> PyResult<()> {
-    reject_async_backend_test(py, "pytest-trio")
+    reject_async_backend_test(
+        py,
+        "vfy test --engine=pytest-native does not support pytest-trio tests.",
+    )
 }
 
-fn reject_async_backend_test(py: Python<'_>, backend: &str) -> PyResult<()> {
+fn reject_async_backend_test(py: Python<'_>, reason: &str) -> PyResult<()> {
     let message = format!(
-        "vfy native execution does not support {backend} tests.\n\
+        "{reason}\n\
         Run them with stock pytest and vfy coverage:\n\
         pytest -p no:pytest_cov -p vfy.pytest_plugin --cov"
     );
