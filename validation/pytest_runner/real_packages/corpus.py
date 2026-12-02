@@ -4,6 +4,8 @@
 arguments, and optional pytest arguments, environment, and setup commands.
 ``env`` applies to preparation and execution; ``run_env`` overrides values
 only during test execution and diagnostic timing.
+Unless explicitly configured, test commands use a short, private temporary
+directory specific to the project checkout, shared by all execution routes.
 Each package runs in its own virtual environment under ``CORPUS_WORK``
 (by default, a user-specific directory in the system temporary directory).
 The work root and its ancestors must not contain pytest configuration files;
@@ -470,6 +472,29 @@ def _configure_path_environment(entry: Entry, checkout: Path, environment: dict[
         environment[name] = str(resolved)
 
 
+def _configure_project_temp(entry: Entry, checkout: Path, environment: dict[str, str]) -> None:
+    """Use one short private temporary directory per checkout and project."""
+    if "TMPDIR" in _requested_environment(entry, runtime=True) or "TMPDIR" in entry.get(
+        "env_paths", {}
+    ):
+        return
+    base = (
+        Path("/tmp")
+        if os.name == "posix" and Path("/tmp").is_dir()
+        else Path(tempfile.gettempdir())
+    )
+    root = base / f"vf-{_USER}"
+    digest = hashlib.sha256(str(checkout.resolve()).encode()).hexdigest()[:12]
+    for directory in (root, root / digest):
+        directory.mkdir(mode=0o700, exist_ok=True)
+        info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or (
+            hasattr(os, "getuid") and (info.st_uid != os.getuid() or info.st_mode & 0o077)
+        ):
+            raise ValueError(f"corpus temporary directory is not private: {directory}")
+    environment["TMPDIR"] = str(root / digest)
+
+
 def _recorded_environment(entry: Entry, environment: dict[str, str]) -> dict[str, str | None]:
     names = [
         "PYTEST_ADDOPTS",
@@ -479,6 +504,7 @@ def _recorded_environment(entry: Entry, environment: dict[str, str]) -> dict[str
         "LANG",
         "LC_ALL",
         "TZ",
+        "TMPDIR",
     ]
     if _collection_time(entry) is not None:
         names.extend(["PYTHONPATH", "VFY_CORPUS_COLLECTION_CLOCK"])
@@ -627,6 +653,7 @@ def _execute(
     if route == "vfy" and vfy_source is not None:
         environment["PYTHONPATH"] = str(vfy_source)
     _configure_path_environment(entry, directory, environment)
+    _configure_project_temp(entry, directory, environment)
     _configure_collection_clock(entry, environment)
     python = str(venv / "bin/python")
     subprocess_umask = _subprocess_umask(entry)

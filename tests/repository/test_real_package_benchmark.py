@@ -80,6 +80,71 @@ def test_timing_environment_uses_execution_only_overrides(tmp_path: Path) -> Non
         benchmark._environment({"run_env": {"BAD": None}}, tmp_path / ".venv")
 
 
+def test_timing_replays_project_and_legacy_temporary_environments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TMPDIR", "/legacy-tmp")
+    entry = {"name": "example"}
+    full = benchmark._environment(entry, tmp_path / ".venv", {"TMPDIR": "/receipt"})
+    bare = benchmark._environment(entry, tmp_path / ".venv-bare", {"TMPDIR": "/receipt"})
+    assert full["TMPDIR"] == bare["TMPDIR"]
+    assert full["TMPDIR"] != "/legacy-tmp"
+    legacy = benchmark._environment(entry, tmp_path / ".venv", {})
+    assert legacy["TMPDIR"] == "/legacy-tmp"
+
+
+@pytest.mark.parametrize("key", ["env", "run_env", "env_paths"])
+def test_timing_preserves_explicit_temporary_directory(tmp_path: Path, key: str) -> None:
+    entry = {key: {"TMPDIR": "custom"}}
+    expected = str(tmp_path / "custom") if key == "env_paths" else "custom"
+    for venv in (".venv", ".venv-bare"):
+        environment = benchmark._environment(entry, tmp_path / venv, {"TMPDIR": expected})
+        assert environment["TMPDIR"] == expected
+
+
+def test_timing_probe_accepts_legacy_receipts_and_checks_new_temporary_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    entry = {"name": "example"}
+    environment = benchmark._environment(entry, tmp_path / ".venv")
+    observed = {
+        "python": "test-python",
+        "platform": "test-platform",
+        "distributions": {},
+        "pytest_available": True,
+        "vfy_origins": {},
+        "vfy_files": {},
+    }
+    monkeypatch.setattr(
+        benchmark.subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args[0], 0, json.dumps(observed)),
+    )
+    recorded = benchmark.corpus._recorded_environment(entry, environment)
+    receipt = {"provenance": {**observed, "environment": recorded}}
+    benchmark._probe(tmp_path / "python", tmp_path, environment, receipt, entry)
+    recorded["TMPDIR"] = "/different"
+    with pytest.raises(ValueError, match="execution environment changed"):
+        benchmark._probe(tmp_path / "python", tmp_path, environment, receipt, entry)
+    del recorded["TMPDIR"]
+    benchmark._probe(tmp_path / "python", tmp_path, environment, receipt, entry)
+
+
+def test_timing_rejects_mixing_legacy_and_isolated_standalone_routes() -> None:
+    stock = {
+        "exit": 0,
+        "counts": {"passed": 1},
+        "cases": [],
+        "provenance": {"environment": {}, "distributions": {}},
+    }
+    isolated = {
+        **stock,
+        "provenance": {"environment": {"TMPDIR": "/tmp/vf-1/abc"}, "distributions": {}},
+    }
+    with pytest.raises(ValueError, match="environment differs"):
+        benchmark._require_stock_match("example", "vfy-full", stock, isolated, {})
+
+
 def test_benchmark_accepts_current_corpus_inventories_and_rejects_stale_policy(
     matching_receipts: tuple[Path, Path, dict[str, object]],
 ) -> None:

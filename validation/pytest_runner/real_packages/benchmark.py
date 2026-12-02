@@ -325,7 +325,9 @@ def _vfy_extra(outcomes: dict[str, dict[str, Any]]) -> list[str]:
     return extras[0]
 
 
-def _environment(entry: dict[str, Any], venv: Path) -> dict[str, str]:
+def _environment(
+    entry: dict[str, Any], venv: Path, receipt_environment: dict[str, Any] | None = None
+) -> dict[str, str]:
     requested = corpus._requested_environment(entry, runtime=True)
     if requested.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD"):
         raise ValueError("manifest disables plug-in autoload; diagnostic requires it unset")
@@ -337,6 +339,8 @@ def _environment(entry: dict[str, Any], venv: Path) -> dict[str, str]:
             environment.pop(name, None)
     environment["PATH"] = f"{venv / 'bin'}:{environment['PATH']}"
     corpus._configure_path_environment(entry, venv.parent, environment)
+    if receipt_environment is None or "TMPDIR" in receipt_environment:
+        corpus._configure_project_temp(entry, venv.parent, environment)
     corpus._configure_collection_clock(entry, environment)
     return environment
 
@@ -437,6 +441,8 @@ def _probe(
             raise ValueError(f"installed environment changed: {python} ({key})")
     recorded_env = corpus._recorded_environment(entry, env)
     expected_env = dict(expected.get("environment", {}))
+    if "TMPDIR" not in expected_env:
+        recorded_env.pop("TMPDIR", None)
     if expected_env.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD") == "":
         expected_env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = None
     if recorded_env != expected_env:
@@ -473,6 +479,7 @@ def _sample(
         "LANG",
         "LC_ALL",
         "TZ",
+        "TMPDIR",
         "VFY_CORPUS_COLLECTION_CLOCK",
         *entry.get("env", {}),
         *entry.get("run_env", {}),
@@ -555,7 +562,7 @@ def _run_package(
     for route in selected_routes:
         venv = project / (".venv-bare" if route == "vfy-bare" else ".venv")
         python = venv / "bin/python"
-        env = _environment(entry, venv)
+        env = _environment(entry, venv, outcomes[route]["provenance"]["environment"])
         command = _timed_command(route, outcomes[route], python)
         if route != "pytest" and command[4 : 4 + len(vfy_extra)] != vfy_extra:
             raise ValueError(f"{name} {route}: receipt command differs from attested vfy arguments")

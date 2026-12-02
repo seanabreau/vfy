@@ -9,6 +9,7 @@ import select
 import subprocess
 import sys
 import sysconfig
+import uuid
 from pathlib import Path
 from types import ModuleType
 
@@ -606,6 +607,64 @@ def test_execution_only_environment_is_recorded_and_not_used_in_preparation(
     assert result["exit"] == 0
     assert result["counts"] == {"passed": 1}
     assert result["provenance"]["environment"]["CORPUS_TEST_RUN_ENV"] == "during-run"
+    assert Path(result["provenance"]["environment"]["TMPDIR"]).is_dir()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="short POSIX temporary paths and permissions")
+def test_project_temporary_directories_are_short_private_and_distinct(
+    tmp_path: Path, corpus: ModuleType
+) -> None:
+    first = {"TMPDIR": "/inherited"}
+    second = {"TMPDIR": "/inherited"}
+    corpus._configure_project_temp({"name": "first"}, tmp_path / "first", first)
+    corpus._configure_project_temp({"name": "second"}, tmp_path / "second", second)
+    assert first["TMPDIR"] != second["TMPDIR"]
+    assert len(first["TMPDIR"].encode()) < 60
+    assert Path(first["TMPDIR"]).stat().st_mode & 0o777 == 0o700
+    again: dict[str, str] = {}
+    corpus._configure_project_temp({"name": "first"}, tmp_path / "first", again)
+    assert again == first
+
+
+def test_project_temp_files_do_not_leak_between_child_processes(
+    tmp_path: Path, corpus: ModuleType
+) -> None:
+    common = tmp_path / "inherited"
+    common.mkdir()
+    marker = f"corpus-marker-{uuid.uuid4().hex}"
+    program = (
+        "from pathlib import Path; import tempfile; "
+        f"p = Path(tempfile.gettempdir()) / {marker!r}; "
+        "assert not p.exists(); p.write_text('marker'); print(p)"
+    )
+    markers = []
+    for name in ("first", "second"):
+        environment = {**os.environ, "TMPDIR": str(common)}
+        corpus._configure_project_temp({"name": name}, tmp_path / name, environment)
+        completed = subprocess.run(
+            [sys.executable, "-c", program],
+            env=environment,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        markers.append(Path(completed.stdout.strip()))
+    assert markers[0] != markers[1]
+    assert all(path.read_text() == "marker" for path in markers)
+    for path in markers:
+        path.unlink()
+
+
+@pytest.mark.parametrize("key", ["env", "run_env", "env_paths"])
+def test_explicit_project_temporary_directory_is_preserved(
+    tmp_path: Path, corpus: ModuleType, key: str
+) -> None:
+    entry = {"name": "example", key: {"TMPDIR": "custom"}}
+    environment = {"TMPDIR": "custom"}
+    corpus._configure_path_environment(entry, tmp_path, environment)
+    before = dict(environment)
+    corpus._configure_project_temp(entry, tmp_path, environment)
+    assert environment == before
 
 
 def test_preparation_removes_prior_run_state_before_git_versioning(
