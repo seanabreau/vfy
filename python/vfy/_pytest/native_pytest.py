@@ -46,6 +46,7 @@ from .native_junit import (
 )
 from .native_state import (
     _NATIVE_PLUGIN_MODULE,
+    _VFY_ASYNCIO_PLUGIN_MODULE,
     _VFY_COVERAGE_BRIDGE as _VFY_COVERAGE_BRIDGE,
     NativeExecutionSession,
     NativeParallelWorker,
@@ -261,7 +262,7 @@ def pytest_configure_node(node: WorkerController) -> None:
 
 
 def _validate_trio_configuration(config: Config) -> None:
-    if config.option.help:
+    if config.option.help or not config.pluginmanager.has_plugin(_VFY_ASYNCIO_PLUGIN_MODULE):
         return
     for name in PYTEST_TRIO_PLUGIN_NAMES:
         if trusted_pytest_trio_plugin(config.pluginmanager.get_plugin(name), name):

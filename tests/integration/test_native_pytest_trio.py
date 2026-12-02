@@ -91,6 +91,56 @@ def test_trio_rejects_effective_asyncio_auto_mode(tmp_path: Path) -> None:
     assert "1 passed" in strict.stdout
 
 
+@pytest.mark.parametrize("distributed", [False, True], ids=["serial", "xdist"])
+def test_trio_runs_with_asyncio_adapter_blocked(tmp_path: Path, distributed: bool) -> None:
+    distribution = ("-p", "xdist", "--numprocesses=2", "--dist=load") if distributed else ()
+    arguments = ("-p", "trio", *distribution, "-q")
+    for engine in ("stock", "pytest-native"):
+        project = VfyProject(tmp_path / engine)
+        project.write(
+            "test_trio_only.py",
+            textwrap.dedent("""\
+                from pathlib import Path
+
+                import pytest
+                import trio
+
+                @pytest.fixture
+                async def value(nursery):
+                    await trio.sleep(0)
+                    yield 5
+                    await trio.sleep(0)
+
+                @pytest.mark.trio
+                @pytest.mark.parametrize("case", range(4))
+                async def test_trio(case, value, pytestconfig):
+                    await trio.sleep(0)
+                    assert value == 5
+                    if hasattr(pytestconfig, "workerinput"):
+                        worker = pytestconfig.workerinput["workerid"]
+                        Path(f"worker-{worker}").touch()
+                """),
+        )
+        if engine == "stock":
+            completed = project.run_pytest("-p", "no:asyncio", *arguments, load_xdist=False)
+        else:
+            completed = project.run_vfy(
+                "test",
+                "--engine=pytest-native",
+                "--no-cov",
+                "-p",
+                "no:vfy.asyncio_plugin",
+                *arguments,
+            )
+        completed.expect(0)
+        assert "4 passed" in completed.stdout
+        if distributed:
+            assert {path.name for path in project.root.glob("worker-*")} == {
+                "worker-gw0",
+                "worker-gw1",
+            }
+
+
 def test_trio_entrypoint_stays_loaded_when_module_alias_is_blocked(tmp_path: Path) -> None:
     project = VfyProject(tmp_path)
     project.write("pytest.ini", "[pytest]\naddopts = -p trio -p no:pytest_trio.plugin\n")
