@@ -103,3 +103,95 @@ class RaisesExc[ExcT: BaseException](AbstractRaises[ExcT]):
             raise AssertionError("matching requires an actual exception")
         self.excinfo._fill(exception, traceback)
         return True
+
+
+class RaisesGroup[ExcT: BaseException](AbstractRaises[BaseExceptionGroup[ExcT]]):
+    """Match all immediate exceptions in an exception group."""
+
+    def __init__(
+        self,
+        expected_exception: object,
+        /,
+        *other_exceptions: object,
+        allow_unwrapped: bool = False,
+        flatten_subgroups: bool = False,
+        match: object = None,
+        check: object = None,
+    ) -> None:
+        self._matcher = native._pytest.NativeRaisesGroupMatcher(
+            (expected_exception, *other_exceptions),
+            pattern=match,
+            check=check,
+            allow_unwrapped=allow_unwrapped,
+            flatten_subgroups=flatten_subgroups,
+        )
+
+    @override
+    def matches(self, exception: BaseException | None) -> bool:
+        return self._matcher.matches(exception)
+
+    @property
+    @override
+    def fail_reason(self) -> str | None:
+        return self._matcher.fail_reason
+
+    @property
+    def expected_exceptions(self) -> tuple[object, ...]:
+        return self._matcher.expected_exceptions
+
+    @property
+    def is_baseexception(self) -> bool:
+        return self._matcher.is_baseexception
+
+    @property
+    def allow_unwrapped(self) -> bool:
+        return self._matcher.allow_unwrapped
+
+    @property
+    def flatten_subgroups(self) -> bool:
+        return self._matcher.flatten_subgroups
+
+    @property
+    def match(self) -> re.Pattern[str] | None:
+        return self._matcher.pattern
+
+    @property
+    def check(self) -> Callable[[BaseException], bool] | None:
+        return self._matcher.check
+
+    @override
+    def __repr__(self) -> str:
+        return self._matcher.description()
+
+    def expected_type(self) -> str:
+        return self._matcher.expected_type()
+
+    def __enter__(self) -> ExceptionInfo:
+        from .facade import ExceptionInfo  # noqa: PLC0415 - facade import cycle
+
+        self.excinfo = ExceptionInfo()
+        return self.excinfo
+
+    def __exit__(
+        self,
+        exception_type: type[BaseException] | None,
+        exception: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> bool:
+        from .facade import Failed  # noqa: PLC0415 - facade import cycle
+
+        if exception_type is None:
+            raise Failed(f"DID NOT RAISE any exception, expected `{self.expected_type()}`")
+        if self.excinfo is None:
+            raise AssertionError("Internal error - should have been constructed in __enter__")
+        if not self.matches(exception):
+            group = (
+                "(group)"
+                if self.allow_unwrapped and not issubclass(exception_type, BaseExceptionGroup)
+                else "group"
+            )
+            raise Failed(f"Raised exception {group} did not match: {self.fail_reason}")
+        if exception is None:
+            raise AssertionError("matching requires an actual exception")
+        self.excinfo._fill(exception, traceback)
+        return True

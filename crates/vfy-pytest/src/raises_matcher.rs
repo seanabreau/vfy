@@ -5,9 +5,11 @@ use pyo3::prelude::*;
 use pyo3::types::PyTuple;
 use pyo3::{PyTraverseError, PyVisit};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 mod format;
 mod group;
+mod group_matcher;
 mod options;
 
 struct Options {
@@ -41,6 +43,7 @@ struct Progress {
 pub(crate) struct NativeRaisesMatcher {
     options: Mutex<Option<Options>>,
     progress: Mutex<Progress>,
+    nested: AtomicBool,
 }
 
 impl NativeRaisesMatcher {
@@ -74,6 +77,7 @@ impl NativeRaisesMatcher {
         Ok(Self {
             options: Mutex::new(Some(options::build(py, expected, pattern, check)?)),
             progress: Mutex::default(),
+            nested: AtomicBool::default(),
         })
     }
 
@@ -111,14 +115,19 @@ impl NativeRaisesMatcher {
         if let Some(check) = options.check
             && !check.bind(py).call1((exception,))?.is_truthy()?
         {
-            let representation = check.bind(py).repr()?;
-            self.failure(Some(format!(
-                "check {} did not return True",
-                representation.to_str()?
-            )));
+            let representation = if self.nested.load(Ordering::Relaxed) {
+                String::new()
+            } else {
+                format!(" {}", check.bind(py).repr()?.to_str()?)
+            };
+            self.failure(Some(format!("check{representation} did not return True")));
             return Ok(false);
         }
         Ok(true)
+    }
+
+    fn set_nested(&self) {
+        self.nested.store(true, Ordering::Relaxed);
     }
 
     #[getter]
@@ -235,6 +244,7 @@ fn match_exception_message(
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<NativeRaisesMatcher>()?;
+    module.add_class::<group_matcher::NativeRaisesGroupMatcher>()?;
     module.add_function(wrap_pyfunction!(match_exception_message, module)?)?;
     module.add_function(wrap_pyfunction!(group::exception_group_contains, module)?)
 }
