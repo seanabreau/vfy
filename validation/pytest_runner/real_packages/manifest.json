@@ -80,8 +80,8 @@
    "--group",
    "pyright"
   ],
-  "python": "3.13",
-  "notes": "Uses the pyright group (includes tests). The pyright tests need the pyright executable on PATH; the venv's pyright is 1.1.414, the uv.lock pin. Differs: 1 failed (test_pyright_baseline, typeshed/pyright output) vs 3 expected; the other two baseline failures are not reproduced, and passed is 1407 vs 1405. Environment-dependent (pyright output); not resolved."
+  "python": "3.14",
+  "notes": "Uses the pyright group (includes tests) and Python 3.14, the checkout's .python-version-default used by its typing-pyright tox environment. The pyright tests need the executable on PATH; the uv.lock pin is 1.1.414."
  },
  {
   "name": "Babel",
