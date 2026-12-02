@@ -146,6 +146,11 @@ pub(in crate::independent) fn collect_only_counts(
     {
         return Ok(None);
     }
+    let deselected = super::super::terminal_stats::reports(
+        reporter,
+        PyString::new(py, "deselected").as_any(),
+        super::super::terminal_stats::ReportFilter::SummaryCounted,
+    )?;
     let collected = reporter.getattr("_numcollected")?;
     let Some(collected) = collected
         .cast_exact::<PyInt>()
@@ -154,11 +159,6 @@ pub(in crate::independent) fn collect_only_counts(
     else {
         return Ok(None);
     };
-    let deselected = super::super::terminal_stats::reports(
-        reporter,
-        PyString::new(py, "deselected").as_any(),
-        super::super::terminal_stats::ReportFilter::SummaryCounted,
-    )?;
     Ok(Some(CollectOnlyCounts {
         collected,
         deselected: deselected.bind(py).len(),

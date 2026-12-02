@@ -279,11 +279,21 @@ def pytest_sessionfinish(session):
     env = {"COLLECTION_SCENARIO": scenario}
     stock = project.run_pytest(*args, env=env, load_xdist=False).expect(status)
     native = project.run_vfy(
-        "test", "--engine=native", "--no-cov", "--workers=2", *args, env=env
+        "test",
+        "--engine=native",
+        "--no-cov",
+        "--workers=2",
+        "--native-result-json=result.json",
+        *args,
+        env=env,
     ).expect(status)
     expected = f"{footer} in <duration>"
     assert _without_duration(stock.stdout).splitlines()[-1] == expected
     assert _without_duration(native.stdout).splitlines()[-1] == expected
+    record = json.loads((project.root / "result.json").read_text())
+    assert "collect_only_counts" not in record
+    if scenario == "repeated":
+        assert record["deselected_nodeids"] == ["test_case.py::test_other"]
 
 
 @pytest.mark.parametrize("workers", [1, 2])

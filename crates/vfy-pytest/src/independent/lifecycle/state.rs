@@ -218,6 +218,21 @@ impl InvocationState {
         });
     }
 
+    pub(in crate::independent) fn prepare_collect_only_footer(
+        &self,
+        py: Python<'_>,
+        collect_only: bool,
+    ) {
+        if collect_only
+            && self.transports_summary()
+            && self
+                .worker(py)
+                .is_some_and(|worker| worker.borrow(py).is_primary_collection_worker())
+        {
+            self.collect_only_footer.set(CollectOnlyFooter::Pending);
+        }
+    }
+
     pub(in crate::independent) fn transports_summary(&self) -> bool {
         matches!(self.role.get(), InvocationRole::Worker)
     }
