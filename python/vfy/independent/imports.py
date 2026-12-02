@@ -750,7 +750,7 @@ def _read_configured_cache(cache: Path, key: tuple[bytes, str, int, int]) -> Cod
     ):
         reader = getattr(rewrite, "_read_pyc", _read_pyc)
         if reader is not _read_pyc:
-            return reader(Path(key[1]), cache)
+            return cast("CodeType | None", reader(Path(key[1]), cache))
     return _read_cached_code(cache, key)
 
 
