@@ -966,7 +966,7 @@ pub(super) fn execute_native_session_output(
 
     let counts = match output {
         ExecutionOutput::Snapshot => compute_counts(&cases[first_case..]),
-        ExecutionOutput::PhaseWarnings => Counts::default(),
+        ExecutionOutput::NoSnapshot => Counts::default(),
     };
     let duration_ms = started.elapsed().as_secs_f64() * 1_000.0;
     if let Some(destination) = std::env::var_os("PYTEST_NATIVE_STAGE_OUTPUT")
@@ -984,9 +984,9 @@ pub(super) fn execute_native_session_output(
         report_partial!(&error);
         return Err(error);
     }
-    if matches!(output, ExecutionOutput::PhaseWarnings) {
-        // Phase callbacks already published the case; retain its authoritative
-        // record for finish() without cloning a discarded dispatch snapshot.
+    if matches!(output, ExecutionOutput::NoSnapshot) {
+        // Protocol execution keeps the authoritative cases and warnings on the
+        // session. finish() constructs the complete result from that state.
         return Ok(None);
     }
     let result_locations = report_locations.as_ref().map(|locations| {
