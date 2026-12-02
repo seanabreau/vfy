@@ -39,7 +39,6 @@ pub(super) struct RequestObjects {
     pub(super) item: Py<PyAny>,
     pub(super) stack: Vec<Py<NativeFixtureBinding>>,
     pub(super) providers: Py<provider_scopes::NativeProviderScope>,
-    pub(super) module: Py<PyAny>,
     pub(super) param: Option<Py<PyAny>>,
     pub(super) param_index: Option<Py<PyAny>>,
     pub(super) finalizers: FinalizerTarget,
@@ -239,6 +238,15 @@ impl NativeIndependentRequest {
     }
 
     #[getter]
+    fn keywords(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        Ok(self
+            .node(py)?
+            .bind(py)
+            .getattr(pyo3::intern!(py, "keywords"))?
+            .unbind())
+    }
+
+    #[getter]
     fn function(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         self.item_attribute(py, "function", "obj", FixtureScope::Function)
     }
@@ -246,7 +254,13 @@ impl NativeIndependentRequest {
     #[getter]
     fn module(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         self.require_scope("module", FixtureScope::Module)?;
-        self.object(|objects| objects.module.clone_ref(py))
+        let item = self.pyfuncitem(py)?;
+        let module_type = Module::Collectors.get(py)?.getattr("Module")?;
+        let parent = item.bind(py).call_method1("getparent", (module_type,))?;
+        if parent.is_none() {
+            return Err(PyAssertionError::new_err(()));
+        }
+        Ok(parent.getattr("obj")?.unbind())
     }
 
     #[getter]
@@ -332,7 +346,6 @@ impl NativeIndependentRequest {
                 visit.call(binding)?;
             }
             visit.call(&objects.providers)?;
-            visit.call(&objects.module)?;
             visit.call(&objects.param)?;
             if let FinalizerTarget::Fixture(finalizers) = &objects.finalizers {
                 visit.call(finalizers)?;

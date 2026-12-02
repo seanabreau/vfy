@@ -32,7 +32,7 @@ from .fixtures import (
     FixtureFunctionMarker,
     FuncFixtureInfo,
 )
-from .imports import AssertionRewritingHook
+from .imports import AssertionRewritingHook, _read_pyc
 from .parameters import CallSpec2, Scope
 from .saferepr import saferepr
 from .subtests_provider import (
@@ -56,7 +56,9 @@ def _remove_ansi_escape_sequences(text: str) -> str:
     return _ANSI_ESCAPE_SEQ.sub("", text)
 
 
-_PACKAGES = frozenset({"_pytest", "_pytest._code", "_pytest.assertion", "_pytest.config"})
+_PACKAGES = frozenset(
+    {"_pytest", "_pytest._code", "_pytest.assertion", "_pytest.config", "_pytest.mark"}
+)
 
 
 def _exports() -> dict[str, dict[str, object]]:
@@ -85,6 +87,13 @@ def _exports() -> dict[str, dict[str, object]]:
     )
     from .terminal import TerminalReporter  # noqa: PLC0415 - avoids a facade cycle
 
+    marks = {
+        "MARK_GEN": facade.mark,
+        "Mark": facade.MarkDecorator,
+        "MarkDecorator": facade.MarkDecorator,
+        "MarkGenerator": facade.MarkGenerator,
+        "ParameterSet": facade.ParameterSet,
+    }
     return {
         "_pytest": {"__version__": "9.1.1"},
         "_pytest._code": {
@@ -110,6 +119,8 @@ def _exports() -> dict[str, dict[str, object]]:
         },
         "_pytest.config": {"Config": Config, "ExitCode": facade.ExitCode},
         "_pytest.config.argparsing": {"Parser": Parser},
+        "_pytest.mark": marks,
+        "_pytest.mark.structures": marks,
         "_pytest.outcomes": {
             "Exit": facade.Exit,
             "Failed": facade.Failed,
@@ -130,6 +141,7 @@ def _exports() -> dict[str, dict[str, object]]:
             "NotSetType": NotSetType,
         },
         "_pytest.compat": {"NOTSET": NOTSET, "NotSetType": NotSetType},
+        "_pytest.tmpdir": {"TempPathFactory": facade.TempPathFactory},
         "_pytest.capture": {"CaptureFixture": native._pytest.NativeCaptureFixture},
         "_pytest.monkeypatch": {
             "MonkeyPatch": facade.MonkeyPatch,
@@ -203,7 +215,10 @@ def _exports() -> dict[str, dict[str, object]]:
         },
         "_pytest._io": {"TerminalWriter": TerminalWriter, "get_terminal_width": get_terminal_width},
         "_pytest.assertion": {},
-        "_pytest.assertion.rewrite": {"AssertionRewritingHook": AssertionRewritingHook},
+        "_pytest.assertion.rewrite": {
+            "AssertionRewritingHook": AssertionRewritingHook,
+            "_read_pyc": _read_pyc,
+        },
     }
 
 
