@@ -140,6 +140,104 @@ def test_fixture_listing_matches_pytest_without_recording_evidence(
     assert not (tmp_path / "body-ran").exists()
 
 
+@pytest.mark.parametrize("listing", ["--fixtures", "--fixtures-per-test"])
+def test_xdist_fixture_listing_does_not_create_worker_execution_records(
+    tmp_path: Path, listing: str
+) -> None:
+    if importlib.util.find_spec("xdist") is None:
+        pytest.skip("pytest-xdist is not installed")
+    project = VfyProject(tmp_path)
+    project.write(
+        "conftest.py",
+        "import os\n"
+        "import time\n"
+        "from pathlib import Path\n"
+        "import pytest\n"
+        "@pytest.fixture\n"
+        "def sample_resource():\n"
+        '    """Distinctive fixture description."""\n'
+        "    return 1\n"
+        "def pytest_sessionstart(session):\n"
+        "    if hasattr(session.config, 'workerinput'):\n"
+        "        session.config.option.showfixtures = False\n"
+        "        session.config.option.show_fixtures_per_test = False\n"
+        "        Path('started-' + os.environ['PYTEST_XDIST_WORKER']).touch()\n"
+        "def pytest_collection_modifyitems(session):\n"
+        "    if hasattr(session.config, 'workerinput'):\n"
+        "        return\n"
+        "    deadline = time.monotonic() + 10\n"
+        "    while not all(Path(f'started-{worker}').is_file() for worker in ('gw0', 'gw1')):\n"
+        "        if time.monotonic() >= deadline:\n"
+        "            pytest.fail('xdist workers did not start before controller listing')\n"
+        "        time.sleep(0.01)\n",
+    )
+    project.write(
+        "test_example.py",
+        "from pathlib import Path\n"
+        "def test_example(sample_resource):\n"
+        "    Path('body-ran').touch()\n",
+    )
+    record = tmp_path / "native-result.json"
+    options = ("-q", listing, "--numprocesses=2", "--dist=load")
+
+    stock = project.run_pytest(*options, load_xdist=True)
+    stock.expect(0)
+    for worker in ("gw0", "gw1"):
+        marker = tmp_path / f"started-{worker}"
+        assert marker.is_file()
+        marker.unlink()
+    native = project.run_vfy(
+        "test",
+        "--engine=pytest-native",
+        "--no-cov",
+        "--no-replay",
+        *options,
+        env={"PYTEST_NATIVE_RESULT": str(record)},
+    )
+
+    native.expect(stock.returncode)
+    for result in (stock, native):
+        assert "sample_resource" in result.stdout
+        assert "Distinctive fixture description." in result.stdout
+        assert "bringing up nodes..." in result.stdout
+        assert "INTERNALERROR" not in result.stdout + result.stderr
+    assert not (tmp_path / "body-ran").exists()
+    assert (tmp_path / "started-gw0").is_file()
+    assert (tmp_path / "started-gw1").is_file()
+    assert not (tmp_path / "native-result.json.gw0").exists()
+    assert not (tmp_path / "native-result.json.gw1").exists()
+
+
+def test_xdist_idle_worker_records_execution_after_listing_flag_changes(tmp_path: Path) -> None:
+    if importlib.util.find_spec("xdist") is None:
+        pytest.skip("pytest-xdist is not installed")
+    project = VfyProject(tmp_path)
+    project.write(
+        "conftest.py",
+        "def pytest_sessionstart(session):\n"
+        "    if hasattr(session.config, 'workerinput'):\n"
+        "        session.config.option.showfixtures = True\n",
+    )
+    project.write("test_example.py", "def test_example():\n    pass\n")
+    record = tmp_path / "native-result.json"
+
+    completed = project.run_vfy(
+        "test",
+        "--engine=pytest-native",
+        "--no-cov",
+        "--no-replay",
+        "-q",
+        "--numprocesses=2",
+        "--dist=load",
+        env={"PYTEST_NATIVE_RESULT": str(record)},
+    )
+
+    completed.expect(0)
+    assert "1 passed" in completed.stdout
+    assert (tmp_path / "native-result.json.gw0").is_file()
+    assert (tmp_path / "native-result.json.gw1").is_file()
+
+
 def test_failed_test_reports_missing_result_when_result_storage_is_unwritable(
     tmp_path: Path,
 ) -> None:
