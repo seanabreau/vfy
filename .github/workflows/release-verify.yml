@@ -280,6 +280,9 @@ jobs:
         run: |
           uv sync --locked --group dev --group benchmark --no-install-project --python "$PYTHON_VERSION"
           uv pip install --reinstall --no-deps dist/*.whl
+      - name: Test the installed pytest-examples plugin
+        if: matrix.id == 'linux-x86_64' && matrix.python == '3.12'
+        run: bash scripts/check_native_pytest_examples.sh dist/*.whl
       - name: Run the complete suite against the installed release wheel
         run: uv run --no-sync pytest -q -n auto
       - name: Verify installed native typing declarations

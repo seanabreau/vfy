@@ -12,6 +12,7 @@ pub(crate) use comparison::pytest_version_less_than;
 #[derive(Clone, Copy)]
 enum SupportedPlugin {
     Benchmark,
+    Examples,
     Mock,
     RandomOrder,
     Randomly,
@@ -26,6 +27,7 @@ impl SupportedPlugin {
         }
         let (minimum, maximum) = match self {
             Self::Benchmark => (Version::new([5, 3]), Version::new([5, 4])),
+            Self::Examples => (Version::new([0, 0, 18]), Version::new([0, 1])),
             Self::Mock => (Version::new([3, 13]), Version::new([4])),
             Self::RandomOrder => (Version::new([1, 1]), Version::new([2])),
             Self::Randomly => (Version::new([5]), Version::new([6])),
@@ -89,6 +91,8 @@ pub(crate) fn pytest_plugin_version_supported(
 ) -> PyResult<bool> {
     let plugin = match plugin {
         "benchmark" => SupportedPlugin::Benchmark,
+        "env" => return Ok(version == "1.8.8"),
+        "examples" => SupportedPlugin::Examples,
         "mock" => SupportedPlugin::Mock,
         "random-order" => SupportedPlugin::RandomOrder,
         "randomly" => SupportedPlugin::Randomly,
