@@ -2,6 +2,8 @@
 
 ``manifest.json`` lists each package's repository, commit, ``uv pip install``
 arguments, and optional pytest arguments, environment, and setup commands.
+``env`` applies to preparation and execution; ``run_env`` overrides values
+only during test execution and diagnostic timing.
 Each package runs in its own virtual environment under ``CORPUS_WORK``
 (by default, a user-specific directory in the system temporary directory).
 The work root and its ancestors must not contain pytest configuration files;
@@ -245,7 +247,7 @@ def prepare(entry: Entry, *, bare: bool = False) -> str:
     _clear_caches(directory)
     python = directory / _venv(bare=bare) / "bin/python"
     version = entry.get("python", "3.13")
-    environment = {**os.environ, **entry.get("env", {})}
+    environment = {**os.environ, **_requested_environment(entry, runtime=False)}
     venv = _run(
         ["uv", "venv", "-q", "--clear", "--python", version, _venv(bare=bare)],
         directory,
@@ -273,7 +275,7 @@ def _prepare_bare(entry: Entry) -> str:
         return error
     directory = SOURCES / str(entry["name"])
     python = directory / _venv(bare=True) / "bin/python"
-    environment = {**os.environ, **entry.get("env", {})}
+    environment = {**os.environ, **_requested_environment(entry, runtime=False)}
     freeze = _run(
         ["uv", "pip", "freeze", "--python", str(directory / ".venv/bin/python")],
         directory,
@@ -437,12 +439,25 @@ def _configure_collection_clock(entry: Entry, environment: dict[str, str]) -> No
     environment["VFY_CORPUS_COLLECTION_CLOCK"] = value
 
 
+def _requested_environment(entry: Entry, *, runtime: bool) -> dict[str, str]:
+    requested: dict[str, str] = {}
+    for key in ("env", "run_env") if runtime else ("env",):
+        values = entry.get(key, {})
+        if not isinstance(values, dict) or any(
+            not isinstance(name, str) or not name or not isinstance(value, str)
+            for name, value in values.items()
+        ):
+            raise ValueError(f"manifest {key} must contain nonempty string keys and string values")
+        requested.update(values)
+    return requested
+
+
 def _configure_path_environment(entry: Entry, checkout: Path, environment: dict[str, str]) -> None:
     paths = entry.get("env_paths", {})
     if not isinstance(paths, dict):
         raise ValueError("manifest env_paths must be a mapping")
     root = checkout.resolve()
-    requested = entry.get("env", {})
+    requested = _requested_environment(entry, runtime=True)
     for name, value in paths.items():
         if not isinstance(name, str) or not name or not isinstance(value, str) or not value:
             raise ValueError("manifest env_paths must contain nonempty string keys and values")
@@ -467,6 +482,7 @@ def _recorded_environment(entry: Entry, environment: dict[str, str]) -> dict[str
     ]
     if _collection_time(entry) is not None:
         names.extend(["PYTHONPATH", "VFY_CORPUS_COLLECTION_CLOCK"])
+    names.extend(_requested_environment(entry, runtime=True))
     names.extend(entry.get("env_paths", {}))
     return {name: environment.get(name) for name in names}
 
@@ -601,10 +617,11 @@ def _execute(
             f"corpus working directory resolves outside the checkout: {execution_directory}"
         )
     venv = directory / _venv(bare=bare and route == "vfy")
-    environment = {**os.environ, **entry.get("env", {})}
+    requested = _requested_environment(entry, runtime=True)
+    environment = {**os.environ, **requested}
     environment.pop("VIRTUAL_ENV", None)
     for variable in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTHONPATH"):
-        if variable not in entry.get("env", {}):
+        if variable not in requested:
             environment.pop(variable, None)
     environment["PATH"] = f"{venv / 'bin'}:{environment['PATH']}"
     if route == "vfy" and vfy_source is not None:

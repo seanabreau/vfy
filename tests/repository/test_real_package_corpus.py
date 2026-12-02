@@ -575,6 +575,39 @@ def test_preparation_applies_recipe_environment_to_full_and_bare_commands(
     )
 
 
+def test_execution_only_environment_is_recorded_and_not_used_in_preparation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, corpus: ModuleType
+) -> None:
+    project = tmp_path / "example"
+    project.mkdir()
+    (project / ".venv").symlink_to(sys.prefix, target_is_directory=True)
+    (project / "test_env.py").write_text(
+        "import os\ndef test_value(): assert os.environ['CORPUS_TEST_RUN_ENV'] == 'during-run'\n"
+    )
+    output = tmp_path / "out"
+    output.mkdir()
+    monkeypatch.setattr(corpus, "SOURCES", tmp_path)
+    monkeypatch.setattr(corpus, "_checkout", lambda _entry: project)
+    monkeypatch.setenv("CORPUS_TEST_RUN_ENV", "during-setup")
+    entry = {"name": "example", "install": ["."], "run_env": {"CORPUS_TEST_RUN_ENV": "during-run"}}
+    with monkeypatch.context() as setup:
+        calls = []
+
+        def run(
+            command: list[str], cwd: Path, env: dict[str, str], *_args: object
+        ) -> subprocess.CompletedProcess[str]:
+            calls.append(env["CORPUS_TEST_RUN_ENV"])
+            return subprocess.CompletedProcess(command, 0, "")
+
+        setup.setattr(corpus, "_run", run)
+        assert corpus.prepare(entry) == ""
+        assert calls == ["during-setup", "during-setup"]
+    result = corpus._execute(entry, "pytest", output, bare=False, vfy_source=None)
+    assert result["exit"] == 0
+    assert result["counts"] == {"passed": 1}
+    assert result["provenance"]["environment"]["CORPUS_TEST_RUN_ENV"] == "during-run"
+
+
 def test_preparation_removes_prior_run_state_before_git_versioning(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

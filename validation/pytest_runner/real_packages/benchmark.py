@@ -326,12 +326,7 @@ def _vfy_extra(outcomes: dict[str, dict[str, Any]]) -> list[str]:
 
 
 def _environment(entry: dict[str, Any], venv: Path) -> dict[str, str]:
-    raw = entry.get("env", {})
-    if not isinstance(raw, dict):
-        raise ValueError("manifest environment must be a mapping")
-    requested = {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, str)}
-    if len(requested) != len(raw):
-        raise ValueError("manifest environment must contain string keys and values")
+    requested = corpus._requested_environment(entry, runtime=True)
     if requested.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD"):
         raise ValueError("manifest disables plug-in autoload; diagnostic requires it unset")
     environment = {**os.environ, **requested}
@@ -480,6 +475,7 @@ def _sample(
         "TZ",
         "VFY_CORPUS_COLLECTION_CLOCK",
         *entry.get("env", {}),
+        *entry.get("run_env", {}),
         *entry.get("env_paths", {}),
     }
     (destination / "command.json").write_text(
