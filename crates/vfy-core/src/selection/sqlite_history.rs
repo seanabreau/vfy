@@ -547,9 +547,9 @@ impl PreviousTest {
                 .update
                 .execute(params![self.id, duration, negative_zero(duration)])?;
         }
-        // Newly inserted tests have no earlier rows; before position 20 the
-        // bounded-history DELETE cannot match anything.
-        if !self.created_in_run || self.last_position >= MAX_OBSERVATIONS {
+        // The schema permits only nonnegative positions, so a negative
+        // pruning cutoff cannot match rows from any run.
+        if self.last_position >= MAX_OBSERVATIONS {
             statements
                 .prune
                 .execute(params![self.id, self.last_position - MAX_OBSERVATIONS])?;
