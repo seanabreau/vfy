@@ -4,8 +4,8 @@ use super::arena;
 use crate::hooks::NativeHookRegistry;
 use crate::independent::parameters::{ParameterGeneration, expand_fixture_rows, parameter_rows};
 use crate::independent::{
-    Collector, TestBinding, arguments_with_keys, asyncio, callspec, function_marks, lifecycle,
-    metadata, parameters,
+    ArgumentBinding, Collector, TestBinding, arguments_with_keys, asyncio, callspec,
+    function_marks, lifecycle, metadata, parameters,
 };
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
@@ -180,9 +180,21 @@ impl<'py> Collector<'py> {
         if callable.hasattr("__test__")? && !callable.getattr("__test__")?.is_truthy()? {
             return Ok(Vec::new());
         }
+        let binding = self.test_argument_binding(class, name)?;
+        let static_function;
+        let callable = if class.is_some() && matches!(binding, ArgumentBinding::Function) {
+            static_function = callable.getattr(pyo3::intern!(self.py, "__func__"))?;
+            if let Some(eligibility) = static_function.getattr_opt("__test__")?
+                && !eligibility.is_truthy()?
+            {
+                return Ok(Vec::new());
+            }
+            &static_function
+        } else {
+            callable
+        };
         self.validate_test_callable(callable, file, name)?;
         let marks = self.test_marks(callable, class)?;
-        let binding = self.test_argument_binding(class, name)?;
         let (arguments, argument_keys) = arguments_with_keys(callable, binding)?;
         let eager = self.eager_fixtures(chains, &marks)?;
 
