@@ -168,3 +168,28 @@ def test_subprocess_does_not_succeed_without_installed_pytest(tmp_path: Path) ->
         env={"PYTHONPATH": isolated_vfy_path()},
     )
     result.expect(0)
+
+
+def test_pytester_syspathinsert_restores_paths_after_the_test(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_pytester_path.py",
+        """import sys
+from pathlib import Path
+
+initial_path = sys.path[:]
+
+def test_path(pytester, testdir):
+    pytester.syspathinsert()
+    assert Path(sys.path[0]) == pytester.path
+    child = pytester.mkdir("nested")
+    testdir.syspathinsert(child)
+    assert Path(sys.path[0]) == child
+
+def test_restored_path():
+    assert sys.path == initial_path
+""",
+    )
+    env = {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+    for engine in ("stock", "native"):
+        project.run_engine(engine, "-q", "-p", "pytester", env=env).expect(0)

@@ -243,6 +243,9 @@ class Pytester:
         path.mkdir()
         return path
 
+    def syspathinsert(self, path: str | os.PathLike[str] | None = None) -> None:
+        self._monkeypatch.syspath_prepend(str(self.path if path is None else path))
+
     def runpytest(self, *args: str | os.PathLike[str], timeout: float | None = None) -> RunResult:
         if self._method != "subprocess":
             raise NotImplementedError("independent pytester does not support inprocess runs")
@@ -360,6 +363,9 @@ class Testdir:
         stdin: bytes | IO[bytes] | IO[str] | int | None = CLOSE_STDIN,
     ) -> RunResult:
         return self._pytester.run(*cmdargs, timeout=timeout, stdin=stdin)
+
+    def syspathinsert(self, path: str | os.PathLike[str] | None = None) -> None:
+        self._pytester.syspathinsert(path)
 
     def runpytest(self, *args: str | os.PathLike[str], timeout: float | None = None) -> RunResult:
         return self._pytester.runpytest(*args, timeout=timeout)
