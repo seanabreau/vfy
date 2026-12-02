@@ -20,7 +20,6 @@ mod configure;
 mod diagnostics;
 mod directory;
 mod header;
-mod internalerror;
 pub(super) mod nodes;
 mod pythonpath;
 mod selection;

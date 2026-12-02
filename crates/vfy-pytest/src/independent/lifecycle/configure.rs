@@ -52,13 +52,6 @@ impl NativeConfigureCallback {
                 .call_method1("has_plugin", ("terminalreporter",))?
                 .is_truthy()?
             {
-                let internal_error = Py::new(
-                    py,
-                    super::internalerror::NativeInternalErrorHooks {
-                        reporter: pyo3::types::PyWeakrefReference::new(reporter.bind(py))?.unbind(),
-                    },
-                )?;
-                context.register(py, internal_error.into_any(), "vfy_builtin_internal_error")?;
                 let recorder = Py::new(
                     py,
                     crate::independent::capture::NativeWarningRecorder::new(std::rc::Rc::clone(
