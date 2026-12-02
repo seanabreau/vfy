@@ -1,6 +1,7 @@
 //! Native plugin activation over `CPython`'s standard distribution metadata protocol.
 use super::{Collector, metadata};
 use pyo3::prelude::*;
+use pyo3::types::PyString;
 
 mod arguments;
 use arguments::{
@@ -397,6 +398,30 @@ impl<'py> Collector<'py> {
 
     fn load_plugin(&mut self, requested: &str) -> PyResult<()> {
         self.load_plugin_from(requested, PluginSource::Explicit(PluginOrigin::Internal))
+    }
+
+    pub(super) fn load_invocation_plugins(
+        &mut self,
+        options: Option<&Bound<'py, PyDict>>,
+    ) -> PyResult<()> {
+        let Some(plugins) = options
+            .map(|options| options.get_item("_invocation_plugins"))
+            .transpose()?
+            .flatten()
+        else {
+            return Ok(());
+        };
+        let context = self.context.as_ref().expect("initialized plugin context");
+        let manager = context.config.bind(self.py).getattr("pluginmanager")?;
+        for plugin in plugins.try_iter()? {
+            let plugin = plugin?;
+            if let Ok(name) = plugin.cast::<PyString>() {
+                self.load_plugin(name.to_str()?)?;
+            } else {
+                manager.call_method1("register", (&plugin,))?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn load_declared_plugins(&mut self, module: &Bound<'py, PyAny>) -> PyResult<()> {

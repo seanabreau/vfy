@@ -101,11 +101,14 @@ def main(
     invocation: native._pytest.NativeIndependentInvocation | None = None,
     topology_output: str | None = None,
     startup: StartupOptions | None = None,
+    plugins: Sequence[object] = (),
 ) -> int:
     """Run tests without loading the installed pytest engine."""
     root = str(Path.cwd())
     raw_arguments = list(sys.argv[1:] if arguments is None else arguments)
     values: dict[str, object] = {"_arguments": raw_arguments}
+    if plugins:
+        values["_invocation_plugins"] = plugins
     owner = invocation or native._pytest.NativeIndependentInvocation()
     with ExitStack() as bootstrap:
         try:

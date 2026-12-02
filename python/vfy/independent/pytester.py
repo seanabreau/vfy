@@ -1,28 +1,30 @@
-"""Subprocess pytester fixtures for independently executed test projects."""
+"""Pytester fixtures for independently executed test projects."""
 
 from __future__ import annotations
 
 import fnmatch
+import importlib
 import os
 import re
 import subprocess
 import sys
 import textwrap
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, cast, override
 
 from .facade import ExitCode, fail, fixture
 from .legacy_path import LegacyPath
 
 if TYPE_CHECKING:
+    from types import ModuleType
     from typing import IO
 
     from vfy._pytest_native import NativeIndependentRequest
 
     from .helpers import MonkeyPatch, TempPathFactory
-    from .protocol import Parser
+    from .protocol import Config, Item, Parser, PluginManager
 
 
 def pytest_addoption(parser: Parser) -> None:
@@ -107,10 +109,7 @@ class LineMatcher:
 
 class RunResult:
     def __init__(self, ret: int, out: list[str], err: list[str], duration: float) -> None:
-        try:
-            self.ret = ExitCode(ret)
-        except ValueError:
-            self.ret = ret
+        self.ret = _exit_code(ret)
         self.outlines = out
         self.errlines = err
         self.stdout = LineMatcher(out)
@@ -151,6 +150,61 @@ class RunResult:
         }.items():
             if expected is not None:
                 assert actual.get(key, 0) == expected, (key, expected, actual)
+
+
+class RecordedHookCall:
+    def __init__(self, name: str, kwargs: dict[str, object]) -> None:
+        vars(self).update(kwargs)
+        self._name = name
+
+
+class HookRecorder:
+    def __init__(self, pluginmanager: PluginManager | None = None) -> None:
+        self.calls: list[RecordedHookCall] = []
+        self.ret: ExitCode | int | None = None
+        self._undo_wrapping = (
+            None
+            if pluginmanager is None
+            else pluginmanager.add_hookcall_monitoring(self._record, self._after)
+        )
+
+    def _record(self, name: str, _methods: object, kwargs: dict[str, object]) -> None:
+        self.calls.append(RecordedHookCall(name, kwargs))
+
+    @staticmethod
+    def _after(_outcome: object, _name: str, _methods: object, _kwargs: object) -> None:
+        pass
+
+    def finish_recording(self) -> None:
+        if self._undo_wrapping is not None:
+            self._undo_wrapping()
+            self._undo_wrapping = None
+
+    def getcalls(self, names: str | Iterable[str]) -> list[RecordedHookCall]:
+        expected = frozenset(names.split() if isinstance(names, str) else names)
+        return [call for call in self.calls if call._name in expected]
+
+    def getcall(self, name: str) -> RecordedHookCall:
+        calls = self.getcalls(name)
+        assert len(calls) == 1, (name, calls)
+        return calls[0]
+
+
+def _exit_code(status: int) -> ExitCode | int:
+    try:
+        return ExitCode(status)
+    except ValueError:
+        return status
+
+
+def _restore_modules(modules: dict[str, ModuleType]) -> None:
+    modules.update(
+        (name, module)
+        for name, module in sys.modules.items()
+        if name.startswith(("zope", "readline"))
+    )
+    sys.modules.clear()
+    sys.modules.update(modules)
 
 
 class Pytester:
@@ -196,14 +250,48 @@ class Pytester:
         monkeypatch.setenv("PY_COLORS", "0")
 
     def _finalize(self) -> None:
-        self._modules.update(
-            (name, module)
-            for name, module in sys.modules.items()
-            if name.startswith(("zope", "readline"))
-        )
-        sys.modules.clear()
-        sys.modules.update(self._modules)
+        _restore_modules(self._modules)
         sys.path[:], sys.meta_path[:] = self._paths
+
+    def inline_genitems(self, *args: str | os.PathLike[str]) -> tuple[list[Item], HookRecorder]:
+        recorder = self.inline_run("--collect-only", *args)
+        return [
+            cast("Item", vars(call)["item"]) for call in recorder.getcalls("pytest_itemcollected")
+        ], recorder
+
+    def inline_run(
+        self,
+        *args: str | os.PathLike[str],
+        plugins: Iterable[object] = (),
+        no_reraise_ctrlc: bool = False,
+    ) -> HookRecorder:
+        from .entry import main  # noqa: PLC0415 - an inline session starts on demand
+
+        importlib.invalidate_caches()
+        modules = dict(sys.modules)
+        path, meta_path = sys.path[:], sys.meta_path[:]
+        recorder = HookRecorder()
+
+        class RecorderPlugin:
+            @staticmethod
+            def pytest_configure(config: Config) -> None:
+                nonlocal recorder
+                recorder = HookRecorder(config.pluginmanager)
+
+        try:
+            status = main([os.fspath(arg) for arg in args], plugins=[*plugins, RecorderPlugin()])
+            recorder.ret = _exit_code(status)
+            if status == ExitCode.INTERRUPTED and not no_reraise_ctrlc:
+                calls = recorder.getcalls("pytest_keyboard_interrupt")
+                if calls and getattr(vars(calls[-1])["excinfo"], "type", None) is KeyboardInterrupt:
+                    raise KeyboardInterrupt
+            return recorder
+        finally:
+            try:
+                recorder.finish_recording()
+            finally:
+                _restore_modules(modules)
+                sys.path[:], sys.meta_path[:] = path, meta_path
 
     def makefile(self, ext: str, *args: str, **kwargs: str) -> Path:
         if ext and not ext.startswith("."):
@@ -366,6 +454,17 @@ class Testdir:
 
     def syspathinsert(self, path: str | os.PathLike[str] | None = None) -> None:
         self._pytester.syspathinsert(path)
+
+    def inline_genitems(self, *args: str | os.PathLike[str]) -> tuple[list[Item], HookRecorder]:
+        return self._pytester.inline_genitems(*args)
+
+    def inline_run(
+        self,
+        *args: str | os.PathLike[str],
+        plugins: Iterable[object] = (),
+        no_reraise_ctrlc: bool = False,
+    ) -> HookRecorder:
+        return self._pytester.inline_run(*args, plugins=plugins, no_reraise_ctrlc=no_reraise_ctrlc)
 
     def runpytest(self, *args: str | os.PathLike[str], timeout: float | None = None) -> RunResult:
         return self._pytester.runpytest(*args, timeout=timeout)

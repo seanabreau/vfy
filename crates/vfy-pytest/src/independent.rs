@@ -402,6 +402,7 @@ impl<'py> Collector<'py> {
         self.configure_plugins(plugins)?;
         self.autoload_plugins()?;
         self.load_environment_plugins()?;
+        self.load_invocation_plugins(options)?;
         self.load_replacements()?;
         self.load_controller_defaults()?;
         if let Some(context) = &self.context {

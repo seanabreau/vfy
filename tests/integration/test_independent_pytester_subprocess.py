@@ -193,3 +193,80 @@ def test_restored_path():
     env = {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
     for engine in ("stock", "native"):
         project.run_engine(engine, "-q", "-p", "pytester", env=env).expect(0)
+
+
+def test_pytester_inline_collection_returns_live_items_and_restores_outer_session(
+    tmp_path: Path,
+) -> None:
+    project = VfyProject(tmp_path)
+    project.write("pytest.ini", "[pytest]\n")
+    project.write(
+        "test_parent.py",
+        '''import json
+import sys
+from pathlib import Path
+
+import pytest
+
+root = Path.cwd()
+
+
+def test_inline(testdir, pytester, capfd):
+    outer_facade = sys.modules["pytest"]
+    original_path = sys.path[:]
+    original_meta_path = sys.meta_path[:]
+    inner = testdir.makepyfile(test_inner="""
+        def test_unselected():
+            raise AssertionError("collect only")
+        def test_selected():
+            raise AssertionError("collect only")
+    """)
+    items, recorder = testdir.inline_genitems(str(inner), "-k", "test_selected")
+    assert isinstance(recorder.ret, pytest.ExitCode)
+    assert recorder.ret == pytest.ExitCode.OK
+    assert all(isinstance(item, pytest.Item) for item in items)
+    assert [item.name for item in items] == ["test_unselected", "test_selected"]
+    calls = recorder.getcalls("pytest_itemcollected")
+    assert all(call.item is item for call, item in zip(calls, items, strict=True))
+    assert recorder.getcall("pytest_sessionfinish").exitstatus == pytest.ExitCode.OK
+    assert items[1].path == Path.cwd() / "test_inner.py"
+
+    class Plugin:
+        def pytest_addoption(self, parser):
+            parser.addoption("--inline-message")
+        def pytest_configure(self, config):
+            self.message = config.getoption("--inline-message")
+
+    plugin = Plugin()
+    repeated = pytester.inline_run(
+        "--collect-only", "--inline-message=recorded", str(inner), plugins=[plugin]
+    )
+    assert repeated.ret == pytest.ExitCode.OK
+    assert plugin.message == "recorded"
+    assert repeated.getcalls("pytest_itemcollected")[0].item is not items[0]
+    assert "test_inner" not in sys.modules
+    assert sys.modules["pytest"] is outer_facade
+    assert sys.path == original_path
+    assert sys.meta_path == original_meta_path
+    print("outer capture after inline run")
+    assert "outer capture after inline run" in capfd.readouterr().out
+    (root / "inline-observation.json").write_text(json.dumps({
+        "items": [item.nodeid for item in items],
+        "status": int(recorder.ret),
+    }))
+
+
+def test_outer_after_inline(tmp_path):
+    assert Path.cwd() == root
+    assert tmp_path.is_dir()
+''',
+    )
+    env = {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+    stock = project.run_engine("stock", "-q", "-p", "pytester", env=env)
+    stock.expect(0)
+    observation = tmp_path / "inline-observation.json"
+    expected = json.loads(observation.read_text())
+    observation.unlink()
+    candidate = project.run_engine("native", "-q", "-p", "pytester", env=env)
+    candidate.expect(0)
+    assert json.loads(observation.read_text()) == expected
