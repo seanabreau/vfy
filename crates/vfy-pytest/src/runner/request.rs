@@ -130,6 +130,7 @@ pub(crate) struct NativeRequest {
     pub(super) requesting_scope: FixtureScope,
     pub(super) fixture_name: Option<String>,
     pub(super) param: Option<Py<PyAny>>,
+    pub(super) param_index: Option<Py<PyAny>>,
     pub(super) fixture_stack: FixtureStack,
 }
 
@@ -163,12 +164,14 @@ impl NativeRequest {
     fn __traverse__(&self, visit: PyVisit<'_>) -> Result<(), PyTraverseError> {
         visit.call(&self.item)?;
         visit.call(&self.param)?;
+        visit.call(&self.param_index)?;
         Ok(())
     }
 
     fn __clear__(&mut self) {
         self.item = None;
         self.param = None;
+        self.param_index = None;
     }
 
     fn getfixturevalue(slf: PyRef<'_, Self>, py: Python<'_>, argname: &str) -> PyResult<Py<PyAny>> {
@@ -270,6 +273,14 @@ impl NativeRequest {
             .as_ref()
             .map(|value| value.clone_ref(py))
             .ok_or_else(|| PyAttributeError::new_err("param"))
+    }
+
+    #[getter]
+    fn param_index(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        self.param_index
+            .as_ref()
+            .map(|value| value.clone_ref(py))
+            .ok_or_else(|| PyAttributeError::new_err("param_index"))
     }
 
     #[getter]
@@ -429,6 +440,7 @@ impl NativeRequest {
             requesting_scope: FixtureScope::Function,
             fixture_name: None,
             param: None,
+            param_index: None,
             fixture_stack,
         }
     }

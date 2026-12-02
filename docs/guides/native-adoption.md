@@ -88,6 +88,8 @@ pytest. If a required plug-in is still omitted or needs pytest internals, use
 pytest with vfy coverage as shown below. [Troubleshooting](../help/troubleshooting.md#vfy-rejects-a-test-option-or-plug-in)
 covers inherited options and missing fixtures.
 
+<a id="keep-pytest-plug-ins"></a>
+
 If your suite depends on AnyIO or another unsupported runtime plug-in, keep
 pytest as the runner and use vfy for coverage:
 
@@ -123,8 +125,9 @@ loads its supported adapters. It also loads an installed plug-in when a static
 scan of its module finds only fixtures and hooks that native execution runs
 unchanged, such as pytest-datadir. The scan follows hook reexports within the
 same package. Unresolved imports, import cycles, and hook decorators or names
-that cannot be resolved statically leave a plug-in omitted. Explicitly loading
-an unsupported runtime plug-in is rejected.
+that cannot be resolved statically leave a plug-in omitted. An explicit
+unsupported request is reported by name before collection. To keep that
+plug-in, run the suite with [pytest and vfy coverage](#keep-pytest-plug-ins).
 
 Neither engine falls back to pytest. An explicit `-p pytest_cov`, including one
 in configured `addopts`, is replaced by vfy's coverage adapter, and pytest's
@@ -157,6 +160,13 @@ The `mocker`, `class_mocker`, `module_mocker`, `package_mocker`, and
 `session_mocker` fixtures keep their scopes and undo patches at teardown,
 including failures and early stops. Patching, spying, stubbing, and assertion
 messages come from pytest-mock; each native worker has its own scoped fixtures.
+
+### Use pytest-env
+
+An installed pytest-env 1.8.8 autoloads in `--engine=pytest-native` and applies
+its environment settings before conftests load. Use `-p no:env` or disable
+plugin autoload to opt out. The reviewed plugin must come from the active
+installation; other versions and project-local copies are not supported.
 
 ### Use pytest-randomly
 
