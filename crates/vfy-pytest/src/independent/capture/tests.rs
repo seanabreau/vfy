@@ -137,7 +137,7 @@ fn warning_filters_capture_original_objects_and_restore_python_state() {
         warnings.call_method1("warn", ("a.b",)).unwrap();
         let originals = PyList::empty(py);
         let records = Rc::new(RefCell::new(Vec::new()));
-        let recorder = NativeWarningRecorder::new(Rc::clone(&records));
+        let recorder = NativeWarningRecorder::new(Rc::clone(&records), None);
         scope
             .dispatch(py, "test.py::test_warning", |message, nodeid| {
                 originals.append(message)?;
@@ -267,7 +267,8 @@ fn warning_recording_formats_at_the_registered_hook_priority() {
     with_python(|py| {
         for tryfirst in [false, true] {
             let records = Rc::new(RefCell::new(Vec::new()));
-            let recorder = Py::new(py, NativeWarningRecorder::new(Rc::clone(&records))).unwrap();
+            let recorder =
+                Py::new(py, NativeWarningRecorder::new(Rc::clone(&records), None)).unwrap();
             let globals = PyDict::new(py);
             globals
                 .set_item("record", recorder.bind(py).getattr("record").unwrap())

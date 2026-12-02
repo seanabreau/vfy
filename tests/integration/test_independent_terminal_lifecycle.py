@@ -535,3 +535,128 @@ def test_warning_report(pytestconfig, monkeypatch):
         False,
         None,
     ]
+
+
+@pytest.mark.parametrize("scenario", ["plain", "clear", "edit", "disabled"])
+def test_serial_warning_rows_follow_the_live_reporter(tmp_path: Path, scenario: str) -> None:
+    observations = []
+    for engine in ("stock", "native"):
+        project = VfyProject(tmp_path / engine)
+        project.write("pytest.ini", "[pytest]\n")
+        project.write(
+            "test_pass.py",
+            "import warnings\ndef test_pass(): warnings.warn('controlled live warning')\n",
+        )
+        project.write(
+            "conftest.py",
+            """\
+import json
+import os
+from pathlib import Path
+
+import pytest
+from _pytest.terminal import WarningReport
+
+scenario = os.environ['WARNING_SCENARIO']
+events = []
+
+
+def pytest_sessionstart(session):
+    global reporter
+    reporter = session.config.pluginmanager.get_plugin('terminalreporter')
+
+
+def observe(label):
+    rows = reporter.stats.get('warnings', [])
+    events.append([label, len(rows)])
+    return rows
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_warning_recorded(warning_message):
+    if str(warning_message.message) == 'controlled live warning':
+        observe('first')
+
+
+@pytest.hookimpl(specname='pytest_warning_recorded', trylast=True)
+def pytest_warning_recorded_last(warning_message):
+    if str(warning_message.message) != 'controlled live warning':
+        return
+    rows = observe('last')
+    if rows:
+        row = rows[0]
+        assert isinstance(row, WarningReport)
+        events.append(['row', row.nodeid, row.fslocation[1], row.count_towards_summary])
+        assert reporter.getreports('warnings')[0] is row
+        if scenario == 'edit':
+            row.message = 'edited warning text'
+            row.nodeid = ''
+            row.fslocation = None
+            row.count_towards_summary = False
+
+
+def pytest_terminal_summary():
+    rows = observe('summary')
+    if scenario == 'clear':
+        rows.clear()
+    Path('warning-observations.json').write_text(json.dumps(events))
+""",
+        )
+        options = ("-q", "--disable-warnings") if scenario == "disabled" else ("-q",)
+        native_options = ("--workers=1", "--native-result-json=record.json")
+        result = project.run_engine(
+            engine, *options, independent=native_options, env={"WARNING_SCENARIO": scenario}
+        ).expect(0)
+        output = result.stdout
+        footer = re.sub(r" in \d+\.\d{2}s$", "", output.strip().splitlines()[-1])
+        receipt = json.loads((project.root / "warning-observations.json").read_text())
+        observations.append((receipt, footer))
+        assert ("warnings summary" in output) == (scenario != "disabled")
+        assert ("edited warning text" in output) == (scenario == "edit")
+        if scenario == "edit":
+            assert "\nedited warning text\n" in output
+            assert "controlled live warning" not in output
+        if engine == "native":
+            record = json.loads((project.root / "record.json").read_text())
+            assert len(record["warnings"]) == 1
+            assert "controlled live warning" in record["warnings"][0]["message"]
+    assert observations[0] == observations[1]
+    expected = "1 passed" if scenario in {"clear", "edit"} else "1 passed, 1 warning"
+    assert observations[0] == (
+        [["first", 0], ["last", 1], ["row", "test_pass.py::test_pass", 2, True], ["summary", 1]],
+        expected,
+    )
+
+
+def test_warning_publication_follows_builtin_terminal_registration(tmp_path: Path) -> None:
+    for engine in ("stock", "native"):
+        project = VfyProject(tmp_path / engine)
+        project.write("pytest.ini", "[pytest]\n")
+        project.write("test_pass.py", "def test_pass(): pass\n")
+        project.write(
+            "conftest.py",
+            """\
+from pathlib import Path
+from warnings import WarningMessage
+
+import pytest
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_sessionstart(session):
+    manager = session.config.pluginmanager
+    manager.unregister(name='terminalreporter')
+    replacement = object()
+    manager.register(replacement, 'terminalreporter')
+    try:
+        session.config.hook.pytest_warning_recorded.call_historic(kwargs={
+            'warning_message': WarningMessage(UserWarning('warning without terminal owner'),
+                                              UserWarning, 'test_pass.py', 1),
+            'when': 'config', 'nodeid': '', 'location': None,
+        })
+    finally:
+        manager.unregister(replacement)
+    Path('warning-dispatched.txt').write_text('done')
+""",
+        )
+        project.run_engine(engine, "-q", independent=("--workers=1",)).expect(0)
+        assert (project.root / "warning-dispatched.txt").read_text() == "done"

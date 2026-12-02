@@ -52,17 +52,21 @@ impl NativeConfigureCallback {
                 .call_method1("has_plugin", ("terminalreporter",))?
                 .is_truthy()?
             {
-                let recorder = Py::new(
-                    py,
-                    crate::independent::capture::NativeWarningRecorder::new(std::rc::Rc::clone(
-                        &context.warnings,
-                    )),
-                )?;
                 let history = context
                     .session
                     .bind(py)
                     .getattr("_vfy_report")?
                     .cast_into::<crate::independent::reporting::NativeSessionReports>()?;
+                let recorder = Py::new(
+                    py,
+                    crate::independent::capture::NativeWarningRecorder::new(
+                        std::rc::Rc::clone(&context.warnings),
+                        Some(crate::independent::capture::WarningReporter::new(
+                            &history,
+                            reporter.bind(py),
+                        )?),
+                    ),
+                )?;
                 history
                     .borrow_mut()
                     .summary

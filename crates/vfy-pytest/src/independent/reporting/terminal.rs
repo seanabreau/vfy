@@ -6,7 +6,8 @@ use crate::module_cache::Module;
 use pyo3::prelude::*;
 use pyo3::types::{PyCFunction, PyDict, PyList, PyString, PyTuple};
 use pyo3::{PyTraverseError, PyVisit};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use vfy_core::test_execution::WarningRecord;
 
 pub(in crate::independent) mod collection;
 pub(super) mod live;
@@ -42,10 +43,32 @@ pub(in crate::independent) fn write_report_lines(
 /// Terminal buckets retain report identities until a caller asks for the mapping.
 enum TerminalBuckets {
     Native {
-        buckets: Vec<(String, Vec<ReportId>)>,
+        buckets: Vec<(String, Vec<TerminalEntry>)>,
         revision: u64,
     },
     Public(Py<PyAny>),
+}
+
+#[derive(Clone)]
+enum TerminalEntry {
+    Report(ReportId),
+    Warning(Arc<Py<PyAny>>),
+}
+
+impl TerminalEntry {
+    fn report_id(&self) -> Option<ReportId> {
+        match self {
+            Self::Report(id) => Some(*id),
+            Self::Warning(_) => None,
+        }
+    }
+
+    fn materialize(&self, history: &Bound<'_, NativeSessionReports>) -> PyResult<Py<PyAny>> {
+        match self {
+            Self::Report(id) => Ok(NativeSessionReports::materialize(history, *id)?.into_any()),
+            Self::Warning(row) => Ok(row.clone_ref(history.py())),
+        }
+    }
 }
 
 /// The terminal index owns either native rows or the public mapping.
@@ -73,11 +96,7 @@ impl TerminalStatusIndex {
         }
     }
 
-    pub(super) fn append_report(
-        &mut self,
-        category: &str,
-        report: ReportId,
-    ) -> PyResult<Option<bool>> {
+    fn append_entry(&mut self, category: &str, entry: TerminalEntry) -> PyResult<Option<bool>> {
         let Some(TerminalBuckets::Native { buckets, revision }) = &mut self.buckets else {
             return Ok(None);
         };
@@ -86,10 +105,10 @@ impl TerminalStatusIndex {
         })?;
         let is_new =
             if let Some((_, reports)) = buckets.iter_mut().find(|(name, _)| name == category) {
-                reports.push(report);
+                reports.push(entry);
                 false
             } else {
-                buckets.push((category.to_owned(), vec![report]));
+                buckets.push((category.to_owned(), vec![entry]));
                 true
             };
         Ok(Some(is_new))
@@ -103,12 +122,23 @@ impl TerminalStatusIndex {
         buckets
             .into_iter()
             .flatten()
-            .flat_map(|(_, rows)| rows.iter().copied())
+            .flat_map(|(_, rows)| rows.iter().filter_map(TerminalEntry::report_id))
     }
 
     pub(super) fn traverse(&self, visit: &PyVisit<'_>) -> Result<(), PyTraverseError> {
-        if let Some(TerminalBuckets::Public(stats)) = &self.buckets {
-            visit.call(stats)?;
+        match &self.buckets {
+            Some(TerminalBuckets::Native { buckets, .. }) => {
+                if let Some((_, rows)) = buckets.iter().find(|(category, _)| category == "warnings")
+                {
+                    for row in rows {
+                        if let TerminalEntry::Warning(row) = row {
+                            visit.call(&**row)?;
+                        }
+                    }
+                }
+            }
+            Some(TerminalBuckets::Public(stats)) => visit.call(stats)?,
+            None => (),
         }
         Ok(())
     }
@@ -135,11 +165,61 @@ pub(super) fn append_handle(
     let appended = history
         .borrow_mut()
         .terminal
-        .append_report(category, report.id())?;
+        .append_entry(category, TerminalEntry::Report(report.id()))?;
     if appended.is_some() {
         NativeSessionReports::retain_row(history, report.id())?;
     }
     Ok(appended)
+}
+
+/// Publish a local warning while its builtin reporter owns the terminal registration.
+pub(in crate::independent) fn record_warning(
+    history: &Bound<'_, NativeSessionReports>,
+    reporter: &Bound<'_, PyAny>,
+    record: &WarningRecord,
+) -> PyResult<()> {
+    let py = history.py();
+    let registry = history
+        .borrow()
+        .registry
+        .as_ref()
+        .map(|registry| registry.clone_ref(py));
+    let registered =
+        registry.and_then(|registry| registry.borrow(py).get_plugin(py, "terminalreporter"));
+    if !registered.is_some_and(|registered| registered.bind(py).is(reporter)) {
+        return Ok(());
+    }
+    let row = py
+        .import("vfy.independent.terminal")?
+        .getattr("WarningReport")?
+        .call1((
+            &record.message,
+            &record.nodeid,
+            (&record.filename, record.lineno),
+        ))?
+        .unbind();
+    let callback = reporter.getattr("_add_stats")?;
+    let added = if resolve_native_add_stats(reporter, &callback)?.is_some()
+        && let Some(index) = native_stats_owner(reporter)?
+        && index.is(history)
+    {
+        index.borrow_mut().terminal.append_entry(
+            "warnings",
+            TerminalEntry::Warning(Arc::new(row.clone_ref(py))),
+        )?
+    } else {
+        None
+    };
+    match added {
+        Some(true) => {
+            reporter.call_method0("_set_main_color")?;
+        }
+        Some(false) => (),
+        None => {
+            callback.call1(("warnings", PyList::new(py, [row])?))?;
+        }
+    }
+    Ok(())
 }
 
 /// Build a private complete mapping before atomically making it the live owner.
@@ -163,7 +243,7 @@ pub(super) fn public_stats(history: &Bound<'_, NativeSessionReports>) -> PyResul
         };
         let ids = buckets
             .iter()
-            .flat_map(|(_, reports)| reports.iter().copied())
+            .flat_map(|(_, reports)| reports.iter().filter_map(TerminalEntry::report_id))
             .collect::<Vec<_>>();
         let _pins = NativeSessionReports::pin_rows(history, &ids);
         let candidate = PyDict::new(py);
@@ -173,7 +253,7 @@ pub(super) fn public_stats(history: &Bound<'_, NativeSessionReports>) -> PyResul
                 if let Some(selected) = history.borrow().terminal.public(py) {
                     return Ok(selected);
                 }
-                let object = match NativeSessionReports::materialize(history, report) {
+                let object = match report.materialize(history) {
                     Ok(object) => object,
                     Err(error) => {
                         if let Some(selected) = history.borrow().terminal.public(py) {
@@ -225,7 +305,10 @@ fn release_buckets(history: &Bound<'_, NativeSessionReports>, old: Option<Termin
         Some(TerminalBuckets::Native { buckets, .. }) => {
             NativeSessionReports::release_rows(
                 history,
-                buckets.into_iter().flat_map(|(_, reports)| reports),
+                buckets
+                    .iter()
+                    .flat_map(|(_, reports)| reports)
+                    .filter_map(TerminalEntry::report_id),
             );
         }
         Some(TerminalBuckets::Public(stats)) => drop(stats),
@@ -336,10 +419,14 @@ pub(super) fn native_category_reports<'py>(
             _ => return Ok(None),
         }
     };
-    let _pins = NativeSessionReports::pin_rows(&index, &rows);
+    let ids = rows
+        .iter()
+        .filter_map(TerminalEntry::report_id)
+        .collect::<Vec<_>>();
+    let _pins = NativeSessionReports::pin_rows(&index, &ids);
     let reports = PyList::empty(reporter.py());
     for row in rows {
-        let object = match NativeSessionReports::materialize(&index, row) {
+        let object = match row.materialize(&index) {
             Ok(object) => object,
             Err(error) => {
                 if index.borrow().terminal.public(reporter.py()).is_some() {
@@ -712,13 +799,13 @@ impl ReportSource {
 pub(crate) fn report_sources(
     history: &Bound<'_, NativeSessionReports>,
 ) -> PyResult<Vec<ReportSource>> {
-    let (ids, public) = {
+    let (entries, public) = {
         let owner = history.borrow();
         match &owner.terminal.buckets {
             Some(TerminalBuckets::Native { buckets, .. }) => (
                 buckets
                     .iter()
-                    .flat_map(|(_, rows)| rows.iter().copied())
+                    .flat_map(|(_, rows)| rows.iter().cloned())
                     .collect::<Vec<_>>(),
                 None,
             ),
@@ -738,9 +825,17 @@ pub(crate) fn report_sources(
             .map(ReportSource::Python)
             .collect());
     }
-    Ok(NativeSessionReports::pin_rows(history, &ids)
+    let ids = entries
+        .iter()
+        .filter_map(TerminalEntry::report_id)
+        .collect::<Vec<_>>();
+    let mut reports = NativeSessionReports::pin_rows(history, &ids).into_iter();
+    Ok(entries
         .into_iter()
-        .map(ReportSource::Native)
+        .filter_map(|entry| match entry {
+            TerminalEntry::Report(_) => reports.next().map(ReportSource::Native),
+            TerminalEntry::Warning(row) => Some(ReportSource::Python(row.clone_ref(history.py()))),
+        })
         .collect())
 }
 

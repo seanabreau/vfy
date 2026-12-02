@@ -13,7 +13,7 @@ mod subtest;
 pub(super) use hooks::NativeLoggingHooks;
 pub(super) use subtest::SubtestLogs;
 pub(super) mod warnings;
-pub(super) use warnings::NativeWarningRecorder;
+pub(super) use warnings::{NativeWarningRecorder, WarningReporter};
 
 fn phase_index(phase: ExecutionPhase) -> usize {
     match phase {

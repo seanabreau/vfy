@@ -10,6 +10,8 @@ use pyo3::{PyTraverseError, PyVisit};
 use std::collections::BTreeMap;
 use vfy_core::test_execution::WarningRecord;
 
+mod live_warnings;
+
 #[derive(Clone, Copy)]
 pub(in crate::independent) enum SummaryOrigin {
     Serial,
@@ -307,11 +309,20 @@ fn warning_summary(reporter: &Bound<'_, PyAny>) -> PyResult<()> {
     {
         return Ok(());
     }
+    let history = history(reporter)?;
+    if matches!(
+        history.borrow().summary.binding,
+        Binding::Active {
+            origin: SummaryOrigin::Serial,
+            ..
+        }
+    ) {
+        return live_warnings::show(reporter, &history);
+    }
     let records = warnings(reporter)?;
     if records.is_empty() {
         return Ok(());
     }
-    let history = history(reporter)?;
     let (start, final_pass) = {
         let mut owner = history.borrow_mut();
         let previous = owner.summary.warning_cursor.replace(records.len());
@@ -333,6 +344,21 @@ fn warning_summary(reporter: &Bound<'_, PyAny>) -> PyResult<()> {
         }
         groups[index].1.push(record);
     }
+    let writer = warning_header(reporter, final_pass)?;
+    for (message, records) in groups {
+        write_warning_group(
+            &writer,
+            PyString::new(reporter.py(), message).as_any(),
+            &warning_locations(reporter, &records)?,
+        )?;
+    }
+    warning_footer(&writer)
+}
+
+fn warning_header<'py>(
+    reporter: &Bound<'py, PyAny>,
+    final_pass: bool,
+) -> PyResult<Bound<'py, PyAny>> {
     let title = if final_pass {
         "warnings summary (final)"
     } else {
@@ -342,10 +368,19 @@ fn warning_summary(reporter: &Bound<'_, PyAny>) -> PyResult<()> {
     markup.set_item("yellow", true)?;
     markup.set_item("bold", false)?;
     reporter.call_method("write_sep", ("=", title), Some(&markup))?;
-    let writer = reporter.getattr("_tw")?;
-    for (message, records) in groups {
-        writer.call_method1("line", (warning_locations(reporter, &records)?,))?;
-        let lines = PyString::new(reporter.py(), message)
+    reporter.getattr("_tw")
+}
+
+fn write_warning_group(
+    writer: &Bound<'_, PyAny>,
+    message: &Bound<'_, PyAny>,
+    locations: &str,
+) -> PyResult<()> {
+    let text = if locations.is_empty() {
+        message.call_method0("rstrip")?
+    } else {
+        writer.call_method1("line", (locations,))?;
+        let lines = message
             .call_method0("splitlines")?
             .extract::<Vec<String>>()?;
         let indented = lines
@@ -353,10 +388,14 @@ fn warning_summary(reporter: &Bound<'_, PyAny>) -> PyResult<()> {
             .map(|line| format!("  {line}"))
             .collect::<Vec<_>>()
             .join("\n");
-        let indented = PyString::new(reporter.py(), &indented).call_method0("rstrip")?;
-        writer.call_method1("line", (indented,))?;
-        writer.call_method0("line")?;
-    }
+        PyString::new(writer.py(), &indented).call_method0("rstrip")?
+    };
+    writer.call_method1("line", (text,))?;
+    writer.call_method0("line")?;
+    Ok(())
+}
+
+fn warning_footer(writer: &Bound<'_, PyAny>) -> PyResult<()> {
     writer.call_method1(
         "line",
         ("-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html",),
@@ -379,8 +418,12 @@ fn warning_locations(reporter: &Bound<'_, PyAny>, records: &[&WarningRecord]) ->
             locations.push(record.nodeid.clone());
         }
     }
+    Ok(collapsed_warning_locations(locations))
+}
+
+fn collapsed_warning_locations(locations: Vec<String>) -> String {
     if locations.len() < 10 {
-        return Ok(locations.join("\n"));
+        return locations.join("\n");
     }
     let mut filenames: Vec<(String, usize)> = Vec::new();
     for location in locations {
@@ -391,7 +434,7 @@ fn warning_locations(reporter: &Bound<'_, PyAny>, records: &[&WarningRecord]) ->
             filenames.push((path.to_owned(), 1));
         }
     }
-    Ok(filenames
+    filenames
         .into_iter()
         .map(|(name, count)| {
             format!(
@@ -400,12 +443,14 @@ fn warning_locations(reporter: &Bound<'_, PyAny>, records: &[&WarningRecord]) ->
             )
         })
         .collect::<Vec<_>>()
-        .join("\n"))
+        .join("\n")
 }
 
 pub(in crate::independent) fn totals(reporter: &Bound<'_, PyAny>) -> PyResult<()> {
-    let Some(result) = result(reporter)? else {
-        return Ok(());
+    let history = history(reporter)?;
+    let (result, origin) = match &history.borrow().summary.binding {
+        Binding::Active { result, origin } => (result.clone_ref(reporter.py()), *origin),
+        Binding::Unbound | Binding::Closed => return Ok(()),
     };
     if reporter
         .getattr("config")?
@@ -420,7 +465,12 @@ pub(in crate::independent) fn totals(reporter: &Bound<'_, PyAny>) -> PyResult<()
         )?;
         return Ok(());
     }
-    let warning_count = warnings(reporter)?.len();
+    let warning_count = match origin {
+        SummaryOrigin::Serial => reporter
+            .call_method1("_get_reports_to_display", ("warnings",))?
+            .len()?,
+        SummaryOrigin::WorkerMerge { .. } => warnings(reporter)?.len(),
+    };
     let options = PyDict::new(reporter.py());
     options.set_item("warning_count", warning_count)?;
     let summary = {

@@ -1,18 +1,41 @@
 //! Format warnings only when the builtin terminal warning hook runs.
 
+use crate::independent::reporting::{NativeSessionReports, terminal};
 use pyo3::prelude::*;
+use pyo3::types::{PyWeakrefMethods, PyWeakrefReference};
 use std::cell::RefCell;
 use std::rc::Rc;
 use vfy_core::test_execution::WarningRecord;
 
+pub(in crate::independent) struct WarningReporter {
+    history: Py<PyWeakrefReference>,
+    reporter: Py<PyWeakrefReference>,
+}
+
+impl WarningReporter {
+    pub(in crate::independent) fn new(
+        history: &Bound<'_, NativeSessionReports>,
+        reporter: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            history: PyWeakrefReference::new(history)?.unbind(),
+            reporter: PyWeakrefReference::new(reporter)?.unbind(),
+        })
+    }
+}
+
 #[pyclass(frozen, unsendable)]
 pub(in crate::independent) struct NativeWarningRecorder {
     records: Rc<RefCell<Vec<WarningRecord>>>,
+    terminal: Option<WarningReporter>,
 }
 
 impl NativeWarningRecorder {
-    pub(in crate::independent) fn new(records: Rc<RefCell<Vec<WarningRecord>>>) -> Self {
-        Self { records }
+    pub(in crate::independent) fn new(
+        records: Rc<RefCell<Vec<WarningRecord>>>,
+        terminal: Option<WarningReporter>,
+    ) -> Self {
+        Self { records, terminal }
     }
 
     pub(in crate::independent) fn record_count(&self) -> usize {
@@ -34,7 +57,19 @@ impl NativeWarningRecorder {
     ) -> PyResult<()> {
         // Formatting can invoke user-defined warning/stream methods and hooks.
         let record = super::warning_record(py, warning_message, nodeid)?;
-        self.records.borrow_mut().push(record);
+        if let Some(terminal) = &self.terminal
+            && let Some(history) = terminal.history.bind(py).upgrade()
+            && let Some(reporter) = terminal.reporter.bind(py).upgrade()
+        {
+            self.records.borrow_mut().push(record.clone());
+            terminal::record_warning(
+                &history.cast_into::<NativeSessionReports>()?,
+                &reporter,
+                &record,
+            )?;
+        } else {
+            self.records.borrow_mut().push(record);
+        }
         Ok(())
     }
 }
