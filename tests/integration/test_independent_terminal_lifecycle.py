@@ -475,3 +475,63 @@ def pytest_unconfigure():
         assert call["report_summary"]["message"] == "late result payload", diagnostic
     assert "JSON_IN_SUMMARY:False" in candidate.stdout, diagnostic
     assert "JSON_IN_UNCONFIGURE:False" in candidate.stdout, diagnostic
+
+
+def test_warning_report_api_matches_stock(tmp_path: Path) -> None:
+    observations = []
+    for engine in ("stock", "native"):
+        project = VfyProject(tmp_path / engine)
+        project.write("pytest.ini", "[pytest]\n")
+        project.write(
+            "test_warning_report.py",
+            """\
+import json
+from dataclasses import asdict
+from pathlib import Path
+from types import SimpleNamespace
+
+from _pytest.terminal import WarningReport
+
+
+def test_warning_report(pytestconfig, monkeypatch):
+    row = WarningReport('example')
+    fields = asdict(row)
+    empty_location = row.get_location(pytestconfig)
+    counted_initially = row.count_towards_summary
+    row.fslocation = (str(Path('elsewhere.py').absolute()), 11)
+    absolute = row.get_location(pytestconfig)
+    nested = Path('nested')
+    nested.mkdir()
+    output = Path('warning-report.json').absolute()
+    monkeypatch.chdir(nested)
+    row.fslocation = ('item.py', 7)
+    relative = row.get_location(pytestconfig)
+    row.nodeid = 'test_warning_report.py::test_warning_report'
+    preferred = row.get_location(pytestconfig)
+    assert preferred == row.get_location(None)
+    row.message = 'changed'
+    row.nodeid = ''
+    row.count_towards_summary = False
+    duck_config = SimpleNamespace(invocation_params=SimpleNamespace(dir=Path.cwd()))
+    duck = row.get_location(duck_config)
+    row.fslocation = None
+    output.write_text(json.dumps([fields, empty_location, counted_initially, absolute, relative,
+                                  preferred, duck, row.message, row.count_towards_summary,
+                                  row.get_location(pytestconfig)]))
+""",
+        )
+        project.run_engine(engine, "-q", independent=("--workers=1",)).expect(0)
+        observations.append(json.loads((project.root / "warning-report.json").read_text()))
+    assert observations[0] == observations[1]
+    assert observations[0] == [
+        {"message": "example", "nodeid": None, "fslocation": None},
+        None,
+        True,
+        "elsewhere.py:11",
+        f"{Path('nested') / 'item.py'}:7",
+        "test_warning_report.py::test_warning_report",
+        "item.py:7",
+        "changed",
+        False,
+        None,
+    ]

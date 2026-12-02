@@ -8,6 +8,7 @@ import shutil
 import sys
 import time
 from collections.abc import Callable, Generator, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, TextIO, cast
 
@@ -41,6 +42,37 @@ KNOWN_TYPES = (
     "subtests failed",
     "subtests skipped",
 )
+
+
+@dataclass
+class WarningReport:
+    """A terminal warning with its formatted message and source location."""
+
+    message: str
+    nodeid: str | None = None
+    fslocation: tuple[str, int] | None = None
+
+    count_towards_summary: ClassVar[bool] = True
+
+    def get_location(self, config: Config) -> str | None:
+        """Use the test node ID or a filename relative to the invocation directory."""
+        if self.nodeid:
+            return self.nodeid
+        if not self.fslocation:
+            return None
+        filename, lineno = self.fslocation
+        directory = config.invocation_params.dir
+        destination = Path(os.path.abspath(filename))
+        assert isinstance(directory, Path)
+        if directory == destination:
+            return f"{os.curdir}:{lineno}"
+        try:
+            common = Path(os.path.commonpath((directory, destination)))
+        except ValueError:
+            return f"{destination}:{lineno}"
+        parents = [os.pardir] * len(directory.relative_to(common).parts)
+        relative = os.path.join(*parents, *destination.relative_to(common).parts)
+        return f"{relative}:{lineno}"
 
 
 class TerminalWriter:

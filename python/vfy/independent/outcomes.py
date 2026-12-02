@@ -83,7 +83,7 @@ def _exports() -> dict[str, dict[str, object]]:
         Node,
         Parser,
     )
-    from .terminal import TerminalReporter  # noqa: PLC0415 - avoids a facade cycle
+    from .terminal import TerminalReporter, WarningReport  # noqa: PLC0415 - avoids a facade cycle
 
     return {
         "_pytest": {"__version__": "9.1.1"},
@@ -145,7 +145,10 @@ def _exports() -> dict[str, dict[str, object]]:
         },
         "_pytest.python": {"CallSpec2": CallSpec2},
         "_pytest.doctest": {},
-        "_pytest.terminal": {"TerminalReporter": TerminalReporter},
+        "_pytest.terminal": {
+            "TerminalReporter": TerminalReporter,
+            "WarningReport": WarningReport,
+        },
         "_pytest.scope": {"Scope": Scope},
         "_pytest.cacheprovider": {"Cache": Cache},
         "_pytest.logging": {
