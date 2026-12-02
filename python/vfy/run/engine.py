@@ -302,14 +302,20 @@ def _xdist_requested(configuration: _PytestConfiguration) -> bool:
 def _native_xdist_plugin_args(
     configuration: _PytestConfiguration, plugin_names: Sequence[str]
 ) -> tuple[str, ...]:
-    if not _xdist_requested(configuration):
-        return ()
-    requested_plugins = {*configuration.plugins, *plugin_names}
-    if XDIST_PLUGIN_NAMES.intersection(requested_plugins) or {
-        f"no:{name}" for name in XDIST_PLUGIN_NAMES
-    }.intersection(requested_plugins):
+    if not _xdist_requested(configuration) or _xdist_plugin_specified(configuration, plugin_names):
         return ()
     return ("-p", "xdist.plugin")
+
+
+def _xdist_plugin_specified(
+    configuration: _PytestConfiguration, plugin_names: Sequence[str]
+) -> bool:
+    """Detect an explicit xdist load or block that pytest must honor."""
+    requested = {*configuration.plugins, *plugin_names}
+    return bool(
+        XDIST_PLUGIN_NAMES.intersection(requested)
+        or {f"no:{name}" for name in XDIST_PLUGIN_NAMES}.intersection(requested)
+    )
 
 
 def _native_mock_plugin_args(
