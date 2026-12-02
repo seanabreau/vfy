@@ -235,6 +235,112 @@ def test_warning_suppression_and_unicode_line_boundaries_preserve_records(
             assert line in candidate.stdout, diagnostic
 
 
+@pytest.mark.parametrize("workers", [1, 2])
+@pytest.mark.parametrize(
+    "options", [("--color=yes",), ("--color=no",), ("--color=yes", "--disable-warnings")]
+)
+def test_warning_headings_use_pytest_markup(
+    tmp_path: Path, workers: int, options: tuple[str, ...]
+) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "conftest.py",
+        "import warnings\n"
+        "def pytest_terminal_summary():\n"
+        "    warnings.warn('terminal warning witness')\n",
+    )
+    project.write(
+        "test_warning.py",
+        "import pytest, warnings\n"
+        "@pytest.mark.parametrize('case', [1, 2])\n"
+        "def test_warning(case):\n"
+        "    warnings.warn('test warning witness')\n",
+    )
+    env = {**_ENV, "NO_COLOR": None, "COLUMNS": "80"}
+    xdist = ("-n", "2", "--dist=load") if workers == 2 else ()
+    stock = project.run_pytest("-q", *options, *xdist, load_xdist=workers == 2, env=env).expect(0)
+    native = project.run_vfy(
+        "test", "--engine=native", "--no-cov", f"--workers={workers}", "-q", *options, env=env
+    ).expect(0)
+
+    def headings(output: str) -> list[str]:
+        return [
+            line for line in output.splitlines() if "warnings summary" in line and "===" in line
+        ]
+
+    expected = headings(stock.stdout)
+    if "--disable-warnings" in options:
+        assert expected == []
+    else:
+        assert len(expected) == 2
+        assert "(final)" in expected[1]
+        assert all(("\x1b[33m" in line) == ("--color=yes" in options) for line in expected)
+    assert headings(native.stdout) == expected
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+@pytest.mark.parametrize("disabled", [False, True])
+def test_warning_uses_original_location_and_invocation_directory(
+    tmp_path: Path, workers: int, disabled: bool
+) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "conftest.py",
+        """import pytest
+
+class RelocatingMessage:
+    def __init__(self, warning):
+        self.warning = warning
+
+    def __str__(self):
+        self.warning.filename = 'rewritten_warning.py'
+        self.warning.lineno = 41
+        return 'location witness'
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_warning_recorded(warning_message, when):
+    if when == 'collect' and warning_message.filename.endswith('test_warning.py'):
+        warning_message.message = RelocatingMessage(warning_message)
+
+def pytest_sessionfinish(session):
+    reporter = session.config.pluginmanager.getplugin('terminalreporter')
+    reporter.startpath = session.config.rootpath / 'other'
+""",
+    )
+    project.write(
+        "test_warning.py",
+        "import pytest, warnings\n"
+        "warnings.warn('location witness')\n"
+        "@pytest.mark.parametrize('case', [1, 2])\n"
+        "def test_warning(case): pass\n",
+    )
+    options = ("--disable-warnings",) if disabled else ()
+    stock = project.run_pytest("-q", *options, load_xdist=False, env=_ENV).expect(0)
+    native = project.run_vfy(
+        "test",
+        "--engine=native",
+        "--no-cov",
+        f"--workers={workers}",
+        "--native-result-json=native.json",
+        "-q",
+        *options,
+        env=_ENV,
+    ).expect(0)
+    message = "rewritten_warning.py:41: UserWarning: location witness"
+    for result in (stock, native):
+        assert "1 warning" in result.stdout
+        if disabled:
+            assert "warnings summary" not in result.stdout
+        else:
+            assert f"\ntest_warning.py:2\n  {message}" in result.stdout
+    data = json.loads((project.root / "native.json").read_text())
+    warnings = [row for row in data["warnings"] if "location witness" in row["message"]]
+    assert len(warnings) == 1
+    assert Path(warnings[0]["filename"]) == project.root / "test_warning.py"
+    assert warnings[0]["lineno"] == 2
+    assert warnings[0]["message"].startswith(message)
+
+
 def test_early_configuration_failure_matches_pytest_and_allows_a_fresh_run(
     tmp_path: Path,
 ) -> None:

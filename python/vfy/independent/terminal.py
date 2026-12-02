@@ -15,6 +15,7 @@ from vfy.native import _pytest
 
 from . import terminal_resources
 from .facade import hookimpl
+from .protocol import Item
 
 if TYPE_CHECKING:
     from vfy._pytest_native import (
@@ -131,6 +132,7 @@ class TerminalReporter:
         self._status_index = status_index
         self.reportchars = status_index.terminal_reportchars(config)
         self._collection_finish = collection_finish
+        self._numcollected = 0
         self._session: Session | None = None
         self._session_start = time.perf_counter()
         self._progress_nodeids_reported: set[str] = set()
@@ -157,7 +159,13 @@ class TerminalReporter:
     def short_test_summary(self) -> None:
         self._status_index.terminal_short_summary(self)
 
+    def pytest_internalerror(self, excrepr: ExceptionRepr) -> bool:
+        for line in str(excrepr).split("\n"):
+            self.write_line("INTERNALERROR> " + line)
+        return True
+
     def hasopt(self, char: str) -> bool:
+        char = {"xfailed": "x", "skipped": "s"}.get(char, char)
         return char in self.reportchars
 
     def pytest_collectreport(self, report: NativeIndependentCollectReport) -> None:
@@ -165,6 +173,8 @@ class TerminalReporter:
             self._add_stats("error", [report])
         elif report.skipped:
             self._add_stats("skipped", [report])
+        items = self._status_index.terminal_collected_items(report.result, Item)
+        self._numcollected += len(items)
 
     def pytest_deselected(self, items: Sequence[Any]) -> None:
         self._add_stats("deselected", items)
@@ -281,21 +291,16 @@ class TerminalReporter:
     def collect_only_summary(self, selected: int, deselected: int) -> None:
         """Write pytest's ``--collect-only`` counts through ``summary_stats``."""
         errors = self._status_index.terminal_bucket_count(self, "error")
-        collected = selected + deselected
-        if collected == 0:
-            text, color = "no tests collected", "yellow"
-        elif deselected == 0:
-            text, color = f"{collected} test{'' if collected == 1 else 's'} collected", "green"
-        elif collected == deselected:
-            text, color = f"no tests collected ({deselected} deselected)", "yellow"
-        else:
-            text = f"{selected}/{collected} tests collected ({deselected} deselected)"
-            color = "green"
-        parts = [(text, color, False)]
-        if errors:
-            color = "red"
-            parts.append((f"{errors} error{'' if errors == 1 else 's'}", color, False))
+        parts, color = self._status_index.terminal_collect_only_parts(
+            selected + deselected, deselected, errors
+        )
         self.summary_stats(parts, color)
+
+    def _build_collect_only_summary_stats_line(
+        self,
+    ) -> tuple[list[tuple[str, dict[str, bool]]], str]:
+        parts, main_color = self._status_index.terminal_live_collect_only_parts(self)
+        return [(text, {color: True}) for text, color, _ in parts], main_color
 
     def summary_stats(self, parts: Sequence[tuple[str, str, bool]], main_color: str) -> None:
         """Write pytest's final counts with the session duration."""
