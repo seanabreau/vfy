@@ -14,7 +14,6 @@ use super::state::{ExecutionState, TestExecution};
 use super::{
     collected_item, collection_node, lookup_stack, provider_scopes, validate_fixture_scope,
 };
-use crate::module_cache::Module;
 use pyo3::exceptions::{PyAssertionError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyWeakrefMethods, PyWeakrefReference};
@@ -212,17 +211,6 @@ impl Executor {
         let suite = self.suite()?;
         let binding = &suite.tests[context.test_index];
         let item = collected_item(&suite, context.test_index);
-        let module_name = binding
-            .class
-            .as_ref()
-            .unwrap_or(&binding.callable)
-            .bind(py)
-            .getattr("__module__")?;
-        let module = Module::Sys
-            .get(py)?
-            .getattr("modules")?
-            .get_item(module_name)?
-            .unbind();
         let node = self.request_node(py, context)?;
         let parameter = context.parameter.as_deref();
         let default_index = 0usize.into_pyobject(py)?.into_any().unbind();
@@ -261,7 +249,6 @@ impl Executor {
                     item: item.clone_ref(py),
                     stack,
                     providers,
-                    module,
                     param: parameter.map(|parameter| parameter.value.clone_ref(py)),
                     param_index,
                     finalizers,
