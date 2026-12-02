@@ -55,13 +55,7 @@ fn supported(value: &Bound<'_, PyAny>, depth: usize, remaining: &mut usize) -> P
         }
         return Ok(true);
     }
-    let printer = value
-        .py()
-        .import("vfy.independent.pprint")?
-        .getattr("PrettyPrinter")?;
-    printer
-        .getattr("_dispatch")?
-        .contains(value.get_type().getattr("__repr__")?)
+    Ok(false)
 }
 
 fn repr(callback: &Bound<'_, PyAny>, value: &Bound<'_, PyAny>) -> PyResult<String> {
@@ -152,7 +146,7 @@ fn sequence_comparison(
     for index in 0..common {
         let left_value = left.get_item(index)?;
         let right_value = right.get_item(index)?;
-        if left_value.ne(&right_value)? {
+        if !left_value.eq(&right_value)? {
             difference = Some(IndexDifference {
                 index,
                 left: repr(callback, &left_value)?,
