@@ -128,7 +128,8 @@ def test_blocking_compatible_plugin_matches_stock(tmp_path: Path, blocked: str) 
     assert outcomes[0] == outcomes[1]
 
 
-def test_explicit_compatible_plugin_load_is_accepted(tmp_path: Path) -> None:
+@pytest.mark.parametrize("disable_autoload", ["environment", "option"])
+def test_explicit_compatible_plugin_load_is_accepted(tmp_path: Path, disable_autoload: str) -> None:
     project = _datadir_project(tmp_path)
     completed = project.run_vfy(
         "test",
@@ -138,7 +139,8 @@ def test_explicit_compatible_plugin_load_is_accepted(tmp_path: Path) -> None:
         "-p",
         "pytest_datadir.plugin",
         "-q",
-        env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
+        *(["--disable-plugin-autoload"] if disable_autoload == "option" else []),
+        env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1" if disable_autoload == "environment" else None},
     )
     completed.expect(0)
     assert "2 passed" in completed.stdout

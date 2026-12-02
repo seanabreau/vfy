@@ -343,7 +343,10 @@ fn warning_summary(reporter: &Bound<'_, PyAny>) -> PyResult<()> {
     } else {
         "warnings summary"
     };
-    reporter.call_method1("write_sep", ("=", title))?;
+    let markup = PyDict::new(reporter.py());
+    markup.set_item("yellow", true)?;
+    markup.set_item("bold", false)?;
+    reporter.call_method("write_sep", ("=", title), Some(&markup))?;
     let writer = reporter.getattr("_tw")?;
     for (message, records) in groups {
         writer.call_method1("line", (warning_locations(reporter, &records)?,))?;
@@ -370,13 +373,11 @@ fn warning_locations(reporter: &Bound<'_, PyAny>, records: &[&WarningRecord]) ->
     let mut locations = Vec::new();
     for record in records {
         if record.nodeid.is_empty() {
+            let invocation_dir = reporter.getattr("config")?.getattr("_invocation_dir")?;
             let path = reporter
                 .py()
                 .import("os.path")?
-                .call_method1(
-                    "relpath",
-                    (&record.filename, reporter.getattr("startpath")?),
-                )?
+                .call_method1("relpath", (&record.filename, invocation_dir))?
                 .extract::<String>()?;
             locations.push(format!("{path}:{}", record.lineno));
         } else {
@@ -423,31 +424,14 @@ pub(in crate::independent::reporting) fn summary_parts(
             let record = result.record();
             (record.collected, record.deselected_nodeids.len())
         };
-        let collected = selected + deselected;
+        let py = reporter.py();
         let errors = super::super::terminal_stats::bucket_count(reporter, "error")?;
-        let (text, mut color) = if collected == 0 {
-            ("no tests collected".to_owned(), "yellow")
-        } else if deselected == 0 {
-            let plural = if collected == 1 { "" } else { "s" };
-            (format!("{collected} test{plural} collected"), "green")
-        } else if collected == deselected {
-            (
-                format!("no tests collected ({deselected} deselected)"),
-                "yellow",
-            )
-        } else {
-            (
-                format!("{selected}/{collected} tests collected ({deselected} deselected)"),
-                "green",
-            )
-        };
-        let mut parts = vec![(text, color.to_owned(), false)];
-        if errors > 0 {
-            color = "red";
-            let plural = if errors == 1 { "" } else { "s" };
-            parts.push((format!("{errors} error{plural}"), color.to_owned(), false));
-        }
-        return Ok((parts, color.to_owned()));
+        return super::super::terminal_stats::collect_only_parts(
+            py,
+            || Ok((selected + deselected).into_pyobject(py)?.into_any()),
+            deselected,
+            errors,
+        );
     }
     let warning_count = warnings(reporter)?.len();
     let options = PyDict::new(reporter.py());

@@ -3,7 +3,7 @@
 use super::rows::ReportEntry;
 use super::{NativeIndependentReport, NativeSessionReports, copies, terminal, terminal_stats};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::types::{PyDict, PyList, PyType};
 use pyo3::{PyTraverseError, PyVisit};
 
 #[pymethods]
@@ -39,6 +39,29 @@ impl NativeSessionReports {
         reporter: &Bound<'_, PyAny>,
     ) -> PyResult<(usize, usize, usize)> {
         terminal_stats::collection_counts(reporter)
+    }
+
+    fn terminal_live_collect_only_parts(
+        _slf: &Bound<'_, Self>,
+        reporter: &Bound<'_, PyAny>,
+    ) -> PyResult<crate::reporting::SummaryStats> {
+        terminal_stats::live_collect_only_parts(reporter)
+    }
+
+    /// Retain the item children through the terminal's public count update.
+    fn terminal_collected_items(
+        _slf: &Bound<'_, Self>,
+        result: &Bound<'_, PyAny>,
+        item_type: &Bound<'_, PyType>,
+    ) -> PyResult<Py<PyList>> {
+        let items = PyList::empty(result.py());
+        for item in result.try_iter()? {
+            let item = item?;
+            if item.is_instance(item_type.as_any())? {
+                items.append(item)?;
+            }
+        }
+        Ok(items.unbind())
     }
 
     fn hypothesis_summary(

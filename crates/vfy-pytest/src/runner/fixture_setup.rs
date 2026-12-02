@@ -17,8 +17,8 @@ use self::selection::{active_fixture_outcome, select_requested_fixture};
 use super::compile::case_item;
 use super::fixture_lookup::{FixtureScopeMismatch, fixture_scope_mismatch};
 use super::model::{
-    CacheKey, DynamicFixtureTeardown, FixtureCallable, FixtureScopeOverrideLookup, FixtureStack,
-    FixtureUse, package_scope_node, parse_fixture_scope,
+    CacheKey, DynamicFixtureTeardown, FixtureCallable, FixtureParameter,
+    FixtureScopeOverrideLookup, FixtureStack, FixtureUse, package_scope_node, parse_fixture_scope,
 };
 use super::report::is_skip_error;
 use super::request::NativeRequest;
@@ -42,7 +42,7 @@ pub(super) struct FixtureSetupPlan {
     pub(super) definition: Py<PyAny>,
     request_scope: FixtureScope,
     retained_request_test_index: Option<usize>,
-    arguments: Vec<(String, Py<PyAny>)>,
+    request: Option<Py<PyAny>>,
     declared_dependency_count: usize,
     async_runner: Option<Py<PyAny>>,
     callable: FixtureCallable,
@@ -105,6 +105,7 @@ pub(super) fn fixture_request(
                 .param
                 .as_ref()
                 .map(|value| value.clone_ref(py)),
+            param_index: Some(plan.fixture_use.param_index.to_object(py)?),
             fixture_stack: plan.fixture_stack.clone(),
         },
     )
@@ -118,7 +119,7 @@ struct SelectedFixture {
 }
 
 pub(super) struct LiveFixtureParameter {
-    pub(super) value: Py<PyAny>,
+    pub(super) parameter: FixtureParameter,
     cache_scope: Option<FixtureScope>,
 }
 
@@ -138,14 +139,14 @@ pub(super) fn live_callspec_parameter(
         .map(|reader| reader.parameter_fields(&callspec, name))
         .transpose()?
         .flatten();
-    let value = if let Some(fields) = dense_fields {
+    let parameter = if let Some(fields) = dense_fields {
         let Some(value) = fields.value else {
             return Ok(None);
         };
-        if !fields.index_present {
-            return Err(PyKeyError::new_err(name.to_owned()));
-        }
-        value
+        let index = fields
+            .index
+            .ok_or_else(|| PyKeyError::new_err(name.to_owned()))?;
+        FixtureParameter { value, index }
     } else {
         let params = callspec.getattr(intern!(item.py(), "params"))?;
         let value = if params.is_exact_instance_of::<PyDict>() {
@@ -161,10 +162,11 @@ pub(super) fn live_callspec_parameter(
         let Some(value) = value else {
             return Ok(None);
         };
-        callspec
+        let index = callspec
             .getattr(intern!(item.py(), "indices"))?
-            .get_item(name)?;
-        value
+            .get_item(name)?
+            .unbind();
+        FixtureParameter { value, index }
     };
     let scope = match callspec
         .getattr(intern!(item.py(), "_arg2scope"))?
@@ -180,7 +182,7 @@ pub(super) fn live_callspec_parameter(
         Err(error) => return Err(error),
     };
     Ok(Some(LiveFixtureParameter {
-        value,
+        parameter,
         cache_scope: scope
             .map(|scope| {
                 parse_fixture_scope(
@@ -203,12 +205,11 @@ fn begin_fixture_setup(
     resolution: FixtureResolution,
 ) -> PyResult<FixtureSetupPlan> {
     let fixture_stack = requesting_stack.push(fixture_use.fixture.index());
-    let (name, dependencies, package_baseid, definition, legacy_setup_order) = {
+    let (name, package_baseid, definition, legacy_setup_order) = {
         let mut state = runtime.lock();
         let plan = &state.suite.fixtures()[fixture_use.fixture.index()];
         let result = (
             plan.name.clone(),
-            plan.dependencies.clone(),
             plan.package_baseid.clone(),
             state.suite.fixture_bindings[fixture_use.fixture.index()]
                 .definition
@@ -223,11 +224,16 @@ fn begin_fixture_setup(
         result
     };
     let prepared = (|| {
+        // FixtureDef.execute snapshots the current argnames before resolving
+        // dependencies, even when its value is already cached.
+        let dependencies = definition
+            .bind(py)
+            .getattr("argnames")?
+            .extract::<Vec<String>>()?;
         // A changed dependency can finalize this fixture. Compare its parameter
         // only after those invalidations, as FixtureDef.execute does.
-        let mut arguments = Vec::with_capacity(dependencies.len());
         for dependency in dependencies.iter().filter(|name| *name != "request") {
-            let value = resolve_named_fixture(
+            resolve_named_fixture(
                 py,
                 runtime,
                 test_index,
@@ -241,7 +247,6 @@ fn begin_fixture_setup(
                 // before the next dependency or parameter-switch teardown runs.
                 register_latest_fixture_dependency_finalizer(runtime, fixture_use.fixture);
             }
-            arguments.push((dependency.clone(), value));
         }
         let declared_dependency_count = runtime
             .lock()
@@ -277,7 +282,7 @@ fn begin_fixture_setup(
             retained_request_test_index: (request_scope != FixtureScope::Function
                 && request_position.is_some())
             .then_some(test_index),
-            arguments,
+            request: None,
             declared_dependency_count,
             async_runner,
             callable,
@@ -310,12 +315,11 @@ fn add_fixture_request_argument(
     request_position: Option<usize>,
 ) -> PyResult<()> {
     if plan.callable.execution != FixtureExecution::DirectParameter
-        && let Some(position) = request_position
+        && request_position.is_some()
         && !runtime.lock().cache.contains_key(&plan.key)
     {
         let request = fixture_request(py, runtime, test_index, plan)?;
-        plan.arguments
-            .insert(position, ("request".to_owned(), request));
+        plan.request = Some(request);
     }
     Ok(())
 }
@@ -577,7 +581,7 @@ pub(super) fn resolve_named_fixture(
         }
         return outcome;
     }
-    let setup_plan = begin_fixture_setup(
+    let mut setup_plan = begin_fixture_setup(
         py,
         runtime,
         test_index,
@@ -586,7 +590,7 @@ pub(super) fn resolve_named_fixture(
         &requesting_stack,
         resolution,
     )?;
-    let setup = execute_fixture_setup(py, runtime, test_index, &setup_plan);
+    let setup = execute_fixture_setup(py, runtime, test_index, &mut setup_plan);
     runtime.lock().resolving.pop();
     complete_fixture_setup(
         py,

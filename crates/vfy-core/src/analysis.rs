@@ -637,6 +637,7 @@ impl MarkExcluded<'_> {
 
 struct ExclusionCollector<'a> {
     locator: &'a Locator<'a>,
+    tokens: &'a [Token],
     matched_lines: &'a BTreeSet<i32>,
     lines: BTreeSet<i32>,
 }
@@ -896,9 +897,43 @@ fn classify_constant_branches(
 
 impl ExclusionCollector<'_> {
     fn matches(&self, statement: &Stmt) -> bool {
-        self.locator
-            .statement_lines(statement)
-            .any(|line| self.matched_lines.contains(&line))
+        let lines = self.locator.statement_lines(statement);
+        if self.matched_lines.range(lines.clone()).next().is_none() {
+            return false;
+        }
+        let compound = matches!(
+            statement,
+            Stmt::FunctionDef(_)
+                | Stmt::ClassDef(_)
+                | Stmt::If(_)
+                | Stmt::For(_)
+                | Stmt::While(_)
+                | Stmt::With(_)
+                | Stmt::Try(_)
+                | Stmt::Match(_)
+        );
+        let end = if compound {
+            // A logical newline ends the header, even when blank lines or
+            // comments occur before its first body statement. Decorators still
+            // belong to the range preceding the definition's header.
+            let header = self.locator.statement_line(statement);
+            let offset = self.locator.line_start(header).unwrap_or(0);
+            let start = self
+                .tokens
+                .partition_point(|token| token.start().to_usize() < offset);
+            self.tokens[start..]
+                .iter()
+                .find(|token| token.kind() == TokenKind::Newline)
+                .map_or(*lines.end(), |token| {
+                    self.locator.line(token.start().to_usize())
+                })
+        } else {
+            *lines.end()
+        };
+        self.matched_lines
+            .range(*lines.start()..=end.min(*lines.end()))
+            .next()
+            .is_some()
     }
 
     fn alternate_header(&self, body: &[Stmt], keyword: &str) -> Option<i32> {
@@ -1598,6 +1633,7 @@ pub(crate) fn analyze_uncached_with_patterns(
     let matched_exclusions = matching_lines(source, patterns, &logical_lines, "exclusion")?;
     let mut exclusions = ExclusionCollector {
         locator: &locator,
+        tokens: parsed.tokens(),
         matched_lines: &matched_exclusions,
         lines: matched_exclusions.clone(),
     };

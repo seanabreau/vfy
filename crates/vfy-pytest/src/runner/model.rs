@@ -7,7 +7,7 @@ use crate::results::ReportLocation;
 use pyo3::exceptions::{PyAttributeError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::{
-    Bound, Py, PyAnyMethods, PyDictMethods, PyErr, PyResult, PyStringMethods, Python,
+    Bound, IntoPyObject, Py, PyAnyMethods, PyDictMethods, PyErr, PyResult, PyStringMethods, Python,
 };
 use pyo3::types::{PyAny, PyDict, PyFunction, PyList, PyString, PyTuple};
 use std::collections::{HashMap, HashSet};
@@ -616,6 +616,35 @@ pub(super) struct FixtureUse {
     pub(super) owner: String,
     pub(super) cache_scope: FixtureScope,
     pub(super) param: Option<Py<PyAny>>,
+    pub(super) param_index: FixtureParamIndex,
+}
+
+pub(super) enum FixtureParamIndex {
+    Position(usize),
+    Object(Py<PyAny>),
+}
+
+impl FixtureParamIndex {
+    pub(super) fn to_object(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        match self {
+            Self::Position(index) => Ok((*index).into_pyobject(py)?.into_any().unbind()),
+            Self::Object(index) => Ok(index.clone_ref(py)),
+        }
+    }
+}
+
+pub(super) struct FixtureParameter {
+    pub(super) value: Py<PyAny>,
+    pub(super) index: Py<PyAny>,
+}
+
+impl FixtureParameter {
+    pub(super) fn clone_ref(&self, py: Python<'_>) -> Self {
+        Self {
+            value: self.value.clone_ref(py),
+            index: self.index.clone_ref(py),
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -686,6 +715,12 @@ pub(super) struct CaseCallSpec {
 }
 
 impl CaseCallSpec {
+    pub(super) fn parameter_index(&self, name: &str) -> Option<usize> {
+        self.indices
+            .iter()
+            .find_map(|(candidate, index)| (candidate == name).then_some(*index))
+    }
+
     pub(super) fn from_py(callspec: &Bound<'_, PyAny>) -> PyResult<Self> {
         let params = callspec
             .getattr("params")?
@@ -799,7 +834,7 @@ pub(super) struct CompactCaseBindings {
 
 #[derive(Default)]
 pub(super) struct TestFixtureBindings {
-    pub(super) dynamic_fixture_params: HashMap<String, Vec<Option<Py<PyAny>>>>,
+    pub(super) dynamic_fixture_params: HashMap<String, Vec<Option<FixtureParameter>>>,
     pub(super) direct_parameters: Option<Arc<HashMap<String, Py<PyAny>>>>,
 }
 
@@ -816,7 +851,7 @@ impl TestBindings {
     pub(super) fn insert_dynamic_fixture_params(
         &mut self,
         name: &str,
-        params: Vec<Option<Py<PyAny>>>,
+        params: Vec<Option<FixtureParameter>>,
     ) {
         self.fixture_state
             .get_or_insert_with(Box::default)

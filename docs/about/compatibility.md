@@ -27,6 +27,7 @@ older, and PyPy, are unsupported.
 | pytest-metadata | `3.1.1` (integration) | 3.1.1 |
 | pytest-asyncio | Built into the native engine; installation is optional | 1.4.0, 1.4.1.post1, and 1.5.0 differentials |
 | pytest-mock | Optional, `>=3.13,<4` for native execution | Scoped fixtures, patch cleanup, and assertion diagnostics compared with stock pytest |
+| pytest-env | Optional. `pytest-native` admits the installed upstream 1.8.8 entry point. | INI and TOML settings before conftest imports, including two xdist workers, compared with stock pytest. |
 | pytest-randomly | Optional. `pytest-native` admits final `>=5,<6` releases from the installed upstream distribution. The independent engine loads its ordinary pytest entry point. | Test order, setup, call and teardown reseeding, and worker seeds compared with stock pytest on 5.0.0 and 5.1.0 |
 | pytest-random-order | Optional, final `>=1.1,<2` with `--engine=pytest-native` and pytest-xdist | Seed handoff and collection order compared with stock pytest |
 | pytest-timeout | Optional, `>=2.4,<2.5` for native execution; `signal` method in the main thread; session timeouts require `--workers=1` | Marker, configuration, command-line, environment, `func_only`, and serial session timeouts compared with stock pytest; reference 2.4.0 |
