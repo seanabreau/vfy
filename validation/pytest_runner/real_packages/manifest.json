@@ -852,6 +852,7 @@
    "beautifulsoup4==4.7.1"
   ],
   "pytest_pinned_by_project": false,
+  "pytest_args": ["-o", "addopts=--strict -r fEsxXw"],
   "notes": "Run the upstream suite on CPython 3.12. The documentation tests expect the whitespace retained in docstrings on this runtime. Use the upstream Beautiful Soup pin and the corpus pytest reference.",
   "python": "3.12"
  },
