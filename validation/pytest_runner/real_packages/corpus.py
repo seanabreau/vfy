@@ -243,18 +243,23 @@ def prepare(entry: Entry, *, bare: bool = False) -> str:
     _clear_caches(directory)
     python = directory / _venv(bare=bare) / "bin/python"
     version = entry.get("python", "3.13")
-    venv = _run(["uv", "venv", "-q", "--clear", "--python", version, _venv(bare=bare)], directory)
+    environment = {**os.environ, **entry.get("env", {})}
+    venv = _run(
+        ["uv", "venv", "-q", "--clear", "--python", version, _venv(bare=bare)],
+        directory,
+        environment,
+    )
     if venv.returncode:
         return _failure(venv)
     for command in entry.get("pre", []):
-        setup = _run(command, directory)
+        setup = _run(command, directory, environment)
         if setup.returncode:
             return _failure(setup)
     pins = [] if entry.get("pytest_pinned_by_project") else [PYTEST]
     install = _run(
         ["uv", "pip", "install", "-q", "--python", str(python), *entry["install"], *pins],
         directory,
-        {**os.environ, **entry.get("env", {})},
+        environment,
         1800,
     )
     return _failure(install) if install.returncode else ""
@@ -266,11 +271,20 @@ def _prepare_bare(entry: Entry) -> str:
         return error
     directory = SOURCES / str(entry["name"])
     python = directory / _venv(bare=True) / "bin/python"
-    freeze = _run(["uv", "pip", "freeze", "--python", str(directory / ".venv/bin/python")])
+    environment = {**os.environ, **entry.get("env", {})}
+    freeze = _run(
+        ["uv", "pip", "freeze", "--python", str(directory / ".venv/bin/python")],
+        directory,
+        environment,
+    )
     if freeze.returncode:
         return _failure(freeze)
     version = entry.get("python", "3.13")
-    venv = _run(["uv", "venv", "-q", "--clear", "--python", version, _venv(bare=True)], directory)
+    venv = _run(
+        ["uv", "venv", "-q", "--clear", "--python", version, _venv(bare=True)],
+        directory,
+        environment,
+    )
     if venv.returncode:
         return _failure(venv)
     # vfy comes from --wheel or --vfy-source, never from the full environment.
@@ -287,18 +301,24 @@ def _prepare_bare(entry: Entry) -> str:
     install = _run(
         ["uv", "pip", "install", *options, "-r", str(requirements)],
         directory,
-        {**os.environ, **entry.get("env", {})},
+        environment,
         1800,
     )
     if install.returncode:
         return _failure(install)
-    pruned = _run([str(python), "-I", str(HERE / "prune.py"), str(directory)])
+    pruned = _run(
+        [str(python), "-I", str(HERE / "prune.py"), str(directory)], directory, environment
+    )
     if pruned.returncode:
         return _failure(pruned)
     removed = pruned.stdout.split()
     (directory / _venv(bare=True) / "pruned.txt").write_text(pruned.stdout, encoding="utf-8")
     if removed:
-        uninstall = _run(["uv", "pip", "uninstall", "-q", "--python", str(python), *removed])
+        uninstall = _run(
+            ["uv", "pip", "uninstall", "-q", "--python", str(python), *removed],
+            directory,
+            environment,
+        )
         if uninstall.returncode:
             return _failure(uninstall)
     return ""
