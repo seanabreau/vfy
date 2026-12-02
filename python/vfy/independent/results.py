@@ -42,4 +42,4 @@ def pytest_configure(config: Config) -> None:
 def publish_result(result: NativeRunResult) -> None:
     """Persist completed phases for the controller's Rust history recorder."""
     if destination := os.environ.get("VFY_TEST_RESULTS"):
-        result.write_vfy_result(destination, result_status(result) not in {0, 1})
+        result._write_controller_result(destination, result_status(result) not in {0, 1})

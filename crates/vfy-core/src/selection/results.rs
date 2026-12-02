@@ -327,6 +327,20 @@ fn write_json<T: Serialize>(
     value: &T,
     operation: &'static str,
 ) -> Result<(), CoreError> {
+    write_json_formatted(path, value, operation, JsonStyle::Pretty)
+}
+
+enum JsonStyle {
+    Pretty,
+    Compact,
+}
+
+fn write_json_formatted<T: Serialize>(
+    path: &Path,
+    value: &T,
+    operation: &'static str,
+    style: JsonStyle,
+) -> Result<(), CoreError> {
     let io_error = |source| CoreError::ArtifactIo {
         path: path.to_path_buf(),
         operation,
@@ -336,7 +350,11 @@ fn write_json<T: Serialize>(
         path,
         |file| {
             let mut writer = BufWriter::new(file);
-            serde_json::to_writer_pretty(&mut writer, value).map_err(|error| {
+            let result = match style {
+                JsonStyle::Pretty => serde_json::to_writer_pretty(&mut writer, value),
+                JsonStyle::Compact => serde_json::to_writer(&mut writer, value),
+            };
+            result.map_err(|error| {
                 if error.is_io() {
                     io_error(error.into())
                 } else {
@@ -392,13 +410,30 @@ struct OrderedTestRun<'a> {
 /// # Errors
 /// Returns an error when serialization or replacement fails.
 pub fn write_test_run_result(path: &Path, run: &TestRun) -> Result<(), CoreError> {
-    write_json(
+    write_test_run_result_with_style(path, run, JsonStyle::Pretty)
+}
+
+/// Atomically write compact test-run evidence for an internal controller.
+///
+/// # Errors
+/// Returns an error when serialization or replacement fails.
+pub fn write_compact_test_run_result(path: &Path, run: &TestRun) -> Result<(), CoreError> {
+    write_test_run_result_with_style(path, run, JsonStyle::Compact)
+}
+
+fn write_test_run_result_with_style(
+    path: &Path,
+    run: &TestRun,
+    style: JsonStyle,
+) -> Result<(), CoreError> {
+    write_json_formatted(
         path,
         &OrderedTestRun {
             infrastructure_failed: run.infrastructure_failed,
             tests: OrderedTestReports(&run.tests),
         },
         "write test result",
+        style,
     )
 }
 
