@@ -24,6 +24,7 @@ import pytest
 from pytest import Testdir
 
 root = Path.cwd()
+original_home = os.environ['HOME']
 
 def test_nested(testdir: Testdir):
     assert Path.cwd() == Path(str(testdir.tmpdir))
@@ -54,7 +55,7 @@ def test_nested(testdir: Testdir):
 
 def test_environment_restored():
     assert Path.cwd() == root
-    assert os.environ['HOME'] != str(root / 'test_nested0')
+    assert os.environ['HOME'] == original_home
 ''',
     )
     env = {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
