@@ -216,12 +216,7 @@ fn warnings(reporter: &Bound<'_, PyAny>) -> PyResult<Vec<WarningRecord>> {
 fn refresh(reporter: &Bound<'_, PyAny>) -> PyResult<Option<Py<NativeRunResult>>> {
     let result = result(reporter)?;
     if let Some(result) = &result {
-        super::super::materialize_reports(
-            reporter.py(),
-            &reporter.getattr("_session")?,
-            result,
-            false,
-        )?;
+        super::super::materialize_reports(reporter.py(), &reporter.getattr("_session")?, result)?;
     }
     Ok(result)
 }
@@ -412,13 +407,22 @@ fn warning_locations(reporter: &Bound<'_, PyAny>, records: &[&WarningRecord]) ->
 pub(in crate::independent::reporting) fn summary_parts(
     reporter: &Bound<'_, PyAny>,
 ) -> PyResult<crate::reporting::SummaryStats> {
-    let result = result(reporter)?
-        .ok_or_else(|| PyRuntimeError::new_err("terminal summary result is not bound"))?;
-    if reporter
+    let collect_only = reporter
         .getattr("config")?
         .call_method1("getoption", ("collect_only", false))?
-        .is_truthy()?
-    {
+        .is_truthy()?;
+    let Some(result) = result(reporter)? else {
+        // Before the run has produced counts, stock reports an empty summary.
+        return if collect_only {
+            super::super::terminal_stats::live_collect_only_parts(reporter)
+        } else {
+            Ok((
+                vec![("no tests ran".to_owned(), "yellow".to_owned(), false)],
+                "yellow".to_owned(),
+            ))
+        };
+    };
+    if collect_only {
         let (selected, deselected) = {
             let result = result.borrow(reporter.py());
             let record = result.record();

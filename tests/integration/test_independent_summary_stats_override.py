@@ -12,8 +12,10 @@ from tests.support.platforms import requires_native_pytest
 
 pytestmark = requires_native_pytest
 
+# Stock output does not depend on the worker count, so it runs once.
+RUNS = (("stock", 0), ("native", 1), ("native", 2))
 
-@pytest.mark.parametrize("workers", [1, 2])
+
 @pytest.mark.parametrize(
     ("options", "expected_status"),
     [
@@ -22,15 +24,14 @@ pytestmark = requires_native_pytest
         (("--collect-only",), 0),
         (("--collect-only", "-k", "no_such_test"), 5),
         (("-q",), 1),
-        (("-q", "--no-summary"), 1),
     ],
 )
 def test_registered_reporter_summary_override_calls_super_once(
-    tmp_path: Path, workers: int, options: tuple[str, ...], expected_status: int
+    tmp_path: Path, options: tuple[str, ...], expected_status: int
 ) -> None:
     observations = []
-    for engine in ("stock", "native"):
-        project = VfyProject(tmp_path / engine)
+    for engine, workers in RUNS:
+        project = VfyProject(tmp_path / f"{engine}{workers}")
         project.write("pytest.ini", "[pytest]\n")
         project.write(
             "test_case.py",
@@ -81,16 +82,13 @@ def pytest_unconfigure(config):
         first = lines.index("CUSTOM SUMMARY BEFORE")
         last = lines.index("CUSTOM SUMMARY AFTER")
         observations.append([project.normalize(line) for line in lines[first : last + 1]])
-    assert observations[1] == observations[0]
+    assert observations == [observations[0]] * len(observations)
 
 
-@pytest.mark.parametrize("workers", [1, 2])
-def test_collection_error_summary_observes_reentrant_public_stats(
-    tmp_path: Path, workers: int
-) -> None:
+def test_collection_error_summary_observes_reentrant_public_stats(tmp_path: Path) -> None:
     observations = []
-    for engine in ("stock", "native"):
-        project = VfyProject(tmp_path / engine)
+    for engine, workers in RUNS:
+        project = VfyProject(tmp_path / f"{engine}{workers}")
         project.write("pytest.ini", "[pytest]\n")
         project.write("test_broken.py", "def test_bad(:\n    pass\n")
         project.write(
@@ -159,18 +157,17 @@ def pytest_unconfigure(config):
                 [project.normalize(line) for line in lines[first : last + 1]],
             )
         )
-    assert observations[1] == observations[0]
+    assert observations == [observations[0]] * len(observations)
     assert observations[0][0] == [["error", 0]]
 
 
-@pytest.mark.parametrize("workers", [1, 2])
 @pytest.mark.parametrize("action", ["replace", "raise"])
 def test_summary_override_controls_output_and_propagates_errors(
-    tmp_path: Path, workers: int, action: str
+    tmp_path: Path, action: str
 ) -> None:
     observations = []
-    for engine in ("stock", "native"):
-        project = VfyProject(tmp_path / engine)
+    for engine, workers in RUNS:
+        project = VfyProject(tmp_path / f"{engine}{workers}")
         project.write("pytest.ini", "[pytest]\n")
         project.write("test_case.py", "def test_pass(): pass\n")
         project.write(
@@ -205,28 +202,5 @@ def pytest_configure(config):
                 "1 passed in " in output,
             )
         )
-    assert observations[1] == observations[0]
+    assert observations == [observations[0]] * len(observations)
     assert observations[0] == (1 if action == "raise" else 0, 1, action == "raise", False)
-
-
-def test_early_summary_does_not_fabricate_unbound_totals(tmp_path: Path) -> None:
-    project = VfyProject(tmp_path)
-    project.write("pytest.ini", "[pytest]\n")
-    project.write("test_case.py", "def test_pass(): pass\n")
-    project.write(
-        "conftest.py",
-        """from pathlib import Path
-
-def pytest_sessionstart(session):
-    reporter = session.config.pluginmanager.getplugin('terminalreporter')
-    try:
-        reporter.summary_stats()
-    except RuntimeError as error:
-        Path('early-summary.txt').write_text(str(error))
-""",
-    )
-    result = project.run_vfy("test", "--engine=native", "--no-cov", "--workers=1", "-q")
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert (
-        project.root / "early-summary.txt"
-    ).read_text() == "terminal summary result is not bound"

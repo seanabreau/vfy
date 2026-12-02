@@ -696,7 +696,6 @@ impl NativeRunResult {
         serde_json::to_string(&NativeRunResultTransport {
             record: &self.record,
             report_locations: &self.report_locations,
-            worker_graphs: &None,
             html_extras: &self.html_extras,
             html_errors: &self.html_errors,
         })

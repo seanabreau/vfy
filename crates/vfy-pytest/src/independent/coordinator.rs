@@ -117,12 +117,7 @@ pub(super) fn run_context(
     context
         .stage
         .set(super::lifecycle::state::LifecycleStage::Materializing);
-    super::reporting::materialize_reports(
-        py,
-        context.session.bind(py),
-        &result,
-        context.invocation.transports_summary(),
-    )?;
+    super::reporting::materialize_reports(py, context.session.bind(py), &result)?;
     finalize_worker_result(py, context, &result, before_warnings, status)?;
     super::reporting::html::bind_result(py, context, &result)?;
     Ok(result)

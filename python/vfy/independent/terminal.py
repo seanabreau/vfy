@@ -124,9 +124,15 @@ class TerminalReporter:
         config: Config,
         file: TextIO | None = None,
         *,
-        status_index: NativeSessionReports,
-        collection_finish: Callable[[TerminalReporter, Session], None],
+        status_index: NativeSessionReports | None = None,
+        collection_finish: Callable[[TerminalReporter, Session], None] | None = None,
     ) -> None:
+        if status_index is None or collection_finish is None:
+            # Reporter plug-ins such as pytest-pretty construct a replacement the way
+            # pytest does and swap it in; it reports through the same native session.
+            current = config.pluginmanager.get_plugin("terminalreporter")
+            status_index = current._status_index
+            collection_finish = current._collection_finish
         self.config = config
         self._stream = sys.stdout if file is None else file
         self._status_index = status_index
@@ -293,6 +299,13 @@ class TerminalReporter:
     ) -> tuple[list[tuple[str, dict[str, bool]]], str]:
         parts, main_color = self._status_index.terminal_live_collect_only_parts(self)
         return [(text, {color: True}) for text, color, _ in parts], main_color
+
+    def build_summary_stats_line(self) -> tuple[list[tuple[str, dict[str, bool]]], str]:
+        """Return the final summary parts with pytest's markup shape."""
+        if self.config.getoption("collectonly"):
+            return self._build_collect_only_summary_stats_line()
+        parts, main_color = self._status_index.terminal_summary_parts(self)
+        return [(text, {color: True, "bold": bold}) for text, color, bold in parts], main_color
 
     def summary_stats(self) -> None:
         """Write pytest's final counts with the session duration."""

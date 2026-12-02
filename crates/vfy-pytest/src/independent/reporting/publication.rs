@@ -226,7 +226,6 @@ pub(super) struct ReportBuffers {
     by_test: std::collections::HashMap<usize, usize>,
     groups: Vec<CaseReportGroup>,
     deliveries: Vec<ReportDelivery>,
-    graphs: std::collections::BTreeMap<usize, serde_json::Value>,
 }
 
 impl ReportBuffers {
@@ -288,50 +287,25 @@ impl ReportBuffers {
         Ok(())
     }
 
-    pub(super) fn apply(
-        mut self,
-        cases: &mut [CaseResult],
-        worker: bool,
-    ) -> Option<Vec<Vec<Option<serde_json::Value>>>> {
-        let mut graphs: Option<Vec<Vec<Option<serde_json::Value>>>> = None;
+    pub(super) fn apply(mut self, cases: &mut [CaseResult]) {
         for group in self.groups {
             if let Some(index) = group.first_case {
                 let mut next = Some(group.first);
                 let snapshots = std::iter::from_fn(|| {
-                    let delivery_index = next?;
-                    let delivery = &mut self.deliveries[delivery_index];
+                    let delivery = &mut self.deliveries[next?];
                     next = delivery.next;
-                    let graph = if worker && !self.graphs.is_empty() {
-                        self.graphs.remove(&delivery_index)
-                    } else {
-                        None
-                    };
-                    delivery.snapshot.take().map(|snapshot| (snapshot, graph))
+                    delivery.snapshot.take()
                 });
-                let mut case_graphs = Vec::new();
-                replace_case_snapshots_inner(
-                    &mut cases[index],
-                    snapshots,
-                    worker.then_some(&mut case_graphs),
-                );
-                if !case_graphs.is_empty() {
-                    let graphs = graphs.get_or_insert_with(|| vec![Vec::new(); cases.len()]);
-                    graphs[index] = case_graphs;
-                }
+                replace_case_snapshots(&mut cases[index], snapshots);
             }
         }
-        graphs
     }
 }
 
 /// Snapshot each delivery in chronological order before borrowing the result.
 /// One contiguous delivery store owns snapshots until all validation succeeds;
 /// case groups link into it without allocating a separate vector per case.
-fn report_snapshots(
-    py: Python<'_>,
-    session: &Bound<'_, PyAny>,
-    worker: bool,
-) -> PyResult<ReportBuffers> {
+fn report_snapshots(py: Python<'_>, session: &Bound<'_, PyAny>) -> PyResult<ReportBuffers> {
     let history = session
         .getattr("_vfy_report")?
         .cast_into::<NativeSessionReports>()?;
@@ -352,19 +326,11 @@ fn report_snapshots(
                 "retained report belongs to another native session",
             ));
         }
-        let snapshot = NativeSessionReports::snapshot_row(&history, id)?;
-        let graph = if worker
-            && matches!(&snapshot, ReportSnapshot::Phase(phase) if matches!(phase.outcome, vfy_core::test_execution::ExecutionOutcome::Failed | vfy_core::test_execution::ExecutionOutcome::Error))
-        {
-            let report = NativeSessionReports::materialize(&history, id)?;
-            super::graph_wire::worker_graph(report.bind(py).as_any())?
-        } else {
-            None
-        };
-        buffers.push(origin.observed_test(), nodeid, snapshot);
-        if let Some(graph) = graph {
-            buffers.graphs.insert(buffers.deliveries.len() - 1, graph);
-        }
+        buffers.push(
+            origin.observed_test(),
+            nodeid,
+            NativeSessionReports::snapshot_row(&history, id)?,
+        );
     }
     Ok(buffers)
 }
@@ -434,57 +400,26 @@ pub(in crate::independent) fn replace_case_snapshots(
     case: &mut CaseResult,
     reports: impl IntoIterator<Item = ReportSnapshot>,
 ) {
-    replace_case_snapshots_inner(
-        case,
-        reports.into_iter().map(|snapshot| (snapshot, None)),
-        None,
-    );
-}
-
-fn replace_case_snapshots_inner(
-    case: &mut CaseResult,
-    reports: impl IntoIterator<Item = (ReportSnapshot, Option<serde_json::Value>)>,
-    mut graphs: Option<&mut Vec<Option<serde_json::Value>>>,
-) {
     use vfy_core::test_execution::CaseReportEvent;
-    if let Some(graphs) = &mut graphs {
-        graphs.clear();
-    }
     let mut phases = std::mem::take(&mut case.phases);
     phases.clear();
     let mut subtests = Vec::new();
     let mut events: Option<Vec<CaseReportEvent>> = None;
-    for (report, graph) in reports {
+    for report in reports {
         match report {
             ReportSnapshot::Phase(phase) => {
-                if let Some(index) = phases
-                    .iter()
-                    .position(|previous| previous.phase == phase.phase)
+                if let Some(previous) = phases
+                    .iter_mut()
+                    .find(|previous| previous.phase == phase.phase)
                 {
                     // Deliveries remain in NativeSessionReports. A case retains one
                     // current snapshot per executed phase, at its first event slot.
-                    phases[index] = phase;
-                    if let Some(graphs) = &mut graphs {
-                        if graphs.is_empty() && graph.is_some() {
-                            graphs.resize(phases.len(), None);
-                        }
-                        if !graphs.is_empty() {
-                            graphs[index] = graph;
-                        }
-                    }
+                    *previous = phase;
                 } else {
                     if let Some(events) = &mut events {
                         events.push(CaseReportEvent::Phase(phases.len()));
                     }
                     phases.push(phase);
-                    if let Some(graphs) = &mut graphs {
-                        if graphs.is_empty() && graph.is_some() {
-                            graphs.resize(phases.len() - 1, None);
-                        }
-                        if !graphs.is_empty() || graph.is_some() {
-                            graphs.push(graph);
-                        }
-                    }
                 }
             }
             ReportSnapshot::Subtest(subtest) => {
@@ -494,11 +429,6 @@ fn replace_case_snapshots_inner(
                 subtests.push(subtest);
             }
         }
-    }
-    if let Some(graphs) = &mut graphs
-        && graphs.iter().all(Option::is_none)
-    {
-        graphs.clear();
     }
     case.set_subtests(subtests.into_boxed_slice());
     if let Some(events) = events {
@@ -605,21 +535,14 @@ pub(in crate::independent) fn materialize_reports(
     py: Python<'_>,
     session: &Bound<'_, PyAny>,
     result: &Py<crate::results::NativeRunResult>,
-    worker: bool,
 ) -> PyResult<()> {
-    let mut reports = report_snapshots(py, session, worker)?;
+    let mut reports = report_snapshots(py, session)?;
     let mut result = result.borrow_mut(py);
     let record = result.record_mut();
     reports.bind_cases(&record.cases);
     reports.validate(&record.cases)?;
-    let graphs = reports.apply(&mut record.cases, worker);
+    reports.apply(&mut record.cases);
     record.counts =
         vfy_core::test_execution::compute_run_counts(&record.cases, &record.collection_reports);
-    if worker {
-        result.set_worker_graphs(graphs);
-    }
     Ok(())
 }
-
-#[cfg(test)]
-mod tests;

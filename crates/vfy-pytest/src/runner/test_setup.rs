@@ -7,7 +7,7 @@ use super::compile::case_item;
 use super::fixture_lookup::{prepare_unittest_item, refresh_xfail, setup_package_owners};
 use super::fixture_setup::{FixtureResolution, live_callspec_parameter, resolve_named_fixture};
 use super::fixture_subtest::ActiveFixtureSubtests;
-use super::model::{FixtureStack, XfailMode, XfailPlan};
+use super::model::{AsyncioAdapter, FixtureStack, XfailMode, XfailPlan};
 use super::native_session::PytestReporter;
 use super::report::{
     PhaseClock, PhaseTiming, canonical_pytest_exception, format_skip_diagnostic_with_location,
@@ -58,6 +58,7 @@ pub(super) fn execute_async_test(
 pub(super) struct TestExecutionPlan {
     pub(super) nodeid: String,
     pub(super) body: TestBody,
+    pub(super) asyncio_adapter: AsyncioAdapter,
     async_loop_scope: Option<AsyncioLoopScope>,
     argument_names: Arc<[String]>,
     direct_parameters: Option<Arc<HashMap<String, Py<PyAny>>>>,
@@ -78,6 +79,7 @@ pub(super) fn test_execution_plan(
     TestExecutionPlan {
         nodeid: test.nodeid.clone(),
         body: test.body,
+        asyncio_adapter: state.suite.asyncio_adapter,
         async_loop_scope: test.async_loop_scope,
         argument_names: test.argument_names.clone(),
         direct_parameters: bindings

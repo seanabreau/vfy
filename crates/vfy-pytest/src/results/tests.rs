@@ -572,7 +572,6 @@ fn native_result_transport_accepts_public_records_and_preserves_locations() {
         let serialized_public = serde_json::to_string(&NativeRunResultTransport {
             record: &record,
             report_locations: &no_locations,
-            worker_graphs: &None,
             html_extras: &std::collections::BTreeMap::new(),
             html_errors: &std::collections::BTreeMap::new(),
         })
@@ -583,7 +582,6 @@ fn native_result_transport_accepts_public_records_and_preserves_locations() {
         let transport_json = serde_json::to_string(&NativeRunResultTransport {
             record: &record,
             report_locations: &report_locations,
-            worker_graphs: &None,
             html_extras: &std::collections::BTreeMap::new(),
             html_errors: &std::collections::BTreeMap::new(),
         })
