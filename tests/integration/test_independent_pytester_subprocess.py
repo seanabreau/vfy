@@ -91,6 +91,57 @@ def test_default(pytester):
     assert "unrecognized arguments: --runpytest=subprocess" in inactive.stderr
 
 
+def test_pytester_run_supports_child_input_output_and_imports(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write("conftest.py", 'pytest_plugins = ["pytester"]\n')
+    project.write(
+        "test_outer.py",
+        """import sys
+from pathlib import Path
+
+def test_run(pytester):
+    pytester.makepyfile(helper='word = "helper"')
+    result = pytester.run(
+        Path(sys.executable), '-P', '-c',
+        'import helper, sys; print(helper.word); print(sys.stdin.read()); '
+        'print("err", file=sys.stderr)',
+        stdin=b'input',
+    )
+    assert result.ret == 0
+    assert result.stdout.lines == ['helper', 'input']
+    assert result.stderr.str() == 'err'
+    result.stdout.fnmatch_lines_random(['inp*', 'hel*', 'inp*'])
+    result = pytester.run(sys.executable, '-c', 'import sys; print(repr(sys.stdin.read()))')
+    assert result.stdout.lines == ["''"]
+""",
+    )
+    for engine in ("stock", "native"):
+        project.run_engine(engine, "-q", env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}).expect(0)
+
+
+def test_pytester_legacy_file_helpers(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write("conftest.py", 'pytest_plugins = ["pytester"]\n')
+    project.write(
+        "test_outer.py",
+        """import sys
+from pathlib import Path
+
+def test_paths(pytester, testdir):
+    assert pytester.makepyprojecttoml('[tool.pytest.ini_options]').name == 'pyproject.toml'
+    assert testdir.makepyprojecttoml('[tool.coverage]').basename == 'pyproject.toml'
+    assert testdir.makeini('[pytest]').basename == 'tox.ini'
+    assert testdir.maketxtfile(notes='line').read() == 'line'
+    assert testdir.makefile('.cfg', settings='value').read() == 'value'
+    folder = testdir.mkdir(Path('data'))
+    assert folder.basename == 'data' and Path(str(folder)).is_dir()
+    assert testdir.run(sys.executable, '-c', 'print(42)').stdout.str() == '42'
+""",
+    )
+    for engine in ("stock", "native"):
+        project.run_engine(engine, "-q", env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}).expect(0)
+
+
 def test_subprocess_does_not_succeed_without_installed_pytest(tmp_path: Path) -> None:
     project = VfyProject(tmp_path)
     environment = tmp_path / "bare-python"
