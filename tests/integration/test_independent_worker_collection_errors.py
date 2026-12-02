@@ -76,9 +76,12 @@ def test_worker_collect_only_footer_keeps_counts_on_collection_error(
     project.write("test_b.py", "raise ValueError('controlled collection error')\n")
     project.write(
         "conftest.py",
-        f"""def pytest_collection_modifyitems(config, items):
+        f"""import os
+
+def pytest_collection_modifyitems(config, items):
     removed = items.pop()
-    for _ in range({deselections}):
+    secondary = os.environ.get('PYTEST_XDIST_WORKER') == 'gw1'
+    for _ in range({deselections} + secondary):
         config.hook.pytest_deselected(items=[removed])
 """,
     )
