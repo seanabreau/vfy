@@ -6,7 +6,7 @@ use super::capture::{
 use super::compile::{case_item, prepare_case_callable};
 use super::fixture_lookup::refresh_xfail;
 use super::fixture_subtest::{ActiveFixtureSubtests, retain_call_subtests, retain_phase_subtests};
-use super::model::{XfailPlan, asyncio_mode, test_async_loop_scope};
+use super::model::{AsyncioAdapter, XfailPlan, test_async_loop_scope};
 use super::native_session::PytestReporter;
 use super::report::{
     PhaseClock, PhaseTiming, canonical_pytest_exception, check_test_result,
@@ -192,11 +192,16 @@ fn run_test_body(
     let callable = item.getattr(intern!(py, "obj"))?;
     let config = item.getattr(intern!(py, "config"))?;
     let asyncio = py.import("vfy.asyncio_plugin")?;
-    asyncio.call_method1(intern!(py, "warn_asyncio_test"), (item,))?;
+    if plan.asyncio_adapter == AsyncioAdapter::Enabled {
+        asyncio.call_method1(intern!(py, "warn_asyncio_test"), (item,))?;
+    }
     let kind: String = asyncio
         .call_method1(intern!(py, "_callable_kind"), (&config, &callable))?
         .extract()?;
     if kind == "coroutine" {
+        if plan.asyncio_adapter == AsyncioAdapter::Disabled {
+            return handle_unhandled_async_test(py, &plan.nodeid);
+        }
         if !item
             .call_method1(intern!(py, "get_closest_marker"), ("anyio",))?
             .is_none()
@@ -211,7 +216,8 @@ fn run_test_body(
         if !item
             .call_method1(intern!(py, "get_closest_marker"), ("asyncio",))?
             .is_none()
-            && let Some(scope) = test_async_loop_scope(item, None, &config, asyncio_mode(&config)?)?
+            && let Some(scope) =
+                test_async_loop_scope(item, None, &config, plan.asyncio_adapter.mode(&config)?)?
         {
             let kwargs = kwargs.cloned().unwrap_or_else(|| PyDict::new(py));
             return execute_async_test(py, runtime, test_index, scope, &callable.unbind(), &kwargs);
