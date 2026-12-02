@@ -384,7 +384,13 @@
    "testing"
   ],
   "python": "3.13",
-  "notes": "Test deps are the [dependency-groups] testing group: pytest>=8.3.3,<10 (harness pin pytest==9.1.1 used), pytest-cov, pytest-xdist (not used, no -n), hypothesis<7 (property tests run in the default collection). Project pytest config: testpaths=tests. The vfy-route differences recorded in seed-1 (hypothesis differing_executors health check) are not part of the stock run."
+  "pytest_args": [
+   "--no-cov"
+  ],
+  "run_env": {
+   "CI": "true"
+  },
+  "notes": "Uses the upstream testing dependency group and CI environment. Hypothesis selects its deterministic CI profile with CI=true. Both no-coverage routes passed all 1,662 tests with matching ordered JUnit outcomes."
  },
  {
   "name": "httpcore",
