@@ -8,7 +8,6 @@ use crate::parallel::{
     io_error, partition, read_json, read_worker_collection, validate_plan, validate_plan_size,
     worker_exit_code, write_json_atomic,
 };
-use crate::results::{NativeRunResult, native_run_result};
 use pyo3::exceptions::{PyKeyboardInterrupt, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use std::borrow::Cow;
@@ -20,7 +19,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Instant;
 use vfy_core::test_execution::{
-    CollectionOutcome, compute_run_counts, merge_run_records, validate_run_record,
+    CollectionOutcome, RunRecord, compute_run_counts, merge_run_records,
 };
 
 impl ParallelSupervisor<'_> {
@@ -166,7 +165,7 @@ impl ParallelSupervisor<'_> {
     pub(in crate::parallel) fn completed_independent_collection(
         &self,
         collection: &WorkerCollection,
-    ) -> PyResult<Option<NativeRunResult>> {
+    ) -> PyResult<Option<RunRecord>> {
         if !self
             .directory
             .path()
@@ -183,7 +182,6 @@ impl ParallelSupervisor<'_> {
         let mut reports = Vec::<vfy_core::test_execution::CollectionReport>::new();
         let mut report_indices = BTreeMap::<String, usize>::new();
         let mut deselected_nodeids = Vec::new();
-        let mut collect_only_counts = None;
         for index in 0..self.children.len() {
             let completion = self.authenticated_completions[index]
                 .as_ref()
@@ -192,16 +190,14 @@ impl ParallelSupervisor<'_> {
                         "independent collection result has no validated completion",
                     )
                 })?;
-            let document = independent::read_collection_document(
+            let mut record = independent::read_collection_record(
                 self.directory.path(),
                 index,
                 identity,
                 completion,
             )?;
-            let mut record = document.record;
             if index == 0 {
                 deselected_nodeids = std::mem::take(&mut record.deselected_nodeids);
-                collect_only_counts = document.collect_only_counts;
             } else if let Some(observations) = record.observations.as_mut() {
                 // Worker zero owns the ordered manifest, including repeated node IDs.
                 observations.case_markers.clear();
@@ -228,10 +224,7 @@ impl ParallelSupervisor<'_> {
         record.collected = collection.nodeids.len();
         record.counts = compute_run_counts(&record.cases, &record.collection_reports);
         self.validate_independent_worker_pids(&record)?;
-        validate_run_record(&record).map_err(|error| PyValueError::new_err(error.to_string()))?;
-        let mut result = native_run_result(record, None);
-        result.collect_only_counts = collect_only_counts;
-        Ok(Some(result))
+        Ok(Some(record))
     }
 
     pub(in crate::parallel) fn adopt_collection(

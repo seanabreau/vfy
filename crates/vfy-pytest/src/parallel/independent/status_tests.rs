@@ -297,10 +297,6 @@ fn collection_peer_checks_session_independently_of_command() {
             worker_pids: vec![std::process::id()],
         },
     });
-    result.collect_only_counts = Some(CollectOnlyCounts {
-        collected: 2,
-        deselected: 3,
-    });
     assert_eq!(
         binding
             .result(
@@ -331,28 +327,8 @@ fn collection_peer_checks_session_independently_of_command() {
             .expect("native identity"),
         ValidatedCompletion::Result(_)
     ));
-    let observed = read_collection_document(directory.path(), 0, &binding.identity, &completion)
+    read_collection_record(directory.path(), 0, &binding.identity, &completion)
         .expect("session 0 and command 4 are recorded separately");
-    let counts = observed
-        .collect_only_counts
-        .expect("worker reporter counts");
-    assert_eq!((counts.collected, counts.deselected), (2, 3));
-    let path = directory.path().join("collection-result.0.json");
-    let mut document: serde_json::Value = read_json(&path).expect("published worker document");
-    document["collect_only_counts"]["deselected"] = serde_json::json!(-1);
-    write_json_atomic(&path, &document).expect("publish malformed reporter metadata");
-    assert!(read_collection_document(directory.path(), 0, &binding.identity, &completion).is_err());
-    document
-        .as_object_mut()
-        .expect("worker document object")
-        .remove("collect_only_counts");
-    write_json_atomic(&path, &document).expect("publish legacy worker document");
-    assert!(
-        read_collection_document(directory.path(), 0, &binding.identity, &completion)
-            .expect("legacy worker document")
-            .collect_only_counts
-            .is_none()
-    );
     let mut stale = binding.identity.clone();
     stale.nonce = "another-run".to_owned();
     assert!(read_collection_record(directory.path(), 0, &stale, &completion).is_err());

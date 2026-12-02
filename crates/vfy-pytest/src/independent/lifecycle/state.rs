@@ -78,16 +78,9 @@ enum SessionRetention {
 #[derive(Clone, Copy)]
 enum InvocationRole {
     Local,
-    Worker { index: usize },
+    Worker,
     FreshSerial,
     FreshCollection,
-}
-
-#[derive(Clone, Copy)]
-pub(in crate::independent) enum CollectOnlyFooter {
-    Inactive,
-    Pending,
-    Captured(crate::results::CollectOnlyCounts),
 }
 
 pub(in crate::independent) struct InvocationState {
@@ -95,7 +88,7 @@ pub(in crate::independent) struct InvocationState {
     pub(in crate::independent) directory: Cell<super::directory::DirectoryRestore>,
     role: Cell<InvocationRole>,
     pub(in crate::independent) surplus: Cell<bool>,
-    pub(in crate::independent) collect_only_footer: Cell<CollectOnlyFooter>,
+    /// Markers of the collection a parallel worker published before aborting.
     pub(in crate::independent) aborted_collection_markers:
         RefCell<Option<Vec<vfy_core::test_execution::CaseMarkerObservation>>>,
     assignment: RefCell<std::sync::Weak<crate::parallel::independent::AssignedInvocation>>,
@@ -127,7 +120,6 @@ impl InvocationState {
             directory: Cell::default(),
             role: Cell::new(InvocationRole::Local),
             surplus: Cell::new(false),
-            collect_only_footer: Cell::new(CollectOnlyFooter::Inactive),
             aborted_collection_markers: RefCell::default(),
             assignment: RefCell::new(std::sync::Weak::new()),
             worker: RefCell::new(None),
@@ -209,12 +201,9 @@ impl InvocationState {
     pub(in crate::independent) fn mark_worker(
         &self,
         purpose: crate::parallel::independent::InvocationPurpose,
-        index: usize,
     ) {
         self.role.set(match purpose {
-            crate::parallel::independent::InvocationPurpose::Parallel => {
-                InvocationRole::Worker { index }
-            }
+            crate::parallel::independent::InvocationPurpose::Parallel => InvocationRole::Worker,
             crate::parallel::independent::InvocationPurpose::FreshSerial => {
                 InvocationRole::FreshSerial
             }
@@ -224,33 +213,23 @@ impl InvocationState {
         });
     }
 
-    pub(in crate::independent) fn prepare_collect_only_footer(&self, collect_only: bool) {
-        if collect_only && self.is_primary_collection_worker() {
-            self.collect_only_footer.set(CollectOnlyFooter::Pending);
-        }
-    }
-
-    pub(in crate::independent) fn is_primary_collection_worker(&self) -> bool {
-        matches!(self.role.get(), InvocationRole::Worker { index: 0 })
-    }
-
     pub(in crate::independent) fn transports_summary(&self) -> bool {
-        matches!(self.role.get(), InvocationRole::Worker { .. })
+        self.is_parallel_worker()
+    }
+
+    pub(in crate::independent) fn is_parallel_worker(&self) -> bool {
+        matches!(self.role.get(), InvocationRole::Worker)
     }
 
     pub(in crate::independent) fn is_worker(&self) -> bool {
         matches!(
             self.role.get(),
-            InvocationRole::Worker { .. }
-                | InvocationRole::FreshSerial
-                | InvocationRole::FreshCollection
+            InvocationRole::Worker | InvocationRole::FreshSerial | InvocationRole::FreshCollection
         )
     }
 
     pub(in crate::independent) fn begin_worker_shutdown(&self, py: Python<'_>) -> PyResult<()> {
-        if matches!(self.role.get(), InvocationRole::Worker { .. })
-            && self.shutdown.borrow().is_none()
-        {
+        if matches!(self.role.get(), InvocationRole::Worker) && self.shutdown.borrow().is_none() {
             let shutdown = crate::independent::invocation::WorkerShutdown::begin(py)?;
             *self.shutdown.borrow_mut() = shutdown;
         }

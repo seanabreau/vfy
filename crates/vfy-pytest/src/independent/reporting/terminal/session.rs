@@ -109,9 +109,12 @@ impl SummarySession {
         Ok(())
     }
 
-    fn active_result(&self, py: Python<'_>) -> Option<(Py<NativeRunResult>, SummaryOrigin)> {
+    pub(in crate::independent::reporting) fn result(
+        &self,
+        py: Python<'_>,
+    ) -> Option<Py<NativeRunResult>> {
         match &self.binding {
-            Binding::Active { result, origin } => Some((result.clone_ref(py), *origin)),
+            Binding::Active { result, .. } => Some(result.clone_ref(py)),
             Binding::Unbound | Binding::Closed => None,
         }
     }
@@ -159,11 +162,7 @@ fn history<'py>(reporter: &Bound<'py, PyAny>) -> PyResult<Bound<'py, NativeSessi
 }
 
 fn result(reporter: &Bound<'_, PyAny>) -> PyResult<Option<Py<NativeRunResult>>> {
-    Ok(history(reporter)?
-        .borrow()
-        .summary
-        .active_result(reporter.py())
-        .map(|(result, _)| result))
+    Ok(history(reporter)?.borrow().summary.result(reporter.py()))
 }
 
 pub(in crate::independent) fn begin_summary(reporter: &Bound<'_, PyAny>) -> PyResult<()> {
@@ -404,47 +403,52 @@ fn warning_locations(reporter: &Bound<'_, PyAny>, records: &[&WarningRecord]) ->
         .join("\n"))
 }
 
-pub(in crate::independent) fn totals(reporter: &Bound<'_, PyAny>) -> PyResult<()> {
-    let active = history(reporter)?
-        .borrow()
-        .summary
-        .active_result(reporter.py());
-    let Some((result, origin)) = active else {
-        return Ok(());
-    };
-    if reporter
+/// Calculate the existing result-owned final counts for the reporter's renderer.
+pub(in crate::independent::reporting) fn summary_parts(
+    reporter: &Bound<'_, PyAny>,
+) -> PyResult<crate::reporting::SummaryStats> {
+    let collect_only = reporter
         .getattr("config")?
         .call_method1("getoption", ("collect_only", false))?
-        .is_truthy()?
-    {
-        match origin {
-            SummaryOrigin::Serial => {
-                reporter.call_method0("collect_only_summary")?;
-            }
-            SummaryOrigin::WorkerMerge { .. } => {
-                let (collected, deselected) = {
-                    let result = result.borrow(reporter.py());
-                    if let Some(counts) = result.collect_only_counts {
-                        (counts.collected, counts.deselected)
-                    } else {
-                        let record = result.record();
-                        let deselected = record.deselected_nodeids.len();
-                        (record.collected + deselected, deselected)
-                    }
-                };
-                reporter.call_method1("collect_only_summary", (collected, deselected))?;
-            }
-        }
-        return Ok(());
+        .is_truthy()?;
+    let Some(result) = result(reporter)? else {
+        // Before the run has produced counts, stock reports an empty summary.
+        return if collect_only {
+            super::super::terminal_stats::live_collect_only_parts(reporter)
+        } else {
+            Ok((
+                vec![("no tests ran".to_owned(), "yellow".to_owned(), false)],
+                "yellow".to_owned(),
+            ))
+        };
+    };
+    if collect_only {
+        let (selected, deselected) = {
+            let result = result.borrow(reporter.py());
+            let record = result.record();
+            (record.collected, record.deselected_nodeids.len())
+        };
+        let py = reporter.py();
+        let errors = super::super::terminal_stats::bucket_count(reporter, "error")?;
+        return super::super::terminal_stats::collect_only_parts(
+            py,
+            || Ok((selected + deselected).into_pyobject(py)?.into_any()),
+            deselected,
+            errors,
+        );
     }
     let warning_count = warnings(reporter)?.len();
     let options = PyDict::new(reporter.py());
     options.set_item("warning_count", warning_count)?;
-    let summary = {
-        let result = result.borrow(reporter.py());
-        crate::reporting::terminal_summary(result.record(), options.as_any())?
-    };
-    reporter.call_method1("summary_stats", (summary.summary_parts, summary.main_color))?;
+    let result = result.borrow(reporter.py());
+    let summary = crate::reporting::terminal_summary(result.record(), options.as_any())?;
+    Ok((summary.summary_parts, summary.main_color))
+}
+
+pub(in crate::independent) fn totals(reporter: &Bound<'_, PyAny>) -> PyResult<()> {
+    if has_result(reporter)? {
+        reporter.call_method0("summary_stats")?;
+    }
     Ok(())
 }
 

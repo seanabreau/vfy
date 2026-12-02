@@ -1013,7 +1013,6 @@ fn execute_prepared(
         let collection_reports = std::mem::take(&mut suite.collection_reports);
         let deselected_nodeids = std::mem::take(&mut suite.deselected_nodeids);
         let context = suite.context.clone_ref(py);
-        context.invocation.prepare_collect_only_footer(collect_only);
         let collection_aborted = option_flag(options, "_collection_aborted")?;
         let collection_surplus = context.invocation.surplus.get();
         let errors = collection_reports
@@ -1160,11 +1159,6 @@ fn finish_result(
         None
     };
     let mut result = result.borrow_mut(py);
-    if let lifecycle::state::CollectOnlyFooter::Captured(counts) =
-        context.invocation.collect_only_footer.get()
-    {
-        result.collect_only_counts = Some(counts);
-    }
     let record = result.record_mut();
     record.exitstatus = Some(status);
     record.duration_ms = started.elapsed().as_secs_f64() * 1000.0;

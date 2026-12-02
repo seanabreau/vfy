@@ -1,19 +1,11 @@
 //! Native session-hook callbacks and terminal text rendering.
 
-use super::{
-    CollectedSuite, execution,
-    lifecycle::{
-        Context,
-        state::{CollectOnlyFooter, InvocationState},
-    },
-    reporting::writer::markup_code,
-};
+use super::{CollectedSuite, execution, lifecycle::Context, reporting::writer::markup_code};
 use pyo3::exceptions::{PyAssertionError, PyMemoryError, PyOverflowError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyInt, PyString};
 use pyo3::{PyTraverseError, PyVisit};
 use std::cell::RefCell;
-use std::rc::{Rc, Weak};
 use vfy_core::terminal_separator::{SeparatorError, separator};
 use vfy_core::test_execution::CaseResult;
 
@@ -233,7 +225,6 @@ struct SummaryContext {
     config: Py<PyAny>,
     session: Py<PyAny>,
     registry: Py<crate::hooks::NativeHookRegistry>,
-    invocation: Weak<InvocationState>,
 }
 
 #[pyclass(frozen, unsendable)]
@@ -253,7 +244,6 @@ impl NativeTerminalSummaryCallback {
             &context.config,
             &context.session,
             &context.registry,
-            &context.invocation,
             exitstatus,
         )
     }
@@ -290,7 +280,6 @@ pub(super) fn summary_callback(
                 config: context.config.clone_ref(py),
                 session: context.session.clone_ref(py),
                 registry: context.registry.clone_ref(py),
-                invocation: Rc::downgrade(&context.invocation),
             })),
         },
     )
@@ -301,7 +290,6 @@ fn dispatch_terminal_summary(
     config: &Py<PyAny>,
     session: &Py<PyAny>,
     registry: &Py<crate::hooks::NativeHookRegistry>,
-    invocation: &Weak<InvocationState>,
     exitstatus: i32,
 ) -> PyResult<()> {
     let reporter = registry
@@ -349,18 +337,6 @@ fn dispatch_terminal_summary(
         reporter.call_method0("report_interrupt_at_sessionfinish")?;
     }
     super::reporting::terminal::session::totals(&reporter)?;
-    if let Some(invocation) = invocation.upgrade()
-        && matches!(
-            invocation.collect_only_footer.get(),
-            CollectOnlyFooter::Pending
-        )
-        && let Some(counts) =
-            super::reporting::terminal::collection::collect_only_counts(&reporter)?
-    {
-        invocation
-            .collect_only_footer
-            .set(CollectOnlyFooter::Captured(counts));
-    }
     Ok(())
 }
 

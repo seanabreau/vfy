@@ -7,7 +7,7 @@ use super::{
     native_parallel_error, partition, replay_worker_stream, validate_fork_resources,
     validate_plan_size,
 };
-use crate::results::{NativeRunResult, ParallelResultMode};
+use crate::results::{NativeRunResult, ParallelResultMode, native_run_result};
 use pyo3::exceptions::{PyKeyboardInterrupt, PyOverflowError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyAny;
@@ -529,23 +529,21 @@ impl NativeParallelSession {
             let collection_failed = !self
                 .collection_error_policy
                 .allows_execution(collection.errors);
-            let mut aborted_result = None;
+            let mut mutation_collection_result = None;
             let finish_warnings = if collection_failed {
                 supervisor.abort_collection()?;
                 let warnings = supervisor.wait_collection_exits(py)?;
-                if let Some(result) = supervisor.completed_independent_collection(&collection)? {
+                if let Some(record) = supervisor.completed_independent_collection(&collection)? {
                     collection.cache_snapshot = Some(
-                        serde_json::to_string(result.record())
+                        serde_json::to_string(&record)
                             .map_err(|error| PyValueError::new_err(error.to_string()))?,
                     );
-                    if (matches!(self.result_mode, ParallelResultMode::CollectOnly)
-                        && result.collect_only_counts.is_some())
-                        || self
-                            .fresh_execution
-                            .as_ref()
-                            .is_some_and(|execution| execution.mutation.is_some())
+                    if self
+                        .fresh_execution
+                        .as_ref()
+                        .is_some_and(|execution| execution.mutation.is_some())
                     {
-                        aborted_result = Some(result);
+                        mutation_collection_result = Some(native_run_result(record, None));
                     }
                 }
                 warnings
@@ -584,7 +582,7 @@ impl NativeParallelSession {
                     )?;
                 }
                 supervisor.mark_complete();
-                return Ok(aborted_result);
+                return Ok(mutation_collection_result);
             }
             supervisor.adopt_collection(nodeids)?;
             supervisor.await_compilation(py)?;

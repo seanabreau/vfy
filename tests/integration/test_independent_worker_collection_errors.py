@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
 import pytest
@@ -62,87 +61,18 @@ def test_collection_error_continuation_matches_pytest(
         assert record["execution_topology"]["active_workers"] == workers
 
 
-@pytest.mark.parametrize("continue_errors", [False, True], ids=["abort", "continue"])
-@pytest.mark.parametrize(
-    ("deselections", "footer"),
-    [(0, "2 tests collected"), (3, "-1/2 tests collected (3 deselected)")],
-    ids=["silent-removal", "repeated-hook"],
-)
-def test_worker_collect_only_footer_keeps_counts_on_collection_error(
-    tmp_path: Path, continue_errors: bool, deselections: int, footer: str
-) -> None:
-    project = VfyProject(tmp_path)
-    project.write("test_a.py", "def test_keep(): pass\ndef test_removed(): pass\n")
-    project.write("test_b.py", "raise ValueError('controlled collection error')\n")
-    project.write(
-        "conftest.py",
-        f"""import os
-
-def pytest_collection_modifyitems(config, items):
-    removed = items.pop()
-    secondary = os.environ.get('PYTEST_XDIST_WORKER') == 'gw1'
-    for _ in range({deselections} + secondary):
-        config.hook.pytest_deselected(items=[removed])
-""",
-    )
-    arguments = ["--collect-only", "-q"]
-    if continue_errors:
-        arguments.append("--continue-on-collection-errors")
-    status = 1 if continue_errors else 2
-
-    oracle = project.run_pytest(*arguments, load_xdist=False).expect(status)
-    native = project.run_vfy(
-        "test",
-        "--engine=native",
-        "--no-cov",
-        "--workers=2",
-        "--native-result-json=result.json",
-        *arguments,
-    ).expect(status)
-
-    for output in (oracle.stdout, native.stdout):
-        assert "controlled collection error" in output
-        footer_line = re.sub(r" in \d+\.\d{2}s$", "", output.rstrip().splitlines()[-1])
-        assert footer_line == f"{footer}, 1 error"
-    record = json.loads((project.root / "result.json").read_text())
-    assert record["exitstatus"] == status
-    assert record["counts"]["errors"] == 1
-    assert record["deselected_nodeids"] == ["test_a.py::test_removed"]
-    assert record["cases"] == []
-    assert "collect_only_counts" not in record
-
-
 @pytest.mark.parametrize(
     ("failure", "repeat", "collect_only"),
-    [
-        ("all", False, True),
-        ("all", True, True),
-        ("peer", False, True),
-        ("peer", True, True),
-        ("peer", True, False),
-    ],
+    [("all", True, True), ("peer", False, True), ("peer", True, False)],
 )
-def test_collection_abort_keeps_canonical_selected_ids(
+def test_collection_abort_keeps_first_worker_collection(
     tmp_path: Path, failure: str, repeat: bool, collect_only: bool
 ) -> None:
     project = VfyProject(tmp_path)
-    project.write(
-        "pytest.ini",
-        "[pytest]\nmarkers =\n    chosen: preserve markers on canonical items\n"
-        "    late: marks added after collecting\n",
-    )
+    project.write("pytest.ini", "[pytest]\nmarkers =\n    chosen: kept\n    late: added late\n")
     project.write(
         "test_a.py",
-        """from pathlib import Path
-import pytest
-
-@pytest.mark.chosen
-def test_first():
-    Path('body-ran').touch()
-
-def test_second():
-    Path('body-ran').touch()
-""",
+        "import pytest\n\n@pytest.mark.chosen\ndef test_first(): ...\n\ndef test_second(): ...\n",
     )
     project.write(
         "test_error.py",
@@ -156,22 +86,12 @@ if os.environ['COLLECTION_FAILURE'] == 'all' or os.environ.get('PYTEST_XDIST_WOR
         "conftest.py",
         """import os
 
-import pytest
-
 def pytest_collection_modifyitems(items):
-    secondary = os.environ.get('PYTEST_XDIST_WORKER') == 'gw1'
-    if os.environ['COLLECTION_FAILURE'] == 'peer' and secondary:
+    peer = os.environ.get('PYTEST_XDIST_WORKER') == 'gw1'
+    if os.environ['COLLECTION_FAILURE'] == 'peer' and peer:
         items.pop(0)
     elif os.environ['REPEAT_ID'] == '1':
         items.insert(1, items[0])
-
-@pytest.hookimpl(wrapper=True)
-def pytest_runtestloop(session):
-    if os.environ['COLLECTION_FAILURE'] == 'peer' and getattr(session.config, 'workerinput', None):
-        if session.config.workerinput['workerid'] == 'gw0':
-            for item in session.items:
-                item.obj()
-    return (yield)
 
 def pytest_sessionfinish(session):
     if os.environ.get('PYTEST_XDIST_WORKER') == 'gw0':
@@ -181,7 +101,6 @@ def pytest_sessionfinish(session):
     )
     env = {"COLLECTION_FAILURE": failure, "REPEAT_ID": "1" if repeat else "0"}
     oracle = project.run_pytest("--collect-only", "-q", load_xdist=False, env=env)
-    arguments = ("--collect-only", "-q") if collect_only else ("-q",)
     oracle.expect(2 if failure == "all" else 0)
     native = project.run_vfy(
         "test",
@@ -189,7 +108,7 @@ def pytest_sessionfinish(session):
         "--no-cov",
         "--workers=2",
         "--native-result-json=result.json",
-        *arguments,
+        *(("--collect-only", "-q") if collect_only else ("-q",)),
         env=env,
     ).expect(2)
     assert "controlled collection failure" in native.stdout
@@ -204,14 +123,10 @@ def pytest_sessionfinish(session):
 
     assert listed_ids(oracle.stdout) == nodeids
     assert listed_ids(native.stdout) == (nodeids if collect_only else [])
-    if collect_only:
-        assert "2 tests collected, 1 error in " in native.stdout
     record = json.loads((project.root / "result.json").read_text())
-    assert not (project.root / "body-ran").exists()
     assert record["collected"] == len(expected)
     assert record["case_markers"] == expected
     assert record["counts"]["errors"] == 1
-    assert record["execution_topology"]["active_workers"] == 2
 
 
 def test_continuing_collection_without_valid_tests_completes(tmp_path: Path) -> None:

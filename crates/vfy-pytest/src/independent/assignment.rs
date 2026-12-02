@@ -30,19 +30,20 @@ pub(super) fn publish(
         .collect::<PyResult<Vec<_>>>()?;
     let result = Py::new(py, collection_result(py, suite)?)?;
     let selected = callback.call1((&nodeids, &result))?;
-    let invocation = &suite.context.invocation;
-    if invocation.is_primary_collection_worker()
-        && invocation.worker.borrow().is_none()
-        && let Some(observations) = &result.borrow(py).record().observations
-    {
-        *invocation.aborted_collection_markers.borrow_mut() =
-            Some(observations.case_markers.clone());
-    }
-    drop(result);
     if suite.context.invocation.surplus.get() {
         // A released spare retains the collection its session hooks observed,
         // while its native execution bindings contain no assigned tests.
         return select_indices(py, suite, &[]);
+    }
+    let invocation = &suite.context.invocation;
+    if invocation.is_parallel_worker()
+        && invocation.worker.borrow().is_none()
+        && let Some(observations) = &result.borrow(py).record().observations
+    {
+        // An aborted worker reports the collection it published, not the
+        // empty selection or the markers its session hooks add afterwards.
+        *invocation.aborted_collection_markers.borrow_mut() =
+            Some(observations.case_markers.clone());
     }
     if suite.context.invocation.demand_assignment() {
         // Demand workers retain the authenticated full collection; the cursor

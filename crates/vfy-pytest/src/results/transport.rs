@@ -61,8 +61,6 @@ pub(super) struct NativeParallelWorkerResult<Header = serde::de::IgnoredAny> {
     independent: Option<Header>,
     pub(super) result: NativeRunResultTransportOwned,
     #[serde(default)]
-    pub(super) collect_only_counts: Option<super::CollectOnlyCounts>,
-    #[serde(default)]
     pub(super) junit_properties: reporting::WorkerJUnitProperties,
     #[serde(default)]
     pub(super) metadata: Vec<(String, String)>,
