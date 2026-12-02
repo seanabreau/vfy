@@ -791,10 +791,13 @@
    "-e",
    ".",
    "--group",
-   "test"
+   "test",
+   "model-bakery==1.24.2",
+   "django==6.1.2",
+   "faker==40.43.0"
   ],
   "python": "3.13",
-  "notes": "Uses the upstream test group; upstream tox also disables randomly on its outer pytest run. Stock and vfy parity has not yet been verified for this recipe."
+  "notes": "Uses the upstream test group and lockfile versions for seeded random-generator test dependencies; upstream tox also disables randomly on its outer pytest run. Stock and vfy parity has not yet been verified for this recipe."
  },
  {
   "name": "pytest-testmon",
