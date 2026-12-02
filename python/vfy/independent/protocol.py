@@ -874,8 +874,7 @@ class Item(Node):
 
     @cached_property
     def location(self) -> tuple[str, int | None, str]:
-        path, lineno, domain = self.reportinfo()
-        return self.session._node_location_to_relpath(Path(path)), lineno, str(domain)
+        return native._pytest.independent_item_location(self)
 
     def repr_failure(self, excinfo: object) -> object:
         style = self.config.getoption("tbstyle", "auto")
@@ -914,11 +913,6 @@ class Function(Item):
         self._vfy_item_fields()
 
     reportinfo = native._pytest.NativeFunctionReportInfo()
-
-    @override
-    @cached_property
-    def location(self) -> tuple[str, int | None, str]:
-        return native._pytest.independent_item_location(self)
 
     @property
     def _fixtureinfo(self) -> FuncFixtureInfo:
