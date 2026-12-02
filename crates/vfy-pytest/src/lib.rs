@@ -222,6 +222,14 @@ fn register_junit(module: &Bound<'_, PyModule>) -> PyResult<()> {
 
 fn register_assertions(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(
+        assertions::pretty::independent_pretty_format,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        assertions::pretty::independent_pretty_builtin,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
         assertions::render_independent_assertion,
         module
     )?)?;
