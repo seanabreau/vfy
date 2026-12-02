@@ -961,7 +961,8 @@
    ".[testing]"
   ],
   "python": "3.13",
-  "notes": "testing extra from pyproject (tox [testenv] extras = testing)."
+  "pytest_args": ["--no-cov"],
+  "notes": "testing extra from pyproject (tox [testenv] extras = testing). Both routes disable coverage from upstream addopts."
  },
  {
   "name": "wcwidth",
