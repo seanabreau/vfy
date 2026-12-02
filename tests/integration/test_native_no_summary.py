@@ -125,6 +125,28 @@ def test_no_summary_duration_sections_match_pytest(
 
 
 @pytest.mark.parametrize("route", ["stock", "native"])
+def test_no_summary_reports_junit_path_like_pytest(tmp_path: Path, route: str) -> None:
+    project = VfyProject(tmp_path)
+    project.write("test_case.py", "def test_case(): pass\n")
+    args = ("--no-summary", "--durations=1", "--durations-min=0", "--junitxml=report.xml")
+    result = (
+        project.run_python("-m", "pytest", *args, env=_ENV)
+        if route == "stock"
+        else project.run_vfy("test", "--engine=pytest-native", "--no-cov", *args, env=_ENV)
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    lines = result.stdout.splitlines()
+    junit = [i for i, line in enumerate(lines) if "generated xml file" in line]
+    durations = [i for i, line in enumerate(lines) if "slowest" in line]
+    if tuple(map(int, pytest.version_tuple[:2])) >= (9, 2):
+        assert len(junit) == len(durations) == 1
+        assert junit[0] < durations[0]
+    else:
+        assert not junit
+        assert not durations
+
+
+@pytest.mark.parametrize("route", ["stock", "native"])
 def test_no_summary_preserves_pytest_version_hook_semantics(tmp_path: Path, route: str) -> None:
     project = VfyProject(tmp_path)
     project.write("test_case.py", "def test_case(): pass\n")

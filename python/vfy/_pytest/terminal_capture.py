@@ -237,6 +237,8 @@ def _render_native_terminal_summary(
 ) -> None:
     """Supply pytest's final summary from the Rust-owned aggregate."""
     if config.option.no_summary and tuple(map(int, pytest.version_tuple[:2])) >= (9, 2):
+        # Pytest 9.2 still runs the JUnit hook and the duration hook, in that order.
+        _write_xml_path(terminalreporter, config, result)
         if config.option.durations is not None:
             _write_native_durations(
                 terminalreporter, _native_summary_data(terminalreporter, config, result)
@@ -282,6 +284,14 @@ def _render_native_terminal_summary(
         for line in summary["short_lines"]:
             terminalreporter.write_line(line)
     _write_native_durations(terminalreporter, summary)
+    _write_xml_path(terminalreporter, config, result)
+
+    _bind_summary_stats(terminalreporter, lambda: summary)
+
+
+def _write_xml_path(
+    terminalreporter: TerminalReporter, config: Config, result: NativeRunResult
+) -> None:
     if (
         config.option.xmlpath
         and config.get_verbosity() >= 0
@@ -289,8 +299,6 @@ def _render_native_terminal_summary(
     ):
         xmlpath = os.path.abspath(os.path.expandvars(os.path.expanduser(config.option.xmlpath)))
         terminalreporter.write_sep("-", f"generated xml file: {xmlpath}")
-
-    _bind_summary_stats(terminalreporter, lambda: summary)
 
 
 def _write_native_durations(terminalreporter: TerminalReporter, summary: _TerminalSummary) -> None:
