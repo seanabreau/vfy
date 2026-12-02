@@ -41,8 +41,6 @@ def matching_receipts(recorded_pair: Path, tmp_path: Path) -> tuple[Path, Path, 
         record = json.loads(path.read_text())
         for route in routes:
             record[route]["provenance"]["environment"]["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = None
-            if route == "vfy":
-                record[route]["command"][4:4] = ["-p", "no:randomly", "-p", "no:cacheprovider"]
         path.write_text(json.dumps(record))
     path = bare / "example.json"
     record = json.loads(path.read_text())
@@ -75,7 +73,7 @@ def test_benchmark_accepts_current_corpus_inventories_and_rejects_stale_policy(
     full, bare, wheel = matching_receipts
     assert len(benchmark._inventories(full, bare, ["example"], wheel)) == 2
     outcomes = benchmark._route_gate("example", _example_entry(), full, bare, wheel)
-    assert benchmark._vfy_extra(outcomes) == ["-p", "no:randomly", "-p", "no:cacheprovider"]
+    assert benchmark._vfy_extra(outcomes) == ["-q", "-p", "no:randomly", "-p", "no:cacheprovider"]
     path = bare / "example.json"
     record = json.loads(path.read_text())
     del record["vfy"]["provenance"]["environment"]["PYTEST_DISABLE_PLUGIN_AUTOLOAD"]
@@ -97,7 +95,7 @@ def test_full_only_still_requires_parity_and_rejects_measured_benchmarks(
     entry = _example_entry()
     outcomes = benchmark._route_gate("example", entry, full, None, wheel)
     assert set(outcomes) == {"pytest", "vfy-full"}
-    assert benchmark._vfy_extra(outcomes) == ["-p", "no:randomly", "-p", "no:cacheprovider"]
+    assert benchmark._vfy_extra(outcomes) == ["-q", "-p", "no:randomly", "-p", "no:cacheprovider"]
     assert len(benchmark._inventories(full, None, ["example"], wheel)) == 1
     assert len(benchmark._receipt_hashes("example", full, None)) == 7
     path = full / "example.json"

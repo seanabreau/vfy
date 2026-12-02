@@ -40,7 +40,6 @@ jobs:
       - name: Compare native plugin adapters against reference and latest releases
         env:
           CORPUS_WORK: ${{ runner.temp }}/vfy-asyncio
-          CORPUS_VFY_ARGS: -p no:randomly -p no:cacheprovider
         run: |
           # CodSpeed owns the benchmark fixture in this comparison.
           uv pip uninstall --python .venv/bin/python pytest-benchmark
