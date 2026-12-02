@@ -382,6 +382,7 @@ impl NativeParallelWorker {
         let (collection, finish) = result.worker_session_warning_records();
         let worker_record = WorkerResultBundle {
             result: result.transport(),
+            collect_only_counts: result.collect_only_counts,
             junit_properties,
             metadata: metadata.unwrap_or_default(),
             collection_warnings: collection_warnings.map_or(collection, warning_records),

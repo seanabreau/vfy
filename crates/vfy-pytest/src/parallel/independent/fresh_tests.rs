@@ -63,6 +63,7 @@ pub(super) fn execution_document(
         independent: RecordHeader::for_worker(identity, index),
         bundle: super::super::WorkerResultBundle {
             result: result.transport(),
+            collect_only_counts: None,
             junit_properties: super::super::WorkerJUnitProperties::default(),
             metadata: Vec::new(),
             collection_warnings: Vec::new(),

@@ -53,7 +53,7 @@ impl NativeIndependentInvocation {
         let mut binding =
             crate::parallel::independent::InvocationBinding::read(py, directory, index)?;
         binding.assign(&worker.borrow(py))?;
-        lifecycle.mark_worker(binding.purpose());
+        lifecycle.mark_worker(binding.purpose(), index);
         if let Some(assignment) = binding.assignment() {
             lifecycle.bind_assignment(assignment);
         }
@@ -323,7 +323,7 @@ impl NativeIndependentInvocation {
         let mut owner = slf.borrow_mut();
         owner.state = State::Pending;
         let binding = binding?;
-        owner.lifecycle.mark_worker(binding.purpose());
+        owner.lifecycle.mark_worker(binding.purpose(), index);
         owner.worker = Some(binding);
         Ok(())
     }

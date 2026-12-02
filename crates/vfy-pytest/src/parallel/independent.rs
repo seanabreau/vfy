@@ -10,7 +10,7 @@ use super::{
     WorkerResultBundle, io_error, read_json, write_json_atomic,
 };
 use crate::independent::{Disposition, FailureOrigin, LifecycleStage};
-use crate::results::{NativeRunResult, NativeRunResultTransport};
+use crate::results::{CollectOnlyCounts, NativeRunResult, NativeRunResultTransport};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyWeakrefMethods, PyWeakrefReference};
@@ -122,6 +122,8 @@ struct ExecutionRecord<'a> {
 struct CollectionRecord<'a> {
     independent: RecordHeader,
     record: NativeRunResultTransport<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    collect_only_counts: Option<CollectOnlyCounts>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     collection_warnings: Vec<vfy_core::test_execution::WarningRecord>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -141,6 +143,8 @@ fn single_worker(width: usize, what: &str) -> PyResult<()> {
 pub(super) struct CollectionRecordOwned {
     independent: RecordHeader,
     pub(super) record: RunRecord,
+    #[serde(default)]
+    pub(super) collect_only_counts: Option<CollectOnlyCounts>,
     #[serde(default)]
     pub(super) collection_warnings: Vec<vfy_core::test_execution::WarningRecord>,
     #[serde(default)]
@@ -531,6 +535,7 @@ impl InvocationBinding {
                 let record = CollectionRecord {
                     independent: RecordHeader::for_worker(&self.identity, self.index),
                     record: result.transport(),
+                    collect_only_counts: result.collect_only_counts,
                     collection_warnings,
                     finish_warnings,
                 };

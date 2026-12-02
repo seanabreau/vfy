@@ -109,12 +109,9 @@ impl SummarySession {
         Ok(())
     }
 
-    pub(in crate::independent::reporting) fn result(
-        &self,
-        py: Python<'_>,
-    ) -> Option<Py<NativeRunResult>> {
+    fn active_result(&self, py: Python<'_>) -> Option<(Py<NativeRunResult>, SummaryOrigin)> {
         match &self.binding {
-            Binding::Active { result, .. } => Some(result.clone_ref(py)),
+            Binding::Active { result, origin } => Some((result.clone_ref(py), *origin)),
             Binding::Unbound | Binding::Closed => None,
         }
     }
@@ -162,7 +159,11 @@ fn history<'py>(reporter: &Bound<'py, PyAny>) -> PyResult<Bound<'py, NativeSessi
 }
 
 fn result(reporter: &Bound<'_, PyAny>) -> PyResult<Option<Py<NativeRunResult>>> {
-    Ok(history(reporter)?.borrow().summary.result(reporter.py()))
+    Ok(history(reporter)?
+        .borrow()
+        .summary
+        .active_result(reporter.py())
+        .map(|(result, _)| result))
 }
 
 pub(in crate::independent) fn begin_summary(reporter: &Bound<'_, PyAny>) -> PyResult<()> {
@@ -408,30 +409,43 @@ fn warning_locations(reporter: &Bound<'_, PyAny>, records: &[&WarningRecord]) ->
         .join("\n"))
 }
 
-/// Calculate the existing result-owned final counts for the reporter's renderer.
+/// Calculate the final counts for the reporter's renderer.
 pub(in crate::independent::reporting) fn summary_parts(
     reporter: &Bound<'_, PyAny>,
 ) -> PyResult<crate::reporting::SummaryStats> {
-    let result = result(reporter)?
-        .ok_or_else(|| PyRuntimeError::new_err("terminal summary result is not bound"))?;
+    use super::super::terminal_stats;
+
+    let py = reporter.py();
+    let active = history(reporter)?.borrow().summary.active_result(py);
+    let (result, origin) =
+        active.ok_or_else(|| PyRuntimeError::new_err("terminal summary result is not bound"))?;
     if reporter
         .getattr("config")?
         .call_method1("getoption", ("collect_only", false))?
         .is_truthy()?
     {
-        let (selected, deselected) = {
-            let result = result.borrow(reporter.py());
-            let record = result.record();
-            (record.collected, record.deselected_nodeids.len())
+        return match origin {
+            SummaryOrigin::Serial => terminal_stats::live_collect_only_parts(reporter),
+            SummaryOrigin::WorkerMerge { .. } => {
+                let (collected, deselected) = {
+                    let result = result.borrow(py);
+                    if let Some(counts) = result.collect_only_counts {
+                        (counts.collected, counts.deselected)
+                    } else {
+                        let record = result.record();
+                        let deselected = record.deselected_nodeids.len();
+                        (record.collected + deselected, deselected)
+                    }
+                };
+                let errors = terminal_stats::bucket_count(reporter, "error")?;
+                terminal_stats::collect_only_parts(
+                    py,
+                    || Ok(collected.into_pyobject(py)?.into_any()),
+                    deselected,
+                    errors,
+                )
+            }
         };
-        let py = reporter.py();
-        let errors = super::super::terminal_stats::bucket_count(reporter, "error")?;
-        return super::super::terminal_stats::collect_only_parts(
-            py,
-            || Ok((selected + deselected).into_pyobject(py)?.into_any()),
-            deselected,
-            errors,
-        );
     }
     let warning_count = warnings(reporter)?.len();
     let options = PyDict::new(reporter.py());

@@ -56,9 +56,18 @@ fn phase_outcomes(
     })
 }
 
+/// Reporter observations for a completed independent collect-only worker.
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CollectOnlyCounts {
+    pub(crate) collected: usize,
+    pub(crate) deselected: usize,
+}
+
 #[pyclass(module = "vfy._native._pytest")]
 pub struct NativeRunResult {
     record: RunRecord,
+    pub(crate) collect_only_counts: Option<CollectOnlyCounts>,
     warning_messages: Vec<(String, Py<PyAny>)>,
     report_locations: Option<Vec<(String, ReportLocation)>>,
     worker_graphs: Option<Vec<Vec<Option<serde_json::Value>>>>,
@@ -372,6 +381,7 @@ pub(crate) fn native_run_result(
 ) -> NativeRunResult {
     NativeRunResult {
         record,
+        collect_only_counts: None,
         warning_messages: Vec::new(),
         report_locations,
         worker_graphs: None,

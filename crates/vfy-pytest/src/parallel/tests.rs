@@ -263,6 +263,7 @@ fn nested_worker_transport_preserves_capture_and_locations_and_rejects_corruptio
     ]});
     let bundle = WorkerResultBundle {
         result: result.transport(),
+        collect_only_counts: None,
         junit_properties: serde_json::from_value(properties.clone())
             .expect("worker suite properties decode"),
         metadata: Vec::new(),
