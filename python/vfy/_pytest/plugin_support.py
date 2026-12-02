@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 # pytest's own pytester plug-ins, which native execution runs unchanged.
 PYTESTER_PLUGIN_NAMES = frozenset({"pytester", "pytester_assertions"})
 PYTEST_RANDOMLY_PLUGIN_NAMES = frozenset({"randomly", "pytest_randomly"})
+PYTEST_ENV_PLUGIN_NAMES = frozenset({"env", "pytest_env.plugin"})
 PYTEST_RANDOMLY_PHASE_HOOKS = frozenset(
     {"pytest_runtest_setup", "pytest_runtest_call", "pytest_runtest_teardown"}
 )
@@ -187,6 +188,38 @@ def _module_source(name: str) -> str | None:
     return spec.origin if spec.origin.endswith(".py") else None
 
 
+def _reviewed_env_distribution(distribution: Distribution) -> bool:
+    return (
+        distribution.metadata["Name"].lower() == "pytest-env"
+        and distribution.version == "1.8.8"
+        and [
+            (entry.name, entry.value)
+            for entry in distribution.entry_points
+            if entry.group == "pytest11"
+        ]
+        == [("env", "pytest_env.plugin")]
+    )
+
+
+def trusted_native_env_plugin(plugin: object, plugin_name: str) -> bool:
+    if (
+        plugin_name not in PYTEST_ENV_PLUGIN_NAMES
+        or not isinstance(plugin, ModuleType)
+        or plugin.__name__ != "pytest_env.plugin"
+        or sys.modules.get("pytest_env.plugin") is not plugin
+    ):
+        return False
+    origin = getattr(plugin, "__file__", None)
+    installed = installed_plugin_distribution("pytest-env")
+    return (
+        isinstance(origin, str)
+        and installed is not None
+        and _reviewed_env_distribution(installed)
+        and Path(origin).resolve()
+        == Path(str(installed.locate_file("pytest_env/plugin.py"))).resolve()
+    )
+
+
 def _reviewed_randomly_distribution(distribution: Distribution) -> bool:
     metadata = distribution.metadata
     return (
@@ -258,7 +291,13 @@ def native_compatible_entry_points(
     operation and pass the result to the helpers below.
     """
     admitted = set()
-    for distribution, declared in installed_pytest_plugins() if plugins is None else plugins:
+    discovered = installed_pytest_plugins() if plugins is None else plugins
+    has_env_distribution = any(
+        any(entry.name == "env" for entry in declared)
+        and distribution.metadata["Name"].lower() == "pytest-env"
+        for distribution, declared in discovered
+    )
+    for distribution, declared in discovered:
         entries = [
             entry
             for entry in declared
@@ -268,6 +307,15 @@ def native_compatible_entry_points(
             continue
         files = {str(path).replace("\\", "/"): path for path in distribution.files or ()}
         for entry in entries:
+            # Reserve both aliases: structural compatibility must not bypass
+            # the reviewed early-hook provider and version.
+            if entry.value == "pytest_env.plugin" or (entry.name == "env" and has_env_distribution):
+                if (entry.name, entry.value) == (
+                    "env",
+                    "pytest_env.plugin",
+                ) and _reviewed_env_distribution(distribution):
+                    admitted.add((entry.name, entry.value))
+                continue
             relative = entry.value.replace(".", "/")
             recorded = files.get(f"{relative}.py") or files.get(f"{relative}/__init__.py")
             source = (

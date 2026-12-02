@@ -5,13 +5,14 @@
 use super::compile::case_item;
 use super::fixture_setup::{FixtureRequestOrigin, FixtureSetupPlan, fixture_request};
 use super::model::{
-    CachedFixtureErrorTraceback, FixtureStack, FixtureUse, TestBindings, XfailMode, XfailPlan,
+    CachedFixtureErrorTraceback, FixtureParamIndex, FixtureStack, FixtureUse, TestBindings,
+    XfailMode, XfailPlan,
 };
 use super::request::NativeRequest;
 use super::runtime::{FixtureOutcome, PackageSetup, SharedRuntime, register_node_finalizer};
 use crate::lifecycle::LifecycleService;
 use crate::results::ReportLocation;
-use pyo3::exceptions::{PyAttributeError, PyRuntimeError, PyValueError};
+use pyo3::exceptions::{PyAttributeError, PyKeyError, PyRuntimeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::{
     Bound, Py, PyAnyMethods, PyDictMethods, PyErr, PyResult, PyTypeMethods, Python,
@@ -124,7 +125,9 @@ pub(super) fn select_fixture_use(
     let Some(resolution) = test.resolve_fixture(fixtures, name, same_name_depth) else {
         return Ok(None);
     };
-    let param = if resolution.source == vfy_core::test_plan::FixtureChainSource::Dynamic {
+    let (param, param_index) = if resolution.source
+        == vfy_core::test_plan::FixtureChainSource::Dynamic
+    {
         let params = bindings
             .fixture_state
             .as_ref()
@@ -144,15 +147,29 @@ pub(super) fn select_fixture_use(
             .get(resolution.chain_index)
             .ok_or_else(|| PyRuntimeError::new_err("dynamic fixture parameter slot is missing"))?
             .as_ref()
+            .map_or((None, FixtureParamIndex::Position(0)), |parameter| {
+                (
+                    Some(parameter.value.clone_ref(py)),
+                    FixtureParamIndex::Object(parameter.index.clone_ref(py)),
+                )
+            })
+    } else if let Some(compact) = &bindings.compact
+        && let Some((_, value)) = compact
+            .callspec
+            .params
+            .iter()
+            .find(|(candidate, _)| candidate == name)
+    {
+        let index = compact
+            .callspec
+            .parameter_index(name)
+            .ok_or_else(|| PyKeyError::new_err(name.to_owned()))?;
+        (
+            Some(value.clone_ref(py)),
+            FixtureParamIndex::Position(index),
+        )
     } else {
-        bindings.compact.as_ref().and_then(|compact| {
-            compact
-                .callspec
-                .params
-                .iter()
-                .find(|(candidate, _)| candidate == name)
-                .map(|(_, value)| value)
-        })
+        (None, FixtureParamIndex::Position(0))
     };
     let use_ = resolution.use_;
     Ok(Some(FixtureUse {
@@ -162,7 +179,8 @@ pub(super) fn select_fixture_use(
             .unwrap_or_default()
             .to_owned(),
         cache_scope: use_.cache_scope,
-        param: param.map(|value| value.clone_ref(py)),
+        param,
+        param_index,
     }))
 }
 
@@ -367,6 +385,7 @@ pub(super) fn fixture_scope_mismatch(
             requesting_scope,
             fixture_name: Some(name.to_owned()),
             param: None,
+            param_index: None,
             fixture_stack: fixture_stack.clone(),
         },
     )?;

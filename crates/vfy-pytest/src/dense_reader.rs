@@ -33,7 +33,7 @@ pub(crate) struct DenseCallSpecReader {
 
 pub(crate) struct ParameterFields {
     pub(crate) value: Option<Py<PyAny>>,
-    pub(crate) index_present: bool,
+    pub(crate) index: Option<Py<PyAny>>,
 }
 
 impl DenseCallSpecReader {
@@ -238,29 +238,27 @@ impl DenseCallSpecReader {
         let Ok(anchor) = anchor.cast_exact::<NativeDenseCallSpecRow>() else {
             return Ok(None);
         };
-        let (value, index_present) = {
+        let (value, index) = {
             let anchor = anchor.borrow();
             let value = match anchor.parameter_mapping_item(py, callspec, &raw, "params", name)? {
                 ParameterMappingItem::Fallback => return Ok(None),
                 ParameterMappingItem::Missing => {
                     return Ok(Some(ParameterFields {
                         value: None,
-                        index_present: false,
+                        index: None,
                     }));
                 }
                 ParameterMappingItem::Value(value) => value,
             };
-            let index = anchor.parameter_mapping_item(py, callspec, &raw, "indices", name)?;
-            if matches!(index, ParameterMappingItem::Fallback) {
-                return Ok(None);
-            }
-            (Some(value), matches!(index, ParameterMappingItem::Value(_)))
+            let index = match anchor.parameter_mapping_item(py, callspec, &raw, "indices", name)? {
+                ParameterMappingItem::Fallback => return Ok(None),
+                ParameterMappingItem::Missing => None,
+                ParameterMappingItem::Value(index) => Some(index),
+            };
+            (Some(value), index)
         };
         // No Python callbacks or tracked allocations occur between the two
         // clones. Scope lookup remains on the existing Python path afterward.
-        Ok(Some(ParameterFields {
-            value,
-            index_present,
-        }))
+        Ok(Some(ParameterFields { value, index }))
     }
 }

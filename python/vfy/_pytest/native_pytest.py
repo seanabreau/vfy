@@ -798,13 +798,10 @@ def pytest_terminal_summary(
     terminalreporter: TerminalReporter, config: Config
 ) -> Generator[None, None, None]:
     """Render the native summary while keeping pytest's transient report stats compatible."""
-    if is_native_xdist(config):
-        yield
-        return
     result = config.stash.get(_result_key, None)
     if result is None:
         result = config.stash.get(_interrupted_result_key, None)
-    if result is None:
+    if result is None or is_native_xdist(config):
         yield
         return
     if parallel.is_parallel() and not parallel.is_worker():
