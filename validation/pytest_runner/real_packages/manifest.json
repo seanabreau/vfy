@@ -1,5 +1,47 @@
 [
  {
+  "name": "aiofiles",
+  "url": "https://github.com/Tinche/aiofiles",
+  "commit": "9d1acc1ebd5dc80bbf76f533d29c2f27f0fb54ff",
+  "install": [
+   "-e",
+   ".",
+   "--group",
+   "test"
+  ],
+  "python": "3.13",
+  "notes": "Uses the upstream test group, including pytest-asyncio. Stock and vfy parity has not yet been verified for this recipe."
+ },
+ {
+  "name": "aiohttp",
+  "url": "https://github.com/aio-libs/aiohttp",
+  "commit": "9817ce7bff72e60da36e67a2f6f7f88ca16b1790",
+  "install": [
+   "-e",
+   ".",
+   "-r",
+   "requirements/test.in"
+  ],
+  "python": "3.13",
+  "notes": "Initializes the llhttp git submodule required by the build. Uses upstream test.in rather than its compiled lock, whose pytest 9.2 pin conflicts with the corpus pytest 9.1.1. Stock and vfy parity has not yet been verified for this recipe.",
+  "pre": [
+   "git submodule update --init"
+  ]
+ },
+ {
+  "name": "anyio",
+  "url": "https://github.com/agronholm/anyio",
+  "commit": "5a4ee361199c75319305ff01f9c87bcffddc738b",
+  "install": [
+   "-e",
+   ".[trio]",
+   "--group",
+   "test"
+  ],
+  "python": "3.13",
+  "notes": "The test dependency group and trio extra provide the upstream asyncio and Trio backends. Stock and vfy parity has not yet been verified for this recipe."
+ },
+ {
   "name": "arrow",
   "url": "https://github.com/arrow-py/arrow",
   "commit": "2224255c4acc594d734cef0bbc83360452a67983",
@@ -221,6 +263,19 @@
   "notes": "First try with requirements/tests gave 4292 passed, 358 skipped (expected 4,026 passed, 584 skipped). Trying the test extra (pytest only) to match the expected skip set."
  },
  {
+  "name": "fastapi",
+  "url": "https://github.com/fastapi/fastapi",
+  "commit": "0f7b6fd38a70f53680cc4b78123873c41c6ae04a",
+  "install": [
+   "-e",
+   ".[standard]",
+   "--group",
+   "tests"
+  ],
+  "python": "3.13",
+  "notes": "Uses upstream tests dependency group and standard extra. Stock and vfy parity has not yet been verified for this recipe."
+ },
+ {
   "name": "filelock",
   "url": "https://github.com/tox-dev/filelock",
   "commit": "22f0776dd499690d71d2e6d2f95e1662a76db75d",
@@ -309,6 +364,20 @@
   ],
   "python": "3.13",
   "notes": "Test deps are the [dependency-groups] testing group: pytest>=8.3.3,<10 (harness pin pytest==9.1.1 used), pytest-cov, pytest-xdist (not used, no -n), hypothesis<7 (property tests run in the default collection). Project pytest config: testpaths=tests. The vfy-route differences recorded in seed-1 (hypothesis differing_executors health check) are not part of the stock run."
+ },
+ {
+  "name": "httpcore",
+  "url": "https://github.com/encode/httpcore",
+  "commit": "10a658221deb38a4c5b16db55ab554b0bf731707",
+  "install": [
+   "-e",
+   ".[asyncio,trio,http2,socks]",
+   "pytest-httpbin==2.0.0",
+   "pytest-trio==0.8.0",
+   "werkzeug<3.1"
+  ],
+  "python": "3.13",
+  "notes": "Uses the test dependencies from requirements.txt, replacing its pytest 8.2.2 pin with the corpus pin. Stock and vfy parity has not yet been verified for this recipe."
  },
  {
   "name": "HTTPX",
@@ -579,6 +648,19 @@
   "notes": "test extra from pyproject (pytest, pytest-cov, pytest-benchmark)."
  },
  {
+  "name": "platformdirs",
+  "url": "https://github.com/tox-dev/platformdirs",
+  "commit": "f05a38eef39b0c1703043c4745fb1b77ffcfaafd",
+  "install": [
+   "-e",
+   ".",
+   "--group",
+   "test"
+  ],
+  "python": "3.13",
+  "notes": "Uses the upstream test dependency group. Stock and vfy parity has not yet been verified for this recipe."
+ },
+ {
   "name": "pluggy",
   "url": "https://github.com/pytest-dev/pluggy",
   "commit": "20950ae1a494ce2f0bfce5d821e10a0b1cc2b82b",
@@ -590,6 +672,35 @@
   ],
   "python": "3.13",
   "notes": "testing group. Matches."
+ },
+ {
+  "name": "pydantic",
+  "url": "https://github.com/pydantic/pydantic",
+  "commit": "fe726a9923f361e52b389a91a506868b0bb21d33",
+  "install": [
+   "-e",
+   ".[email]",
+   "--group",
+   "dev"
+  ],
+  "python": "3.13",
+  "notes": "Uses the upstream dev test dependencies and email extra; UV_NO_CONFIG avoids its uv >=0.13 requirement when resolving with uv 0.12. Stock and vfy parity has not yet been verified for this recipe.",
+  "env": {
+   "UV_NO_CONFIG": "1"
+  }
+ },
+ {
+  "name": "pydantic-settings",
+  "url": "https://github.com/pydantic/pydantic-settings",
+  "commit": "83f795e1a9202130188e7cefe7979aa06ee5b6b8",
+  "install": [
+   "-e",
+   ".[yaml]",
+   "--group",
+   "testing"
+  ],
+  "python": "3.13",
+  "notes": "Uses the upstream testing group and yaml extra. Stock and vfy parity has not yet been verified for this recipe."
  },
  {
   "name": "Pygments",
@@ -620,6 +731,67 @@
   "python": "3.13"
  },
  {
+  "name": "pytest-asyncio",
+  "url": "https://github.com/pytest-dev/pytest-asyncio",
+  "commit": "94366a2b91a1fabad238acafdd85f85239d89815",
+  "install": [
+   "-e",
+   ".",
+   "--group",
+   "test"
+  ],
+  "python": "3.13",
+  "notes": "Uses the upstream test group and configured async examples; pytest is installed by the corpus. Stock and vfy parity has not yet been verified for this recipe."
+ },
+ {
+  "name": "pytest-cov",
+  "url": "https://github.com/pytest-dev/pytest-cov",
+  "commit": "a8cb1260170754f2aff9022cfd252c488098e813",
+  "install": [
+   "-e",
+   ".[testing]",
+   "celery[redis]",
+   "testcontainers[redis]"
+  ],
+  "python": "3.13",
+  "notes": "Uses the upstream tox testing extra and test dependencies. Some tests may require container services. Stock and vfy parity has not yet been verified for this recipe."
+ },
+ {
+  "name": "pytest-httpx",
+  "url": "https://github.com/Colin-b/pytest_httpx",
+  "commit": "7d6e82d21afd9c9225d8cc9b809040579995e97d",
+  "install": [
+   "-e",
+   ".[testing]"
+  ],
+  "python": "3.13",
+  "notes": "Uses the upstream testing extra with pytest-asyncio and pytest-cov. Stock and vfy parity has not yet been verified for this recipe."
+ },
+ {
+  "name": "pytest-mock",
+  "url": "https://github.com/pytest-dev/pytest-mock",
+  "commit": "6d5c65467b0eb235e95ae04378d0de0f3d7a0d0e",
+  "install": [
+   "-e",
+   ".[dev]"
+  ],
+  "python": "3.13",
+  "notes": "Uses the upstream dev extra including pytest-asyncio. Stock and vfy parity has not yet been verified for this recipe."
+ },
+ {
+  "name": "pytest-randomly",
+  "url": "https://github.com/pytest-dev/pytest-randomly",
+  "commit": "40a2b2b5f7424b544236f5ae08d70bb2c6ae7cc4",
+  "install": [
+   "-e",
+   ".",
+   "--group",
+   "test"
+  ],
+  "python": "3.13",
+  "notes": "Uses the upstream test group; upstream tox also disables randomly on its outer pytest run. Stock and vfy parity has not yet been verified for this recipe."
+ },
+ {
   "name": "pytest-testmon",
   "url": "https://github.com/tarpas/pytest-testmon",
   "commit": "dccc58d2ed8edec98096ff1974acb7c07d3e3482",
@@ -632,6 +804,32 @@
   ],
   "python": "3.13",
   "notes": "Test deps from tox.ini [testenv] deps (pytest-mock, coverage<8, pytest-cov 7 env). No test extra declared."
+ },
+ {
+  "name": "pytest-timeout",
+  "url": "https://github.com/pytest-dev/pytest-timeout",
+  "commit": "4babcace951cb17d1be2909504fb9570d09fe007",
+  "install": [
+   "-e",
+   ".",
+   "pexpect",
+   "ipdb",
+   "pytest-cov",
+   "pytest-github-actions-annotate-failures"
+  ],
+  "python": "3.13",
+  "notes": "Uses the upstream tox test dependencies. Stock and vfy parity has not yet been verified for this recipe."
+ },
+ {
+  "name": "pytest-xdist",
+  "url": "https://github.com/pytest-dev/pytest-xdist",
+  "commit": "da9a3050b5940fa1f7dbfbcd2f7b989348cce868",
+  "install": [
+   "-e",
+   ".[testing]"
+  ],
+  "python": "3.13",
+  "notes": "Uses the upstream tox testing extra. The upstream tests include pytester-driven nested xdist executions. Stock and vfy parity has not yet been verified for this recipe."
  },
  {
   "name": "python-dotenv",
@@ -647,6 +845,32 @@
   "notes": "tox.ini [testenv] deps are pytest, pytest-cov, click, and ipython on py310-py314. click is installed (tests/conftest.py imports click.testing). ipython is NOT installed: with it, tests/test_ipython.py runs its 4 tests and the expected 280 passed / 5 skipped does not match (284 passed / 4 skipped). Without IPython, that module's importorskip skips it as one skip, which gives 280 passed / 5 skipped. Stock run from the checkout root with no --cov. Permission-based skips are root-dependent (the run is as root). Note: the 'dotenv' console script must come from the venv; the harness prepends .venv/bin to PATH."
  },
  {
+  "name": "python-json-logger",
+  "url": "https://github.com/nhairs/python-json-logger",
+  "commit": "3fd29baab47a0ef25d7bbcca87417747988066b6",
+  "install": [
+   "-e",
+   ".",
+   "--group",
+   "dev"
+  ],
+  "python": "3.13",
+  "notes": "Uses the upstream dev dependency group. The configured testpaths excludes the separate benchmark suite. Stock and vfy parity has not yet been verified for this recipe."
+ },
+ {
+  "name": "python-multipart",
+  "url": "https://github.com/Kludex/python-multipart",
+  "commit": "ae4f6e70c7356aa7e7d57c4479912b5f31712faf",
+  "install": [
+   "-e",
+   ".",
+   "--group",
+   "dev"
+  ],
+  "python": "3.13",
+  "notes": "Uses the upstream dev group including its pytest 9.1.1 pin. Stock and vfy parity has not yet been verified for this recipe."
+ },
+ {
   "name": "python-semver",
   "url": "https://github.com/python-semver/python-semver",
   "commit": "bcd151fa63df3053b9f30e698e9ae1020187be1a",
@@ -658,6 +882,17 @@
   ],
   "python": "3.13",
   "notes": "test group (pytest<=9.1.1 is satisfied by the harness pin). Matches."
+ },
+ {
+  "name": "PyYAML",
+  "url": "https://github.com/yaml/pyyaml",
+  "commit": "29d7735966c3dbb9043bb3975a372d12f3e2fe75",
+  "install": [
+   "-e",
+   "."
+  ],
+  "python": "3.13",
+  "notes": "Upstream tox test environment declares pytest only, supplied by the corpus. Stock and vfy parity has not yet been verified for this recipe."
  },
  {
   "name": "Requests",
@@ -711,6 +946,43 @@
   ],
   "python": "3.13",
   "notes": "mypy only, as CI (pip install pytest mypy); no test extras declared. Matches."
+ },
+ {
+  "name": "sentry-sdk",
+  "url": "https://github.com/getsentry/sentry-python",
+  "commit": "d8604640a18d7e3b4b0c38adbdd2043136862745",
+  "install": [
+   "-e",
+   ".",
+   "--group",
+   "test",
+   "brotli",
+   "executing",
+   "httpcore[asyncio,http2]",
+   "jsonschema",
+   "pysocks",
+   "pytest-asyncio",
+   "pytest-forked",
+   "pytest-timeout",
+   "pytest-localserver",
+   "socksio",
+   "werkzeug"
+  ],
+  "python": "3.13",
+  "notes": "Uses the upstream test group and common tox dependencies; integration suites may require additional services. Stock and vfy parity has not yet been verified for this recipe."
+ },
+ {
+  "name": "sniffio",
+  "url": "https://github.com/python-trio/sniffio",
+  "commit": "6996e05d9b9debe32f42f709c8041e744f850478",
+  "install": [
+   "-e",
+   ".",
+   "--group",
+   "test"
+  ],
+  "python": "3.13",
+  "notes": "Uses the upstream test dependency group. Stock and vfy parity has not yet been verified for this recipe."
  },
  {
   "name": "sortedcontainers",
@@ -778,6 +1050,18 @@
   ],
   "python": "3.13",
   "notes": "widechars extra plus numpy and pandas, as the project CI job (pip install pytest pytest-cov numpy pandas wcwidth). Without numpy, pandas and wcwidth, 60 tests skip. Matches."
+ },
+ {
+  "name": "tenacity",
+  "url": "https://github.com/jd/tenacity",
+  "commit": "72a0d432ffbd14ef7f5d8d41798a3c296db53cfd",
+  "install": [
+   "-e",
+   ".[test]",
+   "trio"
+  ],
+  "python": "3.13",
+  "notes": "Uses the upstream test extra and trio from the dev group. Stock and vfy parity has not yet been verified for this recipe."
  },
  {
   "name": "termcolor",
@@ -867,6 +1151,19 @@
   "notes": "Excluded in seed-1 (no stock baseline). Latest default-branch (master) commit on or before 2026-10-22 is 8915fc25, 2021-02-01 (Release); the repo has no later commits. test_requirements.txt pins pytest==5.0.1 (old); the harness pin pytest 9.1.1 is used instead. setup.cfg has [tool:pytest] addopts '--junitxml=testreport.xml --strict -r fEsxXw'. RESULT: NOT REPRODUCED, stock pytest segfaults (exit -11) in the built C extension: tri_struct._cstruct, in tests/test_struct.py::test_missing_method (after 37 tests). With the .so moved aside (pure-Python import), that test passes, so the crash is the C extension on CPython 3.13. Not chased further per the give-up rule."
  },
  {
+  "name": "trio",
+  "url": "https://github.com/python-trio/trio",
+  "commit": "b6aea0f6e5bd4994b1ffb4eb0dc851189f9bdfbd",
+  "install": [
+   "-e",
+   ".",
+   "-r",
+   "test-requirements.in"
+  ],
+  "python": "3.13",
+  "notes": "Uses the upstream test requirements; project configuration loads its pytest plugin. Stock and vfy parity has not yet been verified for this recipe."
+ },
+ {
   "name": "typeguard",
   "url": "https://github.com/agronholm/typeguard",
   "commit": "cb8cee7a17af49498ad2465bbbdf8bfa8bf41a53",
@@ -917,6 +1214,19 @@
   ],
   "python": "3.13",
   "notes": "noxfile: uv sync --group dev --extra socks,brotli,zstd,h2. Installed non-editable: the hatch-vcs generated urllib3/_version.py is missing from an editable install. Failures match (11 failed, 1 error). Passed/skipped/xfailed do not: 2476/317/4 here vs 2181/614/2 expected. The totals match (2809 items). Not explained; the skip split depends on the environment (OpenSSL TLSv1 and TLSv1.1 tests skip 126 each here, IPv6, and the requires_network route check)."
+ },
+ {
+  "name": "uvicorn",
+  "url": "https://github.com/encode/uvicorn",
+  "commit": "eb632e0134187ed56cf9b434bbfdc4c06f1c9767",
+  "install": [
+   "-e",
+   ".",
+   "--group",
+   "dev"
+  ],
+  "python": "3.13",
+  "notes": "Uses the upstream development group. Its configured xdist worker count is retained. Stock and vfy parity has not yet been verified for this recipe."
  },
  {
   "name": "vcrpy",
