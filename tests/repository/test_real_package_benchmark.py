@@ -366,6 +366,73 @@ def test_timing_honors_recipe_timeout(tmp_path: Path, monkeypatch: pytest.Monkey
     )
 
 
+@pytest.mark.parametrize(
+    ("reported_names", "parallel", "matches"),
+    [
+        (["test_one", "test_two"], False, True),
+        (["test_two", "test_one"], False, False),
+        (["test_two", "test_one"], True, True),
+        (["test_one", "test_other"], True, False),
+        (None, False, False),
+    ],
+)
+def test_timing_can_check_each_sample_against_preflight_cases(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    reported_names: list[str] | None,
+    parallel: bool,
+    matches: bool,
+) -> None:
+    def captured(command: Sequence[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        flag, _, path = command[-1].partition("=")
+        assert flag == "--junitxml"
+        if reported_names is not None:
+            body = "".join(
+                f'<testcase classname="test_example" name="{n}"/>' for n in reported_names
+            )
+            Path(path).write_text(f"<testsuite>{body}</testsuite>")
+        return subprocess.CompletedProcess(command, 0, "2 passed in 0.01s\n", "")
+
+    monkeypatch.setattr(benchmark, "run_captured", captured)
+    settings = {
+        "command": ["fake"],
+        "env": {},
+        "expected_cases": [["test_example", "test_one", []], ["test_example", "test_two", []]],
+        "parallel_cases": parallel,
+    }
+    if matches:
+        result = benchmark._sample(
+            "example",
+            {},
+            tmp_path,
+            tmp_path,
+            tmp_path,
+            "pytest",
+            settings,
+            {"passed": 2},
+            "sample",
+            0,
+        )
+        assert result["case_parity"]
+        assert result["case_report_sha256"] == benchmark._digest(
+            tmp_path / "example/sample-00-pytest/cases.xml"
+        )
+    else:
+        with pytest.raises(ValueError, match="sample JUnit outcomes differ or are missing"):
+            benchmark._sample(
+                "example",
+                {},
+                tmp_path,
+                tmp_path,
+                tmp_path,
+                "pytest",
+                settings,
+                {"passed": 2},
+                "sample",
+                0,
+            )
+
+
 def test_timing_rejects_changed_counts_and_retains_diagnostic_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
