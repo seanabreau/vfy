@@ -256,3 +256,43 @@ def test_uses_declared_plugin(declared_fixture):
 """,
     )
     assert _differential(project).returncode == 0
+
+
+def test_nested_classes_collect_with_parent_fixtures_and_marks(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_nested.py",
+        """import pytest
+
+@pytest.mark.usefixtures("outer")
+class TestOuter:
+    @pytest.fixture
+    def outer(self, request):
+        assert isinstance(self, TestOuter)
+        assert request.cls is not None
+        return "outer fixture"
+
+    def test_outer(self, outer):
+        assert outer == "outer fixture"
+
+    class TestInner:
+        def test_inner(self, request):
+            assert request.cls is TestOuter.TestInner
+            assert request.node.nodeid == "test_nested.py::TestOuter::TestInner::test_inner"
+            assert "outer" in request.fixturenames
+            assert request.getfixturevalue("outer") == "outer fixture"
+
+    class TestHidden:
+        __test__ = False
+
+        def test_hidden(self):
+            pytest.fail("hidden test class")
+""",
+    )
+    nested = "test_nested.py::TestOuter::TestInner::test_inner"
+    for engine in ENGINE_NAMES:
+        collected = _run(project, engine, "--collect-only")
+        collected.expect(0)
+        assert nested in collected.stdout
+    assert _differential(project).returncode == 0
+    assert _differential(project, nested).returncode == 0
