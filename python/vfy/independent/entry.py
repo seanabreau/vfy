@@ -157,13 +157,7 @@ def main(
             except BaseException as error:
                 if owner.disposition != "return" or owner.exitstatus is None:
                     raise
-                if isinstance(
-                    error,
-                    (native._pytest.IndependentUsageError, native._pytest.UnsupportedFeatureError),
-                ):
-                    sys.stderr.write(f"vfy independent usage error: {error}\n")
-                else:
-                    _report_startup_error(error)
+                _report_startup_error(error, inline=inline)
                 return owner.exitstatus
             if result is None:
                 if owner.exitstatus is None:
@@ -187,11 +181,17 @@ def main(
             owner.close()
 
 
-def _report_startup_error(error: BaseException) -> None:
-    """Describe a conftest import error that ended startup, as pytest does.
-
-    The session reports every other startup error through its own hooks.
-    """
+def _report_startup_error(error: BaseException, *, inline: bool) -> None:
+    """Report the usage or conftest import error recorded during startup."""
+    if inline and isinstance(error, native._pytest.IndependentUsageError):
+        for message in error.args:
+            sys.stderr.write(f"ERROR: {message}\n\n")
+        return
+    if isinstance(
+        error, (native._pytest.IndependentUsageError, native._pytest.UnsupportedFeatureError)
+    ):
+        sys.stderr.write(f"vfy independent usage error: {error}\n")
+        return
     from .errors import ConftestImportFailure  # noqa: PLC0415 - error path only
 
     if isinstance(error, ConftestImportFailure):

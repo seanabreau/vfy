@@ -286,3 +286,29 @@ def test_outer_after_inline(tmp_path):
     )
     candidate.expect(0)
     assert json.loads(observation.read_text()) == expected
+
+
+def test_pytester_inline_usage_error_matches_stock_stderr(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write("pytest.ini", "[pytest]\n")
+    project.write(
+        "test_parent.py",
+        '''import pytest
+
+def test_inline_usage_error(pytester):
+    pytester.makeconftest("""
+        import pytest
+
+        def pytest_configure(config):
+            raise pytest.UsageError("invalid inline option")
+    """)
+    result = pytester.runpytest("-q")
+    assert result.ret == pytest.ExitCode.USAGE_ERROR
+    assert result.errlines == ["ERROR: invalid inline option", ""]
+''',
+    )
+    env = {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+    stock = project.run_engine("stock", "-q", "-p", "pytester", env=env)
+    stock.expect(0)
+    candidate = project.run_engine("native", "-q", "-p", "pytester", env=env)
+    candidate.expect(0)
