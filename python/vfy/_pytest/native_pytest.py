@@ -266,8 +266,9 @@ def _validate_trio_configuration(config: Config) -> None:
         return
     for name in PYTEST_TRIO_PLUGIN_NAMES:
         if trusted_pytest_trio_plugin(config.pluginmanager.get_plugin(name), name):
-            mode = config.getoption("asyncio_mode", default=None)
-            if (mode if mode is not None else config.getini("asyncio_mode")) == "auto":
+            from vfy.asyncio_plugin import _asyncio_mode  # noqa: PLC0415 - opt-in Trio
+
+            if _asyncio_mode(config) == "auto":
                 raise UnsupportedExtensionError(
                     "native pytest cannot combine pytest-trio with asyncio_mode=auto. "
                     "Use asyncio_mode=strict or run with --engine=pytest"

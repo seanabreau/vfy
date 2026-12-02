@@ -14,6 +14,98 @@ from tests.support.platforms import requires_native_pytest
 pytestmark = requires_native_pytest
 
 
+def test_trio_outcomes_match_stock_on_each_xdist_worker(tmp_path: Path) -> None:
+    observations = []
+    for engine in ("stock", "pytest-native"):
+        project = VfyProject(tmp_path / engine)
+        project.write("pytest.ini", "[pytest]\ntrio_mode = true\nasyncio_mode = strict\n")
+        project.write(
+            "conftest.py",
+            textwrap.dedent("""\
+                import json
+                from pathlib import Path
+
+                def pytest_runtest_logreport(report):
+                    worker = getattr(getattr(report, 'node', None), 'gateway', None)
+                    if worker is not None:
+                        record = [worker.id, report.nodeid, report.when, report.outcome,
+                                  hasattr(report, 'wasxfail')]
+                        with Path('phases.jsonl').open('a') as output:
+                            output.write(json.dumps(record) + '\\n')
+                """),
+        )
+        project.write(
+            "test_cases.py",
+            textwrap.dedent("""\
+                import pytest
+                import trio
+                from pytest_trio import trio_fixture
+
+                @trio_fixture
+                async def value():
+                    await trio.sleep(0)
+                    return 7
+
+                @pytest.fixture
+                async def broken_fixture():
+                    await trio.sleep(0)
+                    raise ValueError('fixture crashed')
+
+                async def test_fixture_crash(broken_fixture):
+                    pass
+
+                async def test_nursery_crash(nursery):
+                    async def crash():
+                        raise ValueError('child crashed')
+                    nursery.start_soon(crash)
+
+                async def test_skip():
+                    pytest.skip('in Trio')
+
+                async def test_xfail():
+                    pytest.xfail('in Trio')
+
+                async def test_autojump_and_decorated_fixture(autojump_clock, value):
+                    before = trio.current_time()
+                    await trio.sleep(60)
+                    assert trio.current_time() - before >= 60
+                    assert value == 7
+                """),
+        )
+        arguments = ("-p", "trio", "-p", "xdist", "--numprocesses=2", "--dist=each", "-q")
+        result = (
+            project.run_pytest(*arguments, load_xdist=False)
+            if engine == "stock"
+            else project.run_vfy("test", "--engine=pytest-native", "--no-cov", *arguments)
+        )
+        result.expect(1)
+        phases = sorted(
+            json.loads(line) for line in (project.root / "phases.jsonl").read_text().splitlines()
+        )
+        observations.append(phases)
+
+    assert observations[0] == observations[1]
+    assert len(observations[0]) == 30
+    assert {phase for _, _, phase, _, _ in observations[0]} == {"setup", "call", "teardown"}
+    calls = {
+        (worker, nodeid, outcome, xfail)
+        for worker, nodeid, phase, outcome, xfail in observations[0]
+        if phase == "call"
+    }
+    expected = {
+        ("test_fixture_crash", "failed", False),
+        ("test_nursery_crash", "failed", False),
+        ("test_skip", "skipped", False),
+        ("test_xfail", "skipped", True),
+        ("test_autojump_and_decorated_fixture", "passed", False),
+    }
+    assert calls == {
+        (worker, f"test_cases.py::{name}", outcome, xfail)
+        for worker in ("gw0", "gw1")
+        for name, outcome, xfail in expected
+    }
+
+
 @pytest.mark.parametrize(
     ("plugin", "workers"), [("trio", 0), ("pytest_trio.plugin", 0), ("trio", 2)]
 )
