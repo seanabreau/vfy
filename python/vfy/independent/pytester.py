@@ -1,0 +1,307 @@
+"""Subprocess pytester fixtures for independently executed test projects."""
+
+from __future__ import annotations
+
+import fnmatch
+import os
+import re
+import subprocess
+import sys
+import textwrap
+import time
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, override
+
+from .facade import ExitCode, fail, fixture
+from .legacy_path import LegacyPath
+
+if TYPE_CHECKING:
+    from vfy._pytest_native import NativeIndependentRequest
+
+    from .helpers import MonkeyPatch, TempPathFactory
+    from .protocol import Parser
+
+
+def pytest_addoption(parser: Parser) -> None:
+    parser.addoption("--runpytest", default="inprocess", choices=("inprocess", "subprocess"))
+    parser.addini("pytester_example_dir", help="Directory to take the pytester example files from")
+
+
+class LineMatcher:
+    def __init__(self, lines: list[str]) -> None:
+        self.lines = lines
+
+    @override
+    def __str__(self) -> str:
+        return "\n".join(self.lines)
+
+    def fnmatch_lines(self, lines2: Sequence[str], *, consecutive: bool = False) -> None:
+        self._match_lines(lines2, fnmatch.fnmatch, "fnmatch", consecutive=consecutive)
+
+    def re_match_lines(self, lines2: Sequence[str], *, consecutive: bool = False) -> None:
+        self._match_lines(
+            lines2,
+            lambda line, pattern: re.match(pattern, line) is not None,
+            "re.match",
+            consecutive=consecutive,
+        )
+
+    def _match_lines(
+        self,
+        lines2: Sequence[str],
+        match: Callable[[str, str], bool],
+        nickname: str,
+        *,
+        consecutive: bool,
+    ) -> None:
+        if not isinstance(lines2, Sequence):
+            raise TypeError(f"invalid type for lines2: {type(lines2).__name__}")
+        patterns = (
+            textwrap.dedent(lines2).strip().splitlines() if isinstance(lines2, str) else lines2
+        )
+        remaining = iter(self.lines)
+        log: list[str] = []
+        width = len(nickname) + 1
+        started = False
+        for pattern in patterns:
+            unmatched = False
+            for line in remaining:
+                if pattern == line:
+                    log.append(f"exact match: {pattern!r}")
+                    started = True
+                    break
+                if match(line, pattern):
+                    log.append(f"{nickname}: {pattern!r}")
+                    log.append(f"{'with:':>{width}} {line!r}")
+                    started = True
+                    break
+                if consecutive and started:
+                    log.append(f"no consecutive match: {pattern!r}")
+                    log.append(f"{'with:':>{width}} {line!r}")
+                    fail("\n".join(log))
+                if not unmatched:
+                    log.append(f"{'nomatch:':>{width}} {pattern!r}")
+                    unmatched = True
+                log.append(f"{'and:':>{width}} {line!r}")
+            else:
+                log.append(f"remains unmatched: {pattern!r}")
+                fail("\n".join(log))
+
+
+class RunResult:
+    def __init__(self, ret: int, out: list[str], err: list[str], duration: float) -> None:
+        try:
+            self.ret = ExitCode(ret)
+        except ValueError:
+            self.ret = ret
+        self.outlines = out
+        self.errlines = err
+        self.stdout = LineMatcher(out)
+        self.stderr = LineMatcher(err)
+        self.duration = duration
+
+    def parseoutcomes(self) -> dict[str, int]:
+        for line in reversed(self.outlines):
+            if re.search(r"\d+\.\d\ds", line):
+                outcomes = {noun: int(count) for count, noun in re.findall(r"(\d+) (\w+)", line)}
+                return {
+                    {"warning": "warnings", "error": "errors"}.get(k, k): v
+                    for k, v in outcomes.items()
+                }
+        raise ValueError("Pytest terminal summary report not found")
+
+    def assert_outcomes(
+        self,
+        passed: int = 0,
+        skipped: int = 0,
+        failed: int = 0,
+        errors: int = 0,
+        xpassed: int = 0,
+        xfailed: int = 0,
+        warnings: int | None = None,
+        deselected: int | None = None,
+    ) -> None:
+        actual = self.parseoutcomes()
+        for key, expected in {
+            "passed": passed,
+            "skipped": skipped,
+            "failed": failed,
+            "errors": errors,
+            "xpassed": xpassed,
+            "xfailed": xfailed,
+            "warnings": warnings,
+            "deselected": deselected,
+        }.items():
+            if expected is not None:
+                assert actual.get(key, 0) == expected, (key, expected, actual)
+
+
+class Pytester:
+    __test__ = False
+
+    class TimeoutExpired(Exception):  # noqa: N818 - matches pytest public exception
+        pass
+
+    def __init__(
+        self,
+        request: NativeIndependentRequest,
+        tmp_path_factory: TempPathFactory,
+        monkeypatch: MonkeyPatch,
+    ) -> None:
+        function_name = getattr(request.function, "__name__", None)
+        if isinstance(function_name, str):
+            name = function_name
+        else:
+            from .protocol import Node  # noqa: PLC0415 - lazy collector protocol import
+
+            assert isinstance(request.node, Node)
+            name = request.node.name
+        self._name = name
+        self.path = tmp_path_factory.mktemp(name, numbered=True)
+        self._test_tmproot = tmp_path_factory.mktemp(f"tmp-{name}", numbered=True)
+        self._request = request
+        self._modules = dict(sys.modules)
+        self._paths = (sys.path[:], sys.meta_path[:])
+        request.addfinalizer(self._finalize)
+        self._monkeypatch = monkeypatch
+        from .protocol import Config  # noqa: PLC0415 - lazy configuration protocol import
+
+        assert isinstance(request.config, Config)
+        self._method = request.config.getoption("--runpytest")
+        self.plugins: list[str] = []
+        monkeypatch.chdir(self.path)
+        monkeypatch.setenv("PYTEST_DEBUG_TEMPROOT", str(self._test_tmproot))
+        monkeypatch.delenv("TOX_ENV_DIR", raising=False)
+        monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+        monkeypatch.setenv("HOME", str(self.path))
+        monkeypatch.setenv("USERPROFILE", str(self.path))
+        monkeypatch.setenv("PY_COLORS", "0")
+
+    def _finalize(self) -> None:
+        self._modules.update(
+            (name, module)
+            for name, module in sys.modules.items()
+            if name.startswith(("zope", "readline"))
+        )
+        sys.modules.clear()
+        sys.modules.update(self._modules)
+        sys.path[:], sys.meta_path[:] = self._paths
+
+    def makefile(self, ext: str, *args: str, **kwargs: str) -> Path:
+        if ext and not ext.startswith("."):
+            raise ValueError(
+                f"pytester.makefile expects a file extension, try .{ext} instead of {ext}"
+            )
+        items = list(kwargs.items())
+        if args:
+            items.insert(0, (self._name, "\n".join(map(str, args))))
+        result = None
+        for name, source in items:
+            path = self.path.joinpath(name).with_suffix(ext)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(textwrap.dedent(source).strip(), encoding="utf8")
+            if result is None:
+                result = path
+        assert result is not None
+        return result
+
+    def makepyfile(self, *args: str, **kwargs: str) -> Path:
+        return self.makefile(".py", *args, **kwargs)
+
+    def makeconftest(self, source: str) -> Path:
+        return self.makepyfile(conftest=source)
+
+    def runpytest(self, *args: str | os.PathLike[str], timeout: float | None = None) -> RunResult:
+        if self._method != "subprocess":
+            raise NotImplementedError("independent pytester does not support inprocess runs")
+        if not any(str(arg).startswith("--basetemp") for arg in args):
+            args = (*args, f"--basetemp={self.path.parent / 'basetemp'}")
+        return self.runpytest_subprocess(*args, timeout=timeout)
+
+    def runpytest_subprocess(
+        self, *args: str | os.PathLike[str], timeout: float | None = None
+    ) -> RunResult:
+        index = 0
+        while True:
+            root = self.path / f"runpytest-{index}"
+            try:
+                root.mkdir(mode=0o700)
+                break
+            except FileExistsError:
+                index += 1
+        command = [sys.executable, "-mpytest"]
+        for plugin in reversed(self.plugins):
+            if not isinstance(plugin, str):
+                raise ValueError(
+                    "Specifying plugins as objects is not supported in pytester subprocess mode; "
+                    f"specify by name instead: {plugin}"
+                )
+            command.extend(("-p", plugin))
+        command.extend((f"--basetemp={root}", *(os.fspath(arg) for arg in args)))
+        print("running:", *command)  # noqa: T201 - pytester echoes the child command
+        print("     in:", Path.cwd())  # noqa: T201 - pytester echoes the child directory
+        started = time.monotonic()
+        stdout_path = self.path / "stdout"
+        stderr_path = self.path / "stderr"
+        with (
+            stdout_path.open("w", encoding="utf8") as stdout,
+            stderr_path.open("w", encoding="utf8") as stderr,
+        ):
+            process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=stdout, stderr=stderr)
+            assert process.stdin is not None
+            process.stdin.close()
+            try:
+                ret = process.wait(timeout=timeout)
+            except subprocess.TimeoutExpired as error:
+                process.kill()
+                process.wait()
+                raise self.TimeoutExpired(
+                    f"{timeout} second timeout expired running: {tuple(command)}"
+                ) from error
+        duration = time.monotonic() - started
+        out = stdout_path.read_text(encoding="utf8").splitlines()
+        err = stderr_path.read_text(encoding="utf8").splitlines()
+        for line in out:
+            print(line)  # noqa: T201 - pytester replays the child output
+        for line in err:
+            print(line, file=sys.stderr)  # noqa: T201 - pytester replays the child error stream
+        return RunResult(ret, out, err, duration)
+
+
+class Testdir:
+    __test__ = False
+    TimeoutExpired = Pytester.TimeoutExpired
+
+    def __init__(self, pytester: Pytester) -> None:
+        self._pytester = pytester
+
+    @property
+    def tmpdir(self) -> LegacyPath:
+        return LegacyPath(self._pytester.path)
+
+    def makepyfile(self, *args: str, **kwargs: str) -> LegacyPath:
+        return LegacyPath(self._pytester.makepyfile(*args, **kwargs))
+
+    def makeconftest(self, source: str) -> LegacyPath:
+        return LegacyPath(self._pytester.makeconftest(source))
+
+    def runpytest(self, *args: str | os.PathLike[str], timeout: float | None = None) -> RunResult:
+        return self._pytester.runpytest(*args, timeout=timeout)
+
+    def runpytest_subprocess(
+        self, *args: str | os.PathLike[str], timeout: float | None = None
+    ) -> RunResult:
+        return self._pytester.runpytest_subprocess(*args, timeout=timeout)
+
+
+@fixture
+def pytester(
+    request: NativeIndependentRequest, tmp_path_factory: TempPathFactory, monkeypatch: MonkeyPatch
+) -> Pytester:
+    return Pytester(request, tmp_path_factory, monkeypatch)
+
+
+@fixture
+def testdir(pytester: Pytester) -> Testdir:
+    return Testdir(pytester)

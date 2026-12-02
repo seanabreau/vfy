@@ -955,6 +955,12 @@ def install_pytest_facade() -> ModuleType:
         setattr(module, name, value)
 
     def lazy_getattr(name: str) -> object:
+        if name in {"Testdir", "Pytester", "RunResult", "LineMatcher"}:
+            from . import pytester  # noqa: PLC0415 - lazy public helper exports
+
+            value = getattr(pytester, name)
+            vars(module)[name] = value
+            return value
         if name == "DoctestItem":
             # Keep the public class identical to the actual collector's item.
             from .doctest_support import DoctestItem  # noqa: PLC0415 - lazy public export
@@ -964,10 +970,14 @@ def install_pytest_facade() -> ModuleType:
         raise AttributeError(f"module {module.__name__!r} has no attribute {name!r}")
 
     vars(module)["__all__"] = [name for name in vars(module) if not name.startswith("_")] + [
-        "DoctestItem"
+        "DoctestItem",
+        "Testdir",
+        "Pytester",
+        "RunResult",
+        "LineMatcher",
     ]
     vars(module)["__getattr__"] = lazy_getattr
-    vars(module)["__dir__"] = lambda: sorted(set(vars(module)) | {"DoctestItem"})
+    vars(module)["__dir__"] = lambda: sorted(set(vars(module)) | set(vars(module)["__all__"]))
     _installed_facades.add(module)
     sys.modules["pytest"] = module
     return module
