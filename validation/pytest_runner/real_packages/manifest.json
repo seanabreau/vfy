@@ -343,6 +343,7 @@
    ".[testing]"
   ],
   "python": "3.13",
+  "pytest_args": ["--no-cov"],
   "notes": "testing extra from pyproject. First try with requirements_test.txt gave 2586 passed, 42 skipped (expected 2,337 passed, 289 skipped); requirements_test.txt adds gunicorn_h1c, which the extra lacks."
  },
  {
@@ -405,6 +406,7 @@
    ".[tests]"
   ],
   "python": "3.13",
+  "pytest_args": ["--benchmark-disable"],
   "notes": "tests extra, installed non-editable: the hatch-vcs generated humanize/_version.py is missing from an editable install and collection fails. Matches."
  },
  {
@@ -585,6 +587,7 @@
    "requirements/pytest.txt"
   ],
   "python": "3.13",
+  "pytest_args": ["--no-cov"],
   "notes": "Test deps are requirements/pytest.txt (pytest==9.1.1 matches the harness pin; pytest-cov, pytest-codspeed, objgraph, psutil, cffi). Two deviations from CI ('pip install -e .' and plain pytest): (1) installed NON-editable ('.'): the uv editable build produced no multidict._multidict C extension, which gave 1622 ModuleNotFoundError errors and 37 failures. (2) env PYTHONSAFEPATH=1: the checkout root has a multidict/ package directory, and 'python -m pytest' would put the checkout root first on sys.path, so the source tree would shadow the installed build that has the .so. pytest.ini addopts include --cov and -m 'not hypothesis', so requirements/pytest-hypothesis.txt is not installed and the hypothesis tests are not run. The run takes about 2 minutes on this machine.",
   "env": {
    "PYTHONSAFEPATH": "1"
@@ -627,6 +630,7 @@
    "tests/requirements.txt"
   ],
   "python": "3.13",
+  "pytest_args": ["--no-cov"],
   "notes": "Test deps from tests/requirements.txt (pytest, pytest-cov, typing-extensions)."
  },
  {
