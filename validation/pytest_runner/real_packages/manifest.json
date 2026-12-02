@@ -783,7 +783,8 @@
    "testcontainers[redis]"
   ],
   "python": "3.13",
-  "notes": "Uses the upstream tox testing extra and test dependencies. Some tests may require container services. Stock and vfy parity has not yet been verified for this recipe."
+  "timeout": 600,
+  "notes": "Uses the upstream tox testing extra and test dependencies. Some tests may require container services. The full suite launches nested test processes, so stock pytest can exceed the default benchmark timeout of 180 seconds."
  },
  {
   "name": "pytest-httpx",
