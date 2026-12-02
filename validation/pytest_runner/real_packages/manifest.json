@@ -979,11 +979,12 @@
    ".venv/requirements-tests39-nopytest.txt"
   ],
   "python": "3.13",
+  "pytest_args": ["--no-cov"],
   "env": {
    "TERM": "",
    "TERM_PROGRAM": ""
   },
-  "notes": "tox.ini requires requirements-tests39.txt and setuptools, and builds the C extension in place before tests so imports from the checkout use it. The build needs a C compiler and CPython development headers; upstream CIBUILDWHEEL=1 makes a missing extension a preparation failure. The pytest==8.4.2 requirement is filtered into .venv/requirements-tests39-nopytest.txt so the harness uses pytest==9.1.1. TERM and TERM_PROGRAM are empty as in tox. Other test dependency pins are retained."
+  "notes": "tox.ini requires requirements-tests39.txt and setuptools, and builds the C extension in place before tests so imports from the checkout use it. The build needs a C compiler and CPython development headers; upstream CIBUILDWHEEL=1 makes a missing extension a preparation failure. The pytest==8.4.2 requirement is filtered into .venv/requirements-tests39-nopytest.txt so the harness uses pytest==9.1.1. TERM and TERM_PROGRAM are empty as in tox. Other test dependency pins are retained. Both routes disable the coverage that tox.ini adds by default."
  },
  {
   "name": "Werkzeug",
