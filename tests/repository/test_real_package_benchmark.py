@@ -69,6 +69,17 @@ def _example_entry() -> dict[str, object]:
     }
 
 
+def test_timing_environment_uses_execution_only_overrides(tmp_path: Path) -> None:
+    entry = {"env": {"CORPUS_RUN_VALUE": "setup"}, "run_env": {"CORPUS_RUN_VALUE": "timing"}}
+    environment = benchmark._environment(entry, tmp_path / ".venv")
+    assert environment["CORPUS_RUN_VALUE"] == "timing"
+    assert (
+        benchmark.corpus._recorded_environment(entry, environment)["CORPUS_RUN_VALUE"] == "timing"
+    )
+    with pytest.raises(ValueError, match="run_env"):
+        benchmark._environment({"run_env": {"BAD": None}}, tmp_path / ".venv")
+
+
 def test_benchmark_accepts_current_corpus_inventories_and_rejects_stale_policy(
     matching_receipts: tuple[Path, Path, dict[str, object]],
 ) -> None:
