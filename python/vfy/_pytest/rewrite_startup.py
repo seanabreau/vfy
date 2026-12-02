@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
+import builtins
 import os
-from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
-from _pytest import version_tuple
-from _pytest.config import Config
-
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator, Mapping, Sequence
+    from types import ModuleType
+
     from _pytest.assertion.rewrite import AssertionRewritingHook
 
 # Native preparation records the original value before setting pytest's flag.
@@ -20,6 +20,8 @@ _AUTOLOAD_ENABLED = frozenset({"null", '""'})
 
 def plugin_rewrite_enabled() -> bool:
     """Limit the private startup adapter to verified pytest versions."""
+    from _pytest import version_tuple  # noqa: PLC0415 - a worker lets xdist import pytest first
+
     return os.environ.get(USER_AUTOLOAD_VARIABLE) in _AUTOLOAD_ENABLED and version_tuple[:2] in {
         (9, 1),
         (9, 2),
@@ -29,6 +31,8 @@ def plugin_rewrite_enabled() -> bool:
 def _install_plugin_rewrite() -> Callable[[], None] | None:
     if not plugin_rewrite_enabled():
         return None
+    from _pytest.config import Config  # noqa: PLC0415 - a worker lets xdist import pytest first
+
     # Pytest marks distributions before it imports any configured -p plug-ins.
     original = Config._consider_importhook
 
@@ -80,5 +84,23 @@ def plugin_rewrite_scope() -> Iterator[None]:
 
 
 if __name__ == "__channelexec__":
-    # Execnet runs this module in a local worker just before xdist's bootstrap.
-    _install_plugin_rewrite()
+    # The stock local xdist bootstrap imports the configuration before it parses
+    # arguments. Let that import run while the controller starts its next worker.
+    original_import = builtins.__import__
+    builtin_namespace = vars(builtins)
+
+    def import_until_pytest_config(
+        name: str,
+        globals: Mapping[str, object] | None = None,  # noqa: A002 - preserve the import signature
+        locals: Mapping[str, object] | None = None,  # noqa: A002 - preserve the import signature
+        fromlist: Sequence[str] | None = (),
+        level: int = 0,
+    ) -> ModuleType:
+        if name == "_pytest.config" and level == 0:
+            builtin_namespace["__import__"] = original_import
+            config = original_import(name, globals, locals, fromlist, level)
+            _install_plugin_rewrite()
+            return config
+        return original_import(name, globals, locals, fromlist, level)
+
+    builtin_namespace["__import__"] = import_until_pytest_config
