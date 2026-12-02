@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import platform
 import re
+import shlex
 import subprocess
 import sys
 import textwrap
@@ -13,7 +15,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, override
 
-from .facade import ExitCode, fail, fixture
+from .facade import ExitCode, fail, fixture, importorskip, skip
 from .legacy_path import LegacyPath
 
 if TYPE_CHECKING:
@@ -271,6 +273,22 @@ class Pytester:
             command.extend(("-p", plugin))
         command.extend((f"--basetemp={root}", *(os.fspath(arg) for arg in args)))
         return self.run(*command, timeout=timeout)
+
+    def spawn_pytest(self, string: str, expect_timeout: float = 10.0) -> object:
+        basetemp = self.path / "temp-pexpect"
+        basetemp.mkdir(mode=0o700)
+        invocation = shlex.join((sys.executable, "-mpytest", f"--basetemp={basetemp}"))
+        return self.spawn(f"{invocation} {string}", expect_timeout)
+
+    def spawn(self, cmd: str, expect_timeout: float = 10.0) -> object:
+        pexpect = importorskip("pexpect", "3.0")
+        if hasattr(sys, "pypy_version_info") and "64" in platform.machine():
+            skip("pypy-64 bit not supported")
+        if not hasattr(pexpect, "spawn"):
+            skip("pexpect.spawn not available")
+        logfile = (self.path / "spawn.out").open("wb")
+        self._request.addfinalizer(logfile.close)
+        return pexpect.spawn(cmd, logfile=logfile, timeout=expect_timeout)
 
     def run(
         self,
