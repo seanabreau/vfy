@@ -11,6 +11,7 @@ use std::sync::Arc;
 use vfy_core::independent_collection::CollectionFile;
 use vfy_core::test_plan::FixtureChains;
 
+#[derive(Clone, Copy)]
 pub(super) struct FunctionCandidate<'a, 'py> {
     pub(super) file: &'a CollectionFile,
     pub(super) collector: &'a Bound<'py, PyAny>,
