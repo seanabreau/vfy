@@ -454,6 +454,24 @@ def _requested_environment(entry: Entry, *, runtime: bool) -> dict[str, str]:
     return requested
 
 
+def _unset_run_environment(entry: Entry) -> list[str]:
+    names = entry.get("unset_run_env", [])
+    if not isinstance(names, list) or any(
+        not isinstance(name, str) or not name or "=" in name or "\0" in name for name in names
+    ):
+        raise ValueError("manifest unset_run_env must contain valid variable names")
+    conflicts = set(names).intersection(entry.get("run_env", {}))
+    conflicts.update(set(names).intersection(entry.get("env_paths", {})))
+    if conflicts:
+        raise ValueError(f"manifest sets and unsets the same run variables: {sorted(conflicts)}")
+    return names
+
+
+def _configure_unset_run_environment(entry: Entry, environment: dict[str, str]) -> None:
+    for name in _unset_run_environment(entry):
+        environment.pop(name, None)
+
+
 def _configure_path_environment(entry: Entry, checkout: Path, environment: dict[str, str]) -> None:
     paths = entry.get("env_paths", {})
     if not isinstance(paths, dict):
@@ -510,6 +528,7 @@ def _recorded_environment(entry: Entry, environment: dict[str, str]) -> dict[str
         names.extend(["PYTHONPATH", "VFY_CORPUS_COLLECTION_CLOCK"])
     names.extend(_requested_environment(entry, runtime=True))
     names.extend(entry.get("env_paths", {}))
+    names.extend(_unset_run_environment(entry))
     return {name: environment.get(name) for name in names}
 
 
@@ -655,6 +674,7 @@ def _execute(
     _configure_path_environment(entry, directory, environment)
     _configure_project_temp(entry, directory, environment)
     _configure_collection_clock(entry, environment)
+    _configure_unset_run_environment(entry, environment)
     python = str(venv / "bin/python")
     subprocess_umask = _subprocess_umask(entry)
     probe = _run(

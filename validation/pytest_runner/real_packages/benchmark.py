@@ -342,6 +342,7 @@ def _environment(
     if receipt_environment is None or "TMPDIR" in receipt_environment:
         corpus._configure_project_temp(entry, venv.parent, environment)
     corpus._configure_collection_clock(entry, environment)
+    corpus._configure_unset_run_environment(entry, environment)
     return environment
 
 
@@ -483,6 +484,7 @@ def _sample(
         "VFY_CORPUS_COLLECTION_CLOCK",
         *entry.get("env", {}),
         *entry.get("run_env", {}),
+        *corpus._unset_run_environment(entry),
         *entry.get("env_paths", {}),
     }
     (destination / "command.json").write_text(

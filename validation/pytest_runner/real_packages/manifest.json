@@ -1014,6 +1014,16 @@
    "werkzeug"
   ],
   "python": "3.13",
+  "unset_run_env": [
+   "ALL_PROXY",
+   "HTTP_PROXY",
+   "HTTPS_PROXY",
+   "NO_PROXY",
+   "all_proxy",
+   "http_proxy",
+   "https_proxy",
+   "no_proxy"
+  ],
   "run_env": {
    "HTTP_PROXY": "",
    "HTTPS_PROXY": "",
