@@ -3,8 +3,8 @@
 use crate::runner::compile::case_item;
 use crate::runner::fixture_lookup::fixture_lookup_error;
 use crate::runner::model::{
-    CompiledFixtureDefinition, FixtureParameter, FixtureStack, asyncio_mode, optional_mapping_item,
-    parse_fixture_scope,
+    AsyncioAdapter, CompiledFixtureDefinition, FixtureParameter, FixtureStack,
+    optional_mapping_item, parse_fixture_scope,
 };
 use crate::runner::runtime::SharedRuntime;
 use pyo3::exceptions::PyRuntimeError;
@@ -18,11 +18,12 @@ fn prepare_dynamic_fixture_definitions(
     py: Python<'_>,
     config: &Bound<'_, PyAny>,
     definitions: &Bound<'_, PyAny>,
+    asyncio_adapter: AsyncioAdapter,
 ) -> PyResult<Vec<CompiledFixtureDefinition>> {
     let inspect = py.import("inspect")?;
     let pytest_python = py.import("_pytest.python")?;
     let direct_callable = pytest_python.getattr("get_direct_param_fixture_func")?;
-    let item_mode = asyncio_mode(config)?;
+    let item_mode = asyncio_adapter.mode(config)?;
     let mut prepared = Vec::new();
     for definition in definitions.try_iter()? {
         let definition = definition?;
@@ -91,7 +92,8 @@ pub(super) fn compile_dynamic_fixture(
     }
 
     let config = item.getattr("config")?;
-    let prepared = prepare_dynamic_fixture_definitions(py, &config, &definitions)?;
+    let asyncio_adapter = runtime.lock().suite.asyncio_adapter;
+    let prepared = prepare_dynamic_fixture_definitions(py, &config, &definitions, asyncio_adapter)?;
     if prepared.is_empty() {
         return Err(fixture_lookup_error(
             py,
