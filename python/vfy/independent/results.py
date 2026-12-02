@@ -8,12 +8,22 @@ from typing import TYPE_CHECKING
 from vfy.native import stage_watch_outputs
 
 from .facade import hookimpl
-from .worker import result_status
 
 if TYPE_CHECKING:
     from vfy._pytest_native import NativeRunResult
 
     from .protocol import Config
+
+
+def result_status(result: NativeRunResult) -> int:
+    """Return the independent driver's public session status."""
+    if result.exitstatus is not None:
+        return result.exitstatus
+    if result.collection_errors:
+        return 2
+    if result.failed or result.errors:
+        return 1
+    return 0 if result.collected else 5
 
 
 @hookimpl(tryfirst=True)

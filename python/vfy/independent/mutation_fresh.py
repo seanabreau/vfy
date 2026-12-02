@@ -20,7 +20,7 @@ from vfy.mutation_runner import CollectedMutationRunner
 from vfy.pytest_options import coverage_config_argument, register_coverage_options
 
 from .bootstrap import prepare_bootstrap
-from .worker import result_status
+from .results import result_status
 
 if TYPE_CHECKING:
     from vfy.config_types import Config

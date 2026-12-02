@@ -10,9 +10,47 @@ import pytest
 
 import vfy
 from tests.support import VfyProject
+from tests.support.isolated_package import isolated_vfy_path
 from tests.support.platforms import requires_native_pytest
 
 pytestmark = requires_native_pytest
+
+
+def test_serial_plugin_hooks_run_without_loading_parallel_worker(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "observer.py",
+        """import json
+import sys
+from pathlib import Path
+
+events = []
+
+def record(phase):
+    events.append([phase, 'vfy.independent.worker' in sys.modules])
+
+def pytest_sessionstart(session):
+    record('start')
+
+def pytest_runtest_call(item):
+    record('call')
+
+def pytest_sessionfinish(session, exitstatus):
+    record('finish')
+    Path('events.json').write_text(json.dumps(events))
+""",
+    )
+    project.write("test_case.py", "def test_case():\n    assert True\n")
+    for engine in ("stock", "native"):
+        result = project.run_engine(
+            engine, "-q", "-p", "observer", env={"PYTHONPATH": isolated_vfy_path()}
+        )
+        result.expect(0)
+        assert json.loads((tmp_path / "events.json").read_text()) == [
+            ["start", False],
+            ["call", False],
+            ["finish", False],
+        ]
 
 
 def test_parallel_workers_populate_rewritten_code_once(tmp_path: Path) -> None:
