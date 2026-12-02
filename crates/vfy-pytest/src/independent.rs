@@ -1013,9 +1013,7 @@ fn execute_prepared(
         let collection_reports = std::mem::take(&mut suite.collection_reports);
         let deselected_nodeids = std::mem::take(&mut suite.deselected_nodeids);
         let context = suite.context.clone_ref(py);
-        context
-            .invocation
-            .prepare_collect_only_footer(py, collect_only);
+        context.invocation.prepare_collect_only_footer(collect_only);
         let collection_aborted = option_flag(options, "_collection_aborted")?;
         let collection_surplus = context.invocation.surplus.get();
         let errors = collection_reports

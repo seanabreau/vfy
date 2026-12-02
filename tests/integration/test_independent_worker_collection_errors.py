@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -59,6 +60,53 @@ def test_collection_error_continuation_matches_pytest(
     )
     if continue_errors:
         assert record["execution_topology"]["active_workers"] == workers
+
+
+@pytest.mark.parametrize("continue_errors", [False, True], ids=["abort", "continue"])
+@pytest.mark.parametrize(
+    ("deselections", "footer"),
+    [(0, "2 tests collected"), (3, "-1/2 tests collected (3 deselected)")],
+    ids=["silent-removal", "repeated-hook"],
+)
+def test_worker_collect_only_footer_keeps_counts_on_collection_error(
+    tmp_path: Path, continue_errors: bool, deselections: int, footer: str
+) -> None:
+    project = VfyProject(tmp_path)
+    project.write("test_a.py", "def test_keep(): pass\ndef test_removed(): pass\n")
+    project.write("test_b.py", "raise ValueError('controlled collection error')\n")
+    project.write(
+        "conftest.py",
+        f"""def pytest_collection_modifyitems(config, items):
+    removed = items.pop()
+    for _ in range({deselections}):
+        config.hook.pytest_deselected(items=[removed])
+""",
+    )
+    arguments = ["--collect-only", "-q"]
+    if continue_errors:
+        arguments.append("--continue-on-collection-errors")
+    status = 1 if continue_errors else 2
+
+    oracle = project.run_pytest(*arguments, load_xdist=False).expect(status)
+    native = project.run_vfy(
+        "test",
+        "--engine=native",
+        "--no-cov",
+        "--workers=2",
+        "--native-result-json=result.json",
+        *arguments,
+    ).expect(status)
+
+    for output in (oracle.stdout, native.stdout):
+        assert "controlled collection error" in output
+        footer_line = re.sub(r" in \d+\.\d{2}s$", "", output.rstrip().splitlines()[-1])
+        assert footer_line == f"{footer}, 1 error"
+    record = json.loads((project.root / "result.json").read_text())
+    assert record["exitstatus"] == status
+    assert record["counts"]["errors"] == 1
+    assert record["deselected_nodeids"] == ["test_a.py::test_removed"]
+    assert record["cases"] == []
+    assert "collect_only_counts" not in record
 
 
 def test_continuing_collection_without_valid_tests_completes(tmp_path: Path) -> None:

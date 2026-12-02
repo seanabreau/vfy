@@ -78,7 +78,7 @@ enum SessionRetention {
 #[derive(Clone, Copy)]
 enum InvocationRole {
     Local,
-    Worker,
+    Worker { index: usize },
     FreshSerial,
     FreshCollection,
 }
@@ -206,9 +206,12 @@ impl InvocationState {
     pub(in crate::independent) fn mark_worker(
         &self,
         purpose: crate::parallel::independent::InvocationPurpose,
+        index: usize,
     ) {
         self.role.set(match purpose {
-            crate::parallel::independent::InvocationPurpose::Parallel => InvocationRole::Worker,
+            crate::parallel::independent::InvocationPurpose::Parallel => {
+                InvocationRole::Worker { index }
+            }
             crate::parallel::independent::InvocationPurpose::FreshSerial => {
                 InvocationRole::FreshSerial
             }
@@ -218,34 +221,29 @@ impl InvocationState {
         });
     }
 
-    pub(in crate::independent) fn prepare_collect_only_footer(
-        &self,
-        py: Python<'_>,
-        collect_only: bool,
-    ) {
-        if collect_only
-            && self.transports_summary()
-            && self
-                .worker(py)
-                .is_some_and(|worker| worker.borrow(py).is_primary_collection_worker())
-        {
+    pub(in crate::independent) fn prepare_collect_only_footer(&self, collect_only: bool) {
+        if collect_only && matches!(self.role.get(), InvocationRole::Worker { index: 0 }) {
             self.collect_only_footer.set(CollectOnlyFooter::Pending);
         }
     }
 
     pub(in crate::independent) fn transports_summary(&self) -> bool {
-        matches!(self.role.get(), InvocationRole::Worker)
+        matches!(self.role.get(), InvocationRole::Worker { .. })
     }
 
     pub(in crate::independent) fn is_worker(&self) -> bool {
         matches!(
             self.role.get(),
-            InvocationRole::Worker | InvocationRole::FreshSerial | InvocationRole::FreshCollection
+            InvocationRole::Worker { .. }
+                | InvocationRole::FreshSerial
+                | InvocationRole::FreshCollection
         )
     }
 
     pub(in crate::independent) fn begin_worker_shutdown(&self, py: Python<'_>) -> PyResult<()> {
-        if matches!(self.role.get(), InvocationRole::Worker) && self.shutdown.borrow().is_none() {
+        if matches!(self.role.get(), InvocationRole::Worker { .. })
+            && self.shutdown.borrow().is_none()
+        {
             let shutdown = crate::independent::invocation::WorkerShutdown::begin(py)?;
             *self.shutdown.borrow_mut() = shutdown;
         }

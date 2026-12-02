@@ -33,10 +33,6 @@ pub(crate) struct NativeParallelWorker {
 }
 
 impl NativeParallelWorker {
-    pub(crate) const fn is_primary_collection_worker(&self) -> bool {
-        self.index == 0
-    }
-
     pub(super) fn publish_collection_snapshot(
         directory: &Path,
         collection: &WorkerCollection,
