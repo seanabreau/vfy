@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from typing import Literal, override
+from typing import TYPE_CHECKING, Literal, override
 
 import pytest
 from _pytest.config import Config
@@ -15,6 +15,9 @@ from _pytest.terminal import TerminalReporter, running_on_ci
 from . import parallel
 from .native_junit import _junit_retains_passing_output
 from .native_state import NativeRunResult, _result_key
+
+if TYPE_CHECKING:
+    from vfy._pytest_native import _TerminalSummary
 
 
 def _terminal_reports_success_capture(config: Config) -> bool:
@@ -183,8 +186,53 @@ def _native_subtest_summary(terminal: TerminalReporter, result: NativeRunResult)
         terminal.stats.update(live)
 
 
+def _native_summary_data(
+    terminalreporter: TerminalReporter,
+    config: Config,
+    result: NativeRunResult,
+    *,
+    subtests_forwarded: bool | None = None,
+    subtest_verbosity: int | None = None,
+) -> _TerminalSummary:
+    stats = terminalreporter.stats
+    if subtests_forwarded is None:
+        subtests_forwarded = not result.has_fixture_subtests and any(
+            _is_forwarded_subtest(report) for reports in stats.values() for report in reports
+        )
+    if subtest_verbosity is None:
+        subtest_verbosity = config.get_verbosity("subtests")
+    return result.terminal_summary(
+        {
+            "durations": config.option.durations,
+            "durations_min": config.option.durations_min,
+            "verbosity": config.get_verbosity(),
+            "fullwidth": terminalreporter._tw.fullwidth,
+            "long_summary": (running_on_ci() or config.option.verbose >= 2)
+            and not getattr(config.option, "force_short_summary", False),
+            "subtests_forwarded": subtests_forwarded,
+            "xpasses_forwarded": any(
+                getattr(report, "_vfy_native_capture", False) for report in stats.get("xpassed", ())
+            ),
+            "subtest_verbosity": subtest_verbosity,
+            "reportchars": terminalreporter.reportchars.replace("p", "")
+            if _terminal_reports_success_capture(config) and terminalreporter.hasopt("P")
+            else terminalreporter.reportchars,
+            "collection_skipped": sum(
+                isinstance(report, CollectReport) for report in stats.get("skipped", ())
+            ),
+            "collection_errors": sum(
+                isinstance(report, CollectReport) for report in stats.get("error", ())
+            ),
+            "warning_count": len(stats.get("warnings", ())),
+            "deselected_count": len(stats.get("deselected", ())),
+        }
+    )
+
+
 def _render_native_terminal_summary(
-    terminalreporter: TerminalReporter, config: Config, result: NativeRunResult
+    terminalreporter: TerminalReporter,
+    config: Config,
+    result: NativeRunResult,
 ) -> None:
     """Supply pytest's final summary from the Rust-owned aggregate."""
     if config.option.no_summary and tuple(map(int, pytest.version_tuple[:2])) >= (9, 2):
@@ -217,36 +265,15 @@ def _render_native_terminal_summary(
                     for name, content in sections:
                         terminalreporter.write_sep("-", name)
                         terminalreporter.write_line(content.removesuffix("\n"))
-    summary = result.terminal_summary(
-        {
-            "durations": config.option.durations,
-            "durations_min": config.option.durations_min,
-            "verbosity": config.get_verbosity(),
-            "fullwidth": terminalreporter._tw.fullwidth,
-            "long_summary": (running_on_ci() or config.option.verbose >= 2)
-            and not getattr(config.option, "force_short_summary", False),
-            "subtests_forwarded": subtests_forwarded,
-            "xpasses_forwarded": any(
-                getattr(report, "_vfy_native_capture", False) for report in stats.get("xpassed", ())
-            ),
-            "subtest_verbosity": subtest_verbosity,
-            "reportchars": terminalreporter.reportchars.replace("p", "")
-            if _terminal_reports_success_capture(config) and terminalreporter.hasopt("P")
-            else terminalreporter.reportchars,
-            "collection_skipped": sum(
-                isinstance(report, CollectReport) for report in stats.get("skipped", ())
-            ),
-            "collection_errors": sum(
-                isinstance(report, CollectReport) for report in stats.get("error", ())
-            ),
-            "warning_count": len(stats.get("warnings", ())),
-            "deselected_count": len(stats.get("deselected", ())),
-        }
+    summary = _native_summary_data(
+        terminalreporter,
+        config,
+        result,
+        subtests_forwarded=subtests_forwarded,
+        subtest_verbosity=subtest_verbosity,
     )
     duration_heading = summary["duration_heading"]
     duration_lines = summary["duration_lines"]
-    summary_parts = summary["summary_parts"]
-    main_color = summary["main_color"]
     if summary["short_lines"]:
         terminalreporter.write_sep("=", "short test summary info")
         for line in summary["short_lines"]:
@@ -263,8 +290,26 @@ def _render_native_terminal_summary(
         xmlpath = os.path.abspath(os.path.expandvars(os.path.expanduser(config.option.xmlpath)))
         terminalreporter.write_sep("-", f"generated xml file: {xmlpath}")
 
+    _bind_summary_stats(terminalreporter, lambda: summary)
+
+
+def _bind_summary_stats(
+    terminalreporter: TerminalReporter, summary_data: Callable[[], _TerminalSummary]
+) -> None:
     def build_summary_stats_line() -> tuple[list[tuple[str, dict[str, bool]]], str]:
-        parts = [(text, {color: True, "bold": bold}) for text, color, bold in summary_parts]
-        return parts, main_color
+        summary = summary_data()
+        parts = [
+            (text, {color: True, "bold": bold}) for text, color, bold in summary["summary_parts"]
+        ]
+        return parts, summary["main_color"]
 
     vars(terminalreporter)["build_summary_stats_line"] = build_summary_stats_line
+
+
+def _install_native_summary_stats(
+    terminalreporter: TerminalReporter, config: Config, result: NativeRunResult
+) -> None:
+    """Build totals at pytest's normal summary point, after session hooks run."""
+    _bind_summary_stats(
+        terminalreporter, lambda: _native_summary_data(terminalreporter, config, result)
+    )
