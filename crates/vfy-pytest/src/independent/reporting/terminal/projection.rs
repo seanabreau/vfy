@@ -96,6 +96,7 @@ fn phase_report(
 }
 
 fn add_report(
+    history: &Bound<'_, super::super::NativeSessionReports>,
     reporter: &Bound<'_, PyAny>,
     report: &Bound<'_, PyAny>,
     case: &CaseResult,
@@ -106,15 +107,12 @@ fn add_report(
             "worker terminal case has no authenticated test identity",
         )
     })?;
-    let history = reporter
-        .getattr("_status_index")?
-        .cast_into::<super::super::NativeSessionReports>()?;
     let generation = history.borrow().generation();
     report_handle.borrow_mut().origin =
         Some(super::super::origin::ReportOrigin::new(test, generation));
     // Projection creates this report immediately before registration, so it
     // cannot already occur in the controller's chronological history.
-    super::super::NativeSessionReports::retain_report(&history, report_handle);
+    super::super::NativeSessionReports::retain_report(history, report_handle);
     // The terminal's logreport consumer records the stats and writes progress,
     // exactly as it does for a serial report.
     reporter.call_method1("pytest_runtest_logreport", (report,))?;
@@ -122,6 +120,7 @@ fn add_report(
 }
 
 fn add_subtests(
+    history: &Bound<'_, super::super::NativeSessionReports>,
     reporter: &Bound<'_, PyAny>,
     case: &CaseResult,
     location: &ReportLocation,
@@ -168,12 +167,13 @@ fn add_subtests(
             Some(context),
             None,
         )?;
-        add_report(reporter, report.bind(py).as_any(), case)?;
+        add_report(history, reporter, report.bind(py).as_any(), case)?;
     }
     Ok(())
 }
 
 pub(in crate::independent::reporting) fn result(
+    history: &Bound<'_, super::super::NativeSessionReports>,
     result: &Bound<'_, NativeRunResult>,
     reporter: &Bound<'_, PyAny>,
 ) -> PyResult<()> {
@@ -256,7 +256,7 @@ pub(in crate::independent::reporting) fn result(
         let mut sections = Vec::new();
         for (phase_index, phase) in case.phases.iter().enumerate() {
             if phase.phase == ExecutionPhase::Call {
-                add_subtests(reporter, case, &location, &sections)?;
+                add_subtests(history, reporter, case, &location, &sections)?;
             }
             append_phase_capture_sections(&mut sections, phase);
             let report = phase_report(
@@ -272,7 +272,7 @@ pub(in crate::independent::reporting) fn result(
                     .and_then(|phases| phases.get(phase_index))
                     .and_then(Option::as_ref),
             )?;
-            add_report(reporter, report.bind(py).as_any(), case)?;
+            add_report(history, reporter, report.bind(py).as_any(), case)?;
         }
     }
     // The controller's run loop ended before the worker results were projected,

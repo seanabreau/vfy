@@ -76,6 +76,7 @@ impl TerminalEntry {
 pub(super) struct TerminalStatusIndex {
     buckets: Option<TerminalBuckets>,
     parallel_progress: bool,
+    warning_cursor: Option<usize>,
 }
 
 impl TerminalStatusIndex {
@@ -86,6 +87,7 @@ impl TerminalStatusIndex {
                 revision: 0,
             }),
             parallel_progress: false,
+            warning_cursor: None,
         }
     }
 
@@ -193,19 +195,19 @@ pub(in crate::independent) fn record_local_warning(
     };
     let reporter = registered.bind(py);
     if !original.is_some_and(|original| reporter.is(original)) {
-        // A compatible replacement can reuse the existing terminal state. A
-        // reporter with its own warning hook already receives local warnings.
+        // A reporter with its own warning hook receives local warnings there.
         let class = py
             .import("vfy.independent.terminal")?
             .getattr("TerminalReporter")?;
-        if !reporter.is_instance(&class)?
-            || !reporter.getattr("_status_index")?.is(history)
-            || reporter.hasattr("pytest_warning_recorded")?
-        {
+        if !reporter.is_instance(&class)? || reporter.hasattr("pytest_warning_recorded")? {
             return Ok(());
         }
     }
-    add_warning(history, reporter, record)
+    add_warning(
+        &reporter.getattr("_status_index")?.cast_into()?,
+        reporter,
+        record,
+    )
 }
 
 fn record_worker_warning(
@@ -216,7 +218,11 @@ fn record_worker_warning(
     if registered_reporter(history)
         .is_some_and(|registered| registered.bind(history.py()).is(reporter))
     {
-        add_warning(history, reporter, record)?;
+        add_warning(
+            &reporter.getattr("_status_index")?.cast_into()?,
+            reporter,
+            record,
+        )?;
     }
     Ok(())
 }

@@ -831,6 +831,15 @@ impl NativeSessionReports {
         Self {
             session: Some(context.session.clone_ref(py)),
             registry: Some(context.registry.clone_ref(py)),
+            worker: context.invocation.is_worker(),
+            ..Self::detached(py)
+        }
+    }
+
+    fn detached(py: Python<'_>) -> Self {
+        Self {
+            session: None,
+            registry: None,
             reports: Vec::new(),
             rows: Vec::new(),
             owners: ReportOwners::default(),
@@ -838,7 +847,7 @@ impl NativeSessionReports {
             terminal: terminal::TerminalStatusIndex::new(py),
             summary: terminal::session::SummarySession::new(),
             generation: NEXT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            worker: context.invocation.is_worker(),
+            worker: false,
         }
     }
 

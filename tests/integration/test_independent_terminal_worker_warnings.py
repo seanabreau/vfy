@@ -131,11 +131,7 @@ def pytest_sessionstart(session):
         return
     manager = session.config.pluginmanager
     original = manager.get_plugin('terminalreporter')
-    replacement = Replacement(
-        session.config,
-        status_index=original._status_index,
-        collection_finish=original._collection_finish,
-    )
+    replacement = Replacement(session.config)
     manager.unregister(original)
     manager.register(replacement, 'terminalreporter')
     replacement.pytest_sessionstart(session)

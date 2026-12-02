@@ -7,7 +7,7 @@ import os
 import shutil
 import sys
 import time
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Generator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MethodType
@@ -152,19 +152,22 @@ def report_writer(stream: TextIO) -> TerminalWriter:
 class TerminalReporter:
     """Expose terminal output operations over the native text formatter."""
 
-    def __init__(
-        self,
-        config: Config,
-        file: TextIO | None = None,
-        *,
-        status_index: NativeSessionReports,
-        collection_finish: Callable[[TerminalReporter, Session], None],
+    def __init__(self, config: Config, file: TextIO | None = None) -> None:
+        self._initialize(config, file, _pytest.NativeSessionReports._detached_terminal_index())
+
+    @classmethod
+    def _for_session(cls, config: Config, index: NativeSessionReports) -> TerminalReporter:
+        reporter = cls.__new__(cls)
+        reporter._initialize(config, None, index)
+        return reporter
+
+    def _initialize(
+        self, config: Config, file: TextIO | None, status_index: NativeSessionReports
     ) -> None:
         self.config = config
         self._stream = sys.stdout if file is None else file
         self._status_index = status_index
         self.reportchars = status_index.terminal_reportchars(config)
-        self._collection_finish = collection_finish
         self._numcollected = 0
         self._session: Session | None = None
         self._session_start = time.perf_counter()
@@ -213,7 +216,8 @@ class TerminalReporter:
         self._add_stats("deselected", items)
 
     def pytest_collection_finish(self, session: Session) -> None:
-        self._collection_finish(self, session)
+        if display := self.config._vfy_terminal_collection:
+            display(self, session)
 
     @property
     def fullwidth(self) -> int:
@@ -346,9 +350,13 @@ class TerminalReporter:
             return
         seconds = time.perf_counter() - self._session_start
         build = self.build_summary_stats_line
-        if type(build) is MethodType and build.__func__ is _DEFAULT_SUMMARY_BUILDER:
+        if (
+            type(build) is MethodType
+            and build.__func__ is _DEFAULT_SUMMARY_BUILDER
+            and (summary := self._status_index.terminal_summary_parts(self)) is not None
+        ):
             # The default footer includes finalized worker counts and warnings.
-            counts, main_color = self._status_index.terminal_summary_parts(self)
+            counts, main_color = summary
             parts = [(text, {color: True, "bold": bold}) for text, color, bold in counts]
         else:
             parts, main_color = build()

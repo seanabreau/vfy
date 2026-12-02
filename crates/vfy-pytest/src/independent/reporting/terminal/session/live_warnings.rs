@@ -20,7 +20,7 @@ pub(super) fn show(
     if !all.is_truthy()? {
         return Ok(());
     }
-    let cursor = history.borrow().summary.warning_cursor;
+    let cursor = history.borrow().terminal.warning_cursor;
     let rows = if let Some(cursor) = cursor {
         let slice = py.get_type::<PySlice>().call1((cursor, py.None()))?;
         all.get_item(slice)?
@@ -28,7 +28,7 @@ pub(super) fn show(
         all
     };
     let displayed = rows.len()?;
-    history.borrow_mut().summary.warning_cursor = Some(displayed);
+    history.borrow_mut().terminal.warning_cursor = Some(displayed);
     if !rows.is_truthy()? {
         return Ok(());
     }

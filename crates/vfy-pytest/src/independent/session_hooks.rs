@@ -311,9 +311,8 @@ fn dispatch_terminal_summary(
         // Unregistering pytest's terminal reporter also removes its session summary.
         return Ok(());
     }
-    if super::reporting::terminal::session::has_result(&reporter)?
-        && !super::reporting::terminal::session::has_parallel_progress(&reporter)?
-    {
+    let has_result = super::reporting::terminal::session::has_result(&reporter)?;
+    if has_result && !super::reporting::terminal::session::has_parallel_progress(&reporter)? {
         reporter.getattr("_tw")?.call_method1("line", ("",))?;
     }
     let show_summary = matches!(exitstatus, 0 | 1 | 2 | 4 | 5 | 6)
@@ -348,8 +347,20 @@ fn dispatch_terminal_summary(
     if exitstatus == 2 {
         reporter.call_method0("report_interrupt_at_sessionfinish")?;
     }
-    super::reporting::terminal::session::totals(&reporter)?;
-    if let Some(invocation) = invocation.upgrade()
+    let invocation = invocation.upgrade();
+    // A proxy without the stock reporter's session-finish hook has no early footer.
+    // This callback already runs only after session start completed.
+    if has_result
+        || (exitstatus == 3
+            && invocation.as_ref().is_some_and(|state| !state.is_worker())
+            && reporter.is_instance(
+                &py.import("vfy.independent.terminal")?
+                    .getattr("TerminalReporter")?,
+            )?)
+    {
+        reporter.call_method0("summary_stats")?;
+    }
+    if let Some(invocation) = invocation
         && matches!(
             invocation.collect_only_footer.get(),
             CollectOnlyFooter::Pending

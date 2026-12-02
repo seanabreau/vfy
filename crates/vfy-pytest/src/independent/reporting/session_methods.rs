@@ -8,6 +8,11 @@ use pyo3::{PyTraverseError, PyVisit};
 
 #[pymethods]
 impl NativeSessionReports {
+    #[staticmethod]
+    fn _detached_terminal_index(py: Python<'_>) -> Self {
+        Self::detached(py)
+    }
+
     #[getter]
     fn __signature__(slf: &Bound<'_, Self>) -> PyResult<Py<PyAny>> {
         Ok(slf
@@ -113,7 +118,7 @@ impl NativeSessionReports {
         reporter: &Bound<'_, PyAny>,
     ) -> PyResult<()> {
         slf.borrow_mut().summary.consume_projection()?;
-        terminal::projection::result(result, reporter)
+        terminal::projection::result(slf, result, reporter)
     }
 
     fn terminal_summary_before(
@@ -130,7 +135,7 @@ impl NativeSessionReports {
     fn terminal_summary_parts(
         _slf: &Bound<'_, Self>,
         reporter: &Bound<'_, PyAny>,
-    ) -> PyResult<crate::reporting::SummaryStats> {
+    ) -> PyResult<Option<crate::reporting::SummaryStats>> {
         terminal::session::summary_parts(reporter)
     }
 

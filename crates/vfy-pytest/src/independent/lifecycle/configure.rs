@@ -1,7 +1,7 @@
 //! Builtin registration runs at the core plugin's normal configure priority.
 use super::Context;
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::PyWeakrefReference;
 use std::cell::RefCell;
 
 #[pyclass(frozen, unsendable)]
@@ -30,33 +30,32 @@ impl NativeConfigureCallback {
             .call_method1("is_blocked", ("terminal",))?
             .is_truthy()?
         {
-            let callbacks = PyDict::new(py);
-            callbacks.set_item(
-                "status_index",
-                context.session.bind(py).getattr("_vfy_report")?,
-            )?;
-            callbacks.set_item(
-                "collection_finish",
+            let history = context
+                .session
+                .bind(py)
+                .getattr("_vfy_report")?
+                .cast_into::<crate::independent::reporting::NativeSessionReports>()?;
+            context.config.bind(py).setattr(
+                "_vfy_terminal_collection",
                 crate::independent::reporting::terminal::collection::callback(
                     py,
                     &context.invocation,
                 )?,
             )?;
+            context
+                .config
+                .bind(py)
+                .setattr("_vfy_terminal_history", PyWeakrefReference::new(&history)?)?;
             let reporter = py
                 .import("vfy.independent.terminal")?
                 .getattr("TerminalReporter")?
-                .call((&context.config,), Some(&callbacks))?;
+                .call_method1("_for_session", (&context.config, &history))?;
             let reporter = reporter.unbind();
             context.register(py, reporter.clone_ref(py), "terminalreporter")?;
             if registry
                 .call_method1("has_plugin", ("terminalreporter",))?
                 .is_truthy()?
             {
-                let history = context
-                    .session
-                    .bind(py)
-                    .getattr("_vfy_report")?
-                    .cast_into::<crate::independent::reporting::NativeSessionReports>()?;
                 let recorder = Py::new(
                     py,
                     crate::independent::capture::NativeWarningRecorder::new(

@@ -362,6 +362,8 @@ class Config:
 
     cache: Cache
     _parser: Parser
+    _vfy_terminal_collection: Callable[[TerminalReporter, Session], None] | None = None
+    _vfy_terminal_history: object = None
 
     def __init__(
         self,
