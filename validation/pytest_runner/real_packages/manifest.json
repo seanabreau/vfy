@@ -852,8 +852,8 @@
    "beautifulsoup4==4.7.1"
   ],
   "pytest_pinned_by_project": false,
-  "notes": "test_requirements.txt pins pytest==4.3.1, which does not run on CPython 3.13 and is not the reference (the expected result came from pytest 9.1.1). This recipe installs only its beautifulsoup4==4.7.1 pin and lets the harness pin pytest 9.1.1. setup.cfg [tool:pytest] adds --junitxml=testreport.xml --strict -r fEsxXw, so the run writes testreport.xml in the checkout. The 1 failure is part of the expected result.",
-  "python": "3.13"
+  "notes": "Run the upstream suite on CPython 3.12. The documentation tests expect the whitespace retained in docstrings on this runtime. Use the upstream Beautiful Soup pin and the corpus pytest reference.",
+  "python": "3.12"
  },
  {
   "name": "tri.struct",
