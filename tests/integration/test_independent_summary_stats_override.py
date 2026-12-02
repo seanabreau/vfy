@@ -209,6 +209,56 @@ def pytest_configure(config):
     assert observations[0] == (1 if action == "raise" else 0, 1, action == "raise", False)
 
 
+@pytest.mark.parametrize("collect_only", [False, True])
+@pytest.mark.parametrize("quiet", [False, True])
+def test_final_summary_honors_custom_builder_markup(
+    tmp_path: Path, collect_only: bool, quiet: bool
+) -> None:
+    footers = []
+    for engine in ("stock", "native"):
+        project = VfyProject(tmp_path / engine)
+        project.write("pytest.ini", "[pytest]\n")
+        project.write("test_case.py", "def test_pass(): pass\n")
+        project.write(
+            "conftest.py",
+            """import os
+from pathlib import Path
+
+import pytest
+
+def build_summary():
+    with Path('builder-calls.txt').open('a') as calls:
+        calls.write('called\\n')
+    return [('custom terminal result', {'blue': True, 'bold': True})], 'blue'
+
+@pytest.hookimpl(trylast=True)
+def pytest_terminal_summary(terminalreporter):
+    if 'PYTEST_XDIST_WORKER' not in os.environ:
+        terminalreporter.build_summary_stats_line = build_summary
+""",
+        )
+        options = ["-qq" if quiet else "-q", "--color=yes"]
+        if collect_only:
+            options.append("--collect-only")
+        result = (
+            project.run_pytest("-n2", *options)
+            if engine == "stock"
+            else project.run_engine("native", *options, independent=("--workers=2",))
+        ).expect(0)
+        calls = project.root / "builder-calls.txt"
+        if quiet:
+            assert not calls.exists()
+            assert "custom terminal result" not in result.stdout
+        else:
+            assert calls.exists(), result.stdout + result.stderr
+            assert calls.read_text() == "called\n"
+            line = result.stdout.rstrip().splitlines()[-1]
+            assert "\x1b[34m\x1b[1mcustom terminal result" in line
+            footers.append(project.normalize(line))
+    if not quiet:
+        assert footers[0] == footers[1]
+
+
 def test_early_summary_does_not_fabricate_unbound_totals(tmp_path: Path) -> None:
     project = VfyProject(tmp_path)
     project.write("pytest.ini", "[pytest]\n")
