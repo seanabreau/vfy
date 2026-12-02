@@ -224,6 +224,54 @@ def pytest_terminal_summary(terminalreporter):
             assert "tests collected" not in outcome.stdout
 
 
+@pytest.mark.parametrize(
+    ("scenario", "arguments", "status", "footer"),
+    [
+        ("full", (), 0, "3 tests collected"),
+        ("filter", ("-k", "keep"), 0, "2/3 tests collected (1 deselected)"),
+        ("silent", (), 0, "3 tests collected"),
+        ("repeated", (), 0, "-1/3 tests collected (4 deselected)"),
+        ("replicas", (), 0, "3 tests collected"),
+        ("all-deselected", ("-k", "missing"), 5, "no tests collected (3 deselected)"),
+        ("empty", (), 5, "no tests collected"),
+    ],
+)
+def test_worker_collect_only_footer_uses_reporter_counts(
+    tmp_path: Path, scenario: str, arguments: tuple[str, ...], status: int, footer: str
+) -> None:
+    project = VfyProject(tmp_path)
+    if scenario != "empty":
+        project.write(
+            "test_case.py",
+            "def test_keep_one(): pass\ndef test_keep_two(): pass\ndef test_other(): pass\n",
+        )
+    project.write(
+        "conftest.py",
+        """import os
+
+def pytest_collection_modifyitems(config, items):
+    scenario = os.environ['COLLECTION_SCENARIO']
+    if scenario not in ('silent', 'repeated', 'replicas'):
+        return
+    omitted = items.pop()
+    if scenario == 'repeated':
+        for _ in range(4):
+            config.hook.pytest_deselected(items=[omitted])
+    if scenario == 'replicas' and os.environ.get('PYTEST_XDIST_WORKER') == 'gw1':
+        config.hook.pytest_deselected(items=[omitted])
+""",
+    )
+    args = ("--collect-only", "-q", *arguments)
+    env = {"COLLECTION_SCENARIO": scenario}
+    stock = project.run_pytest(*args, env=env, load_xdist=False).expect(status)
+    native = project.run_vfy(
+        "test", "--engine=native", "--no-cov", "--workers=2", *args, env=env
+    ).expect(status)
+    expected = f"{footer} in <duration>"
+    assert _without_duration(stock.stdout).splitlines()[-1] == expected
+    assert _without_duration(native.stdout).splitlines()[-1] == expected
+
+
 @pytest.mark.parametrize("workers", [1, 2])
 def test_reporter_collection_count_tracks_live_item_reports(tmp_path: Path, workers: int) -> None:
     project = VfyProject(tmp_path)

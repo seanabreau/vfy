@@ -1,8 +1,10 @@
 //! Compact collection IDs belong to the authenticated invocation's terminal owner.
 
-use crate::independent::lifecycle::state::InvocationState;
+use crate::independent::lifecycle::{Context, state::InvocationState};
+use crate::results::CollectOnlyCounts;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
+use pyo3::types::PyString;
 use std::rc::{Rc, Weak};
 
 pub(in crate::independent::reporting) fn start(reporter: &Bound<'_, PyAny>) -> PyResult<()> {
@@ -131,6 +133,33 @@ pub(in crate::independent) fn callback(
         },
     )?
     .into_any())
+}
+
+pub(in crate::independent) fn collect_only_counts(
+    py: Python<'_>,
+    context: &Context,
+) -> PyResult<Option<CollectOnlyCounts>> {
+    let reporter = context
+        .registry
+        .bind(py)
+        .call_method1("get_plugin", ("terminalreporter",))?;
+    if reporter.is_none()
+        || !reporter.get_type().is(&py
+            .import("vfy.independent.terminal")?
+            .getattr("TerminalReporter")?)
+    {
+        return Ok(None);
+    }
+    let collected = reporter.getattr("_numcollected")?.extract()?;
+    let deselected = super::super::terminal_stats::reports(
+        &reporter,
+        PyString::new(py, "deselected").as_any(),
+        super::super::terminal_stats::ReportFilter::SummaryCounted,
+    )?;
+    Ok(Some(CollectOnlyCounts {
+        collected,
+        deselected: deselected.bind(py).len(),
+    }))
 }
 
 /// The controller consumes its existing validated result without inventing Items.

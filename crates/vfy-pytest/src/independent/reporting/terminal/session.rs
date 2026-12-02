@@ -422,12 +422,17 @@ pub(in crate::independent) fn totals(reporter: &Bound<'_, PyAny>) -> PyResult<()
                 reporter.call_method0("collect_only_summary")?;
             }
             SummaryOrigin::WorkerMerge { .. } => {
-                let (selected, deselected) = {
+                let (collected, deselected) = {
                     let result = result.borrow(reporter.py());
-                    let record = result.record();
-                    (record.collected, record.deselected_nodeids.len())
+                    if let Some(counts) = result.collect_only_counts {
+                        (counts.collected, counts.deselected)
+                    } else {
+                        let record = result.record();
+                        let deselected = record.deselected_nodeids.len();
+                        (record.collected + deselected, deselected)
+                    }
                 };
-                reporter.call_method1("collect_only_summary", (selected, deselected))?;
+                reporter.call_method1("collect_only_summary", (collected, deselected))?;
             }
         }
         return Ok(());

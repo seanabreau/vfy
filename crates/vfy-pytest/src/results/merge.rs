@@ -274,6 +274,7 @@ fn merge_parallel_results_inner(
     let mut html_errors = BTreeMap::new();
     let mut reports_present = None;
     let mut frontend = None;
+    let mut collect_only_counts = None;
     for (worker_index, json) in worker_json.enumerate() {
         let assignment = assignments.worker(worker_index);
         let json = json?;
@@ -411,6 +412,11 @@ fn merge_parallel_results_inner(
                     return Err(PyValueError::new_err(format!(
                         "collect-only worker {worker_index} returned different collection identities"
                     )));
+                }
+                if worker_index == 0 && completed.is_some() {
+                    // Each worker collects the whole manifest. Use the same
+                    // worker as the canonical collection, without summing replicas.
+                    collect_only_counts = worker.collect_only_counts;
                 }
             }
             ParallelResultMode::Execute => (),
@@ -593,6 +599,7 @@ fn merge_parallel_results_inner(
         }
     }
     let mut result = native_run_result(record, merged_report_locations);
+    result.collect_only_counts = collect_only_counts;
     result.worker_junit_properties = worker_junit_properties;
     result.worker_metadata = worker_metadata;
     result.html_extras = html_extras;

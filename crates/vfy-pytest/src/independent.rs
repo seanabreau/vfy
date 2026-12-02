@@ -1008,6 +1008,11 @@ fn execute_prepared(
             .context
             .invocation
             .validate_execution_mode(collect_only)?;
+        let collect_only_counts = if collect_only && suite.context.invocation.is_worker() {
+            reporting::terminal::collection::collect_only_counts(py, &suite.context)?
+        } else {
+            None
+        };
         assignment::publish(py, &mut suite, options)?;
         let collected = suite.plan.tests().len();
         let collection_reports = std::mem::take(&mut suite.collection_reports);
@@ -1072,7 +1077,9 @@ fn execute_prepared(
             warnings: Vec::new(),
             cases: outcome.cases,
         };
-        let result = Py::new(py, native_run_result(record, None))?;
+        let mut native_result = native_run_result(record, None);
+        native_result.collect_only_counts = collect_only_counts;
+        let result = Py::new(py, native_result)?;
         if let Some(failure) = &outcome.session_failure {
             failure.retain_worker_stop(py, &context);
         }
