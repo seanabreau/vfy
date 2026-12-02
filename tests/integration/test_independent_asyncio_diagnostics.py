@@ -14,16 +14,21 @@ def test_pytest_asyncio_warnings_follow_stock(tmp_path: Path) -> None:
     project = VfyProject(tmp_path)
     project.write("pytest.ini", "[pytest]\nasyncio_default_fixture_loop_scope = function\n")
     project.write(
-        "test_warnings.py",
+        "test_sync.py",
+        """import pytest
+
+@pytest.mark.asyncio
+def test_sync_mark():
+    pass
+""",
+    )
+    project.write(
+        "test_policy.py",
         """import pytest
 
 @pytest.fixture
 def event_loop_policy():
     return "test-policy"
-
-@pytest.mark.asyncio
-def test_sync_mark():
-    pass
 
 def test_policy_override(event_loop_policy):
     assert event_loop_policy == "test-policy"
