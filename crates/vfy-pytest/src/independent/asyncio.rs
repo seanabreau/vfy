@@ -99,6 +99,16 @@ pub(super) fn fixture_scope(
         .map_err(PyValueError::new_err)
 }
 
+fn asyncio_marker<'py>(marks: &Bound<'py, PyList>) -> PyResult<Option<Bound<'py, PyAny>>> {
+    let name = pyo3::intern!(marks.py(), "name");
+    for mark in marks.iter() {
+        if mark.getattr(name)?.extract::<&str>()? == "asyncio" {
+            return Ok(Some(mark));
+        }
+    }
+    Ok(None)
+}
+
 pub(super) fn test_scope(
     context: Option<&Context>,
     py: Python<'_>,
@@ -110,19 +120,7 @@ pub(super) fn test_scope(
     let Some(context) = context else {
         return Ok(None);
     };
-    let marker = marks
-        .iter()
-        .find_map(|mark| {
-            match mark
-                .getattr("name")
-                .and_then(|name| name.extract::<String>())
-            {
-                Ok(name) if name == "asyncio" => Some(Ok(mark)),
-                Ok(_) => None,
-                Err(error) => Some(Err(error)),
-            }
-        })
-        .transpose()?;
+    let marker = asyncio_marker(marks)?;
     if marker.is_none() && mode(context, py)? == AsyncioMode::Strict {
         return Ok(None);
     }
@@ -397,6 +395,13 @@ impl super::Collector<'_> {
         own_mark_count: usize,
     ) -> PyResult<(Option<AsyncioLoopScope>, usize)> {
         let scope = test_requirement(self.context.as_ref(), callable, marks)?;
+        let mut own_mark_count = own_mark_count;
+        if scope.is_some() && asyncio_marker(marks)?.is_none() {
+            let py = callable.py();
+            let asyncio = py.import("pytest")?.getattr("mark")?.getattr("asyncio")?;
+            marks.insert(own_mark_count, asyncio)?;
+            own_mark_count += 1;
+        }
         let added = mark_async_generator(callable, name, scope, marks, own_mark_count)?;
         Ok((scope, own_mark_count + added))
     }
