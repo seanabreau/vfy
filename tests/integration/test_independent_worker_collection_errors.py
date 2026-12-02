@@ -170,7 +170,7 @@ def pytest_runtestloop(session):
     if os.environ['COLLECTION_FAILURE'] == 'peer' and getattr(session.config, 'workerinput', None):
         if session.config.workerinput['workerid'] == 'gw0':
             for item in session.items:
-                session.config.hook.pytest_runtest_protocol(item=item, nextitem=None)
+                item.obj()
     return (yield)
 
 def pytest_sessionfinish(session):
@@ -207,11 +207,11 @@ def pytest_sessionfinish(session):
     if collect_only:
         assert "2 tests collected, 1 error in " in native.stdout
     record = json.loads((project.root / "result.json").read_text())
+    assert not (project.root / "body-ran").exists()
     assert record["collected"] == len(expected)
     assert record["case_markers"] == expected
     assert record["counts"]["errors"] == 1
     assert record["execution_topology"]["active_workers"] == 2
-    assert not (project.root / "body-ran").exists()
 
 
 def test_continuing_collection_without_valid_tests_completes(tmp_path: Path) -> None:
