@@ -81,6 +81,79 @@ def test_native_xdist_accepts_entrypoint_alias_and_root_module_declaration(
         assert {row[1] for row in observed} == {"gw0", "gw1"}
 
 
+@pytest.mark.parametrize("source", ["argument", "configuration", "addopts", "plugins"])
+@pytest.mark.parametrize("alias", ["xdist", "xdist.plugin"])
+def test_stock_route_honors_explicit_xdist_load_with_warnings_as_errors(
+    tmp_path: Path, source: str, alias: str
+) -> None:
+    for route in ("upstream", "vfy"):
+        project = VfyProject(tmp_path / route)
+        project.write("pytest.ini", "[pytest]\nfilterwarnings = error\n")
+        project.write("test_workers.py", WORKER_TESTS)
+        environment = {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+        arguments = ["--numprocesses=2", "--dist=load", "-q"]
+        if source == "argument":
+            arguments.extend(("-p", alias))
+        elif source == "configuration":
+            project.write("pytest.ini", f"[pytest]\nfilterwarnings = error\naddopts = -p {alias}\n")
+        elif source == "addopts":
+            environment["PYTEST_ADDOPTS"] = f"-p {alias}"
+        else:
+            environment["PYTEST_PLUGINS"] = alias
+        if route == "upstream":
+            result = project.run_pytest(*arguments, env=environment, load_xdist=False)
+        else:
+            result = project.run_vfy(
+                "test", "--engine=pytest", "--no-replay", "--no-cov", *arguments, env=environment
+            )
+        if source == "plugins" and alias == "xdist":
+            assert result.returncode == pytest.ExitCode.USAGE_ERROR, result.stdout + result.stderr
+            assert "unrecognized arguments: --numprocesses=2" in result.stdout + result.stderr
+            continue
+        result.expect(0)
+        observed = [
+            json.loads(path.read_text()) for path in sorted(project.root.glob("case-*.json"))
+        ]
+        assert [row[0] for row in observed] == list(range(8))
+        assert {row[1] for row in observed} == {"gw0", "gw1"}
+
+
+@pytest.mark.parametrize("blocked", ["xdist", "xdist.plugin"])
+def test_stock_route_honors_explicit_xdist_block(tmp_path: Path, blocked: str) -> None:
+    for route in ("upstream", "vfy"):
+        project = VfyProject(tmp_path / route)
+        project.write("test_body.py", "def test_body(): pass\n")
+        arguments = ("-p", f"no:{blocked}", "--numprocesses=2", "-q")
+        environment = {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+        if route == "upstream":
+            result = project.run_pytest(*arguments, env=environment, load_xdist=False)
+        else:
+            result = project.run_vfy(
+                "test", "--engine=pytest", "--no-replay", "--no-cov", *arguments, env=environment
+            )
+        assert result.returncode == pytest.ExitCode.USAGE_ERROR, result.stdout + result.stderr
+        assert "unrecognized arguments: --numprocesses=2" in result.stdout + result.stderr
+
+
+def test_stock_route_loads_xdist_for_worker_options_without_explicit_plugin(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write("pytest.ini", "[pytest]\nfilterwarnings = error\n")
+    project.write("test_workers.py", WORKER_TESTS)
+    result = project.run_vfy(
+        "test",
+        "--engine=pytest",
+        "--no-replay",
+        "--no-cov",
+        "--numprocesses=2",
+        "-q",
+        env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
+    )
+    result.expect(0)
+    observed = [json.loads(path.read_text()) for path in sorted(project.root.glob("case-*.json"))]
+    assert [row[0] for row in observed] == list(range(8))
+    assert {row[1] for row in observed} == {"gw0", "gw1"}
+
+
 @pytest.mark.parametrize("workers", [None, "0", "2"])
 def test_native_xdist_declared_plugin_accepts_report_hooks(
     tmp_path: Path, workers: str | None

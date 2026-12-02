@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import xml.etree.ElementTree as ET
 from html import unescape
 from pathlib import Path
 from textwrap import dedent
@@ -249,3 +250,45 @@ def test_xdist_html_keeps_metadata_from_surviving_worker(tmp_path: Path, route: 
     environment = _environment(document, route)
     assert environment["Runtime worker gw1"] == "seen"
     assert "Runtime worker gw0" not in environment
+
+
+@requires_native_pytest
+def test_xdist_invalid_html_attachment_fails_the_controller(tmp_path: Path) -> None:
+    projects = {route: VfyProject(tmp_path / route) for route in ("reference", "pytest-native")}
+    for project in projects.values():
+        project.write(
+            "test_invalid.py",
+            "from pathlib import Path\n"
+            "import pytest\n"
+            "@pytest.fixture\n"
+            "def finalized():\n"
+            "    yield\n"
+            "    Path('fixture-finalized').touch()\n"
+            "def test_invalid(extras, finalized):\n"
+            "    extras.append({'kind': 'text', 'name': 'invalid-attachment'})\n",
+        )
+        project.write(
+            "conftest.py",
+            "from pathlib import Path\n"
+            "def pytest_sessionfinish(session, exitstatus):\n"
+            "    if not hasattr(session.config, 'workerinput'):\n"
+            "        Path('session-status').write_text(str(int(exitstatus)))\n",
+        )
+    reference = _run_html(projects["reference"], "reference", "--junitxml=results.xml", dist="load")
+    native = _run_html(
+        projects["pytest-native"], "pytest-native", "--junitxml=results.xml", dist="load"
+    )
+    reference.expect(pytest.ExitCode.INTERNAL_ERROR)
+    native.expect(reference.returncode)
+    assert "KeyError: 'content'" in reference.stdout
+    assert "HTML attachment has no content" in native.stdout
+    for route, project in projects.items():
+        assert (project.root / "session-status").read_text() == "3"
+        assert (project.root / "fixture-finalized").is_file()
+        errors = ET.parse(project.root / "results.xml").findall(".//testcase/error")
+        assert len(errors) == 1
+        assert errors[0].get("message") == "internal error"
+        expected = (
+            "KeyError: 'content'" if route == "reference" else "HTML attachment has no content"
+        )
+        assert expected in (errors[0].text or "")
