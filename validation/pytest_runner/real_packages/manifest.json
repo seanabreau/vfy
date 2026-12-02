@@ -146,10 +146,11 @@
    "-e",
    ".[bson,cbor2,msgpack,msgspec,orjson,pyyaml,tomlkit,tomllib,ujson]",
    "--group",
-   "test"
+   "test",
+   "tomlkit==0.13.3"
   ],
   "pytest_args": ["--benchmark-disable"],
-  "notes": "Latest default-branch commit dated on or before 2026-10-22. The upstream Justfile test and coverage recipes use all extras and the test group; list the extras explicitly here. pytest-benchmark is required because [tool.pytest] addopts passes --benchmark-* flags. Disable repeated benchmark measurement while retaining its test cases. pytest-typing, mypy, and pyrefly install only on CPython 3.14, so they are skipped on 3.13.",
+  "notes": "Latest default-branch commit dated on or before 2026-10-22. The upstream Justfile test and coverage recipes use all extras and the test group; list the extras explicitly here. Pin tomlkit to the upstream uv.lock version. pytest-benchmark is required because [tool.pytest] addopts passes --benchmark-* flags. Disable repeated benchmark measurement while retaining its test cases. pytest-typing, mypy, and pyrefly install only on CPython 3.14, so they are skipped on 3.13.",
   "python": "3.13"
  },
  {
