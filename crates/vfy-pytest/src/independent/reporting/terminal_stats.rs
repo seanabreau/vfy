@@ -5,6 +5,69 @@ use pyo3::exceptions::PyAssertionError;
 use pyo3::prelude::*;
 use pyo3::types::{PyList, PyString, PyTuple};
 
+pub(super) fn live_collect_only_parts(
+    reporter: &Bound<'_, PyAny>,
+) -> PyResult<crate::reporting::SummaryStats> {
+    let display = |key| {
+        reporter
+            .call_method1("_get_reports_to_display", (key,))?
+            .len()
+    };
+    let deselected = display("deselected")?;
+    let errors = display("error")?;
+    collect_only_parts(
+        reporter.py(),
+        || reporter.getattr("_numcollected"),
+        deselected,
+        errors,
+    )
+}
+
+/// Format the stock collect-only line with either live or finalized counts.
+pub(super) fn collect_only_parts<'py>(
+    py: Python<'py>,
+    collected: impl Fn() -> PyResult<Bound<'py, PyAny>>,
+    deselected: usize,
+    errors: usize,
+) -> PyResult<crate::reporting::SummaryStats> {
+    let (text, color) = if collected()?.eq(0)? {
+        ("no tests collected".to_owned(), "yellow")
+    } else if deselected == 0 {
+        let count = collected()?;
+        let label = if count.ne(1)? { "tests" } else { "test" };
+        let text = PyString::new(py, "%d %s collected")
+            .rem((count, label))?
+            .extract()?;
+        (text, "green")
+    } else if collected()?.eq(deselected)? {
+        (
+            format!("no tests collected ({deselected} deselected)"),
+            "yellow",
+        )
+    } else {
+        let format_number = |value: Bound<'py, PyAny>| -> PyResult<String> {
+            PyString::new(py, "{}")
+                .call_method1("format", (value,))?
+                .extract()
+        };
+        let selected = format_number(collected()?.sub(deselected)?)?;
+        let count = format_number(collected()?)?;
+        (
+            format!("{selected}/{count} tests collected ({deselected} deselected)"),
+            "green",
+        )
+    };
+    let mut parts = vec![(text, color.to_owned(), false)];
+    let main_color = if errors == 0 {
+        color
+    } else {
+        let label = if errors == 1 { "error" } else { "errors" };
+        parts.push((format!("{errors} {label}"), "red".to_owned(), false));
+        "red"
+    };
+    Ok((parts, main_color.to_owned()))
+}
+
 /// Distinct upstream consumers deliberately filter different report attributes.
 #[derive(Clone, Copy)]
 pub(super) enum ReportFilter {

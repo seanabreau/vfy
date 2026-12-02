@@ -37,7 +37,7 @@ from .helpers import (
     WarningsRecorder,
 )
 from .imports import PytestAssertRewriteWarning, register_assert_rewrite
-from .raises import RaisesExc
+from .raises import RaisesExc, RaisesGroup
 from .stash import Stash, StashKey
 
 _installed_facades: WeakSet[ModuleType] = WeakSet()
@@ -888,6 +888,7 @@ def install_pytest_facade() -> ModuleType:
         "exit": exit,
         "raises": raises,
         "RaisesExc": RaisesExc,
+        "RaisesGroup": RaisesGroup,
         "warns": warns,
         "deprecated_call": deprecated_call,
         "ExceptionInfo": ExceptionInfo,

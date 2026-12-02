@@ -25,6 +25,53 @@ if os.environ.get('BLOCK_RUNNER_IMPORTS'):
 """
 
 
+@requires_native_pytest
+def test_invocation_params_report_original_arguments_and_directory(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path / "subdir")
+    project.write("../pytest.ini", "[pytest]\naddopts = --tb=short\n")
+    project.write(
+        "invocation_probe.py",
+        """import json
+from pathlib import Path
+
+import pytest
+
+def pytest_load_initial_conftests(early_config):
+    params = early_config.invocation_params
+    assert isinstance(params, pytest.Config.InvocationParams)
+    assert params is early_config.invocation_params
+    assert isinstance(params.args, tuple)
+    with pytest.raises(AttributeError):
+        params.dir = early_config.rootpath
+    Path('invocation.json').write_text(json.dumps({
+        'args': params.args,
+        'dir': str(params.dir),
+        'plugins': params.plugins,
+        'root': str(early_config.rootpath),
+    }))
+""",
+    )
+    project.write("test_body.py", "def test_body(): pass\n")
+    arguments = ("-c", "../pytest.ini", "-p", "invocation_probe", "-q", "test_body.py")
+    environment = {"PYTEST_ADDOPTS": "--capture=sys", "PYTHONPATH": str(project.root)}
+    expected = {
+        "dir": str(project.root),
+        "plugins": None,
+        "root": str(tmp_path),
+    }
+    for engine in ("stock", "native"):
+        report = project.root / "invocation.json"
+        report.unlink(missing_ok=True)
+        project.run_engine(engine, *arguments, env=environment).expect(0)
+        observed = json.loads(report.read_text())
+        raw_arguments = observed.pop("args")
+        assert observed == expected
+        # VFY supplies adapter arguments before the forwarded command line.
+        assert raw_arguments[-len(arguments) :] == list(arguments)
+        assert "--tb=short" not in raw_arguments
+        assert "--capture=sys" not in raw_arguments
+
+
 def _configuration_project(tmp_path: Path, failure: str) -> tuple[VfyProject, list[str]]:
     project = VfyProject(tmp_path)
     project.write("sitecustomize.py", _GUARD)

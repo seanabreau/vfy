@@ -891,6 +891,8 @@ fn warning_record(
     message: &Bound<'_, PyAny>,
     nodeid: &str,
 ) -> PyResult<WarningRecord> {
+    let filename = message.getattr("filename")?;
+    let lineno = message.getattr("lineno")?;
     let warning = message.getattr("message")?;
     let formatted_message = warning.str()?;
     let category = message.getattr("category")?;
@@ -928,8 +930,8 @@ fn warning_record(
     Ok(WarningRecord {
         message: text.extract::<String>()? + &warning_source_traceback(py, message)?,
         nodeid: nodeid.to_owned(),
-        filename: message.getattr("filename")?.extract()?,
-        lineno: message.getattr("lineno")?.extract()?,
+        filename: filename.extract()?,
+        lineno: lineno.extract()?,
         category: raw_message
             .as_ref()
             .map(|_| "PytestRemovedIn10Warning".to_owned()),

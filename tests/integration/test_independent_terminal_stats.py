@@ -269,3 +269,50 @@ def pytest_sessionfinish():
     assert observed["events"][0][:3] == ["caught", "status hook witness", True]
     assert len(observed["events"][0][3]) == 1
     assert observed["events"][1:] == ["released"]
+
+
+@requires_native_pytest
+@pytest.mark.parametrize("workers", [1, 2])
+@pytest.mark.parametrize("reportchars", ["-rsx", "-rN"])
+def test_hasopt_accepts_pytest_status_aliases(
+    tmp_path: Path, workers: int, reportchars: str
+) -> None:
+    observed = []
+    for engine in ("stock", "native"):
+        project = VfyProject(tmp_path / engine)
+        project.write("pytest.ini", "[pytest]\n")
+        project.write("test_case.py", "def test_pass(): pass\n")
+        project.write(
+            "conftest.py",
+            """import json
+import os
+from pathlib import Path
+
+def pytest_terminal_summary(terminalreporter):
+    if 'VFY_NATIVE_PARALLEL_INDEX' in os.environ:
+        return
+    options = ('skipped', 'xfailed', 's', 'x', 'warnings', 'w', 'unknown')
+    result = {name: terminalreporter.hasopt(name) for name in options}
+    Path('options.json').write_text(json.dumps(result))
+""",
+        )
+        result = (
+            project.run_pytest("-q", reportchars, load_xdist=False)
+            if engine == "stock"
+            else project.run_vfy(
+                "test", "--engine=native", "--no-cov", f"--workers={workers}", "-q", reportchars
+            )
+        )
+        result.expect(0)
+        observed.append(json.loads((project.root / "options.json").read_text()))
+    enabled = reportchars == "-rsx"
+    assert observed[0] == {
+        "skipped": enabled,
+        "xfailed": enabled,
+        "s": enabled,
+        "x": enabled,
+        "warnings": False,
+        "w": True,
+        "unknown": False,
+    }
+    assert observed[1] == observed[0]
