@@ -7,7 +7,9 @@ use crate::runner::fixture_lookup::{
     FixtureScopeMismatch, fixture_lookup_error, fixture_scope_mismatch,
     missing_dynamic_fixture_parameter_error, select_fixture_use,
 };
-use crate::runner::model::{CacheKey, FixtureStack, FixtureUse, package_scope_node};
+use crate::runner::model::{
+    CacheKey, FixtureParamIndex, FixtureStack, FixtureUse, package_scope_node,
+};
 use crate::runner::runtime::{FixtureOutcome, SharedRuntime};
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::intern;
@@ -56,7 +58,13 @@ fn refresh_fixture_selection(
             .unwrap_or_default()
             .clone_into(&mut selection.owner);
         drop(state);
-        selection.param = live.map(|parameter| parameter.value);
+        (selection.param, selection.param_index) =
+            live.map_or((None, FixtureParamIndex::Position(0)), |parameter| {
+                (
+                    Some(parameter.parameter.value),
+                    FixtureParamIndex::Object(parameter.parameter.index),
+                )
+            });
     }
     if selection.cache_scope == FixtureScope::Package {
         let (item, package_baseid) = {
