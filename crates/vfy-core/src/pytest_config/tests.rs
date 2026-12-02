@@ -165,6 +165,42 @@ fn collect_only_projection_uses_effective_options_and_respects_value_boundaries(
 }
 
 #[test]
+fn fixture_listing_projection_uses_effective_options_and_respects_value_boundaries() {
+    let temporary = tempdir().expect("create fixture-listing projection fixture");
+    let root = temporary.path();
+    fs::write(root.join("fixtures.txt"), "--fixtures-per-test\n").expect("write argument file");
+    for (configured, environment, arguments, expected) in [
+        ("", None, args(&["--fixtures"]), true),
+        ("", None, args(&["--funcargs"]), true),
+        ("", None, args(&["--fixtures-per-test"]), true),
+        ("--fixtures", None, args(&[]), true),
+        ("", Some("--funcargs"), args(&[]), true),
+        ("", None, args(&["@fixtures.txt"]), true),
+        ("", None, args(&["-o", "addopts=--fixtures-per-test"]), true),
+        ("", None, args(&["-k=--fixtures"]), false),
+        ("", None, args(&["--", "--fixtures"]), false),
+        ("", None, args(&[]), false),
+    ] {
+        fs::write(
+            root.join("pytest.ini"),
+            format!("[pytest]\naddopts = {configured}\n"),
+        )
+        .expect("write fixture-listing configuration");
+        let projection = resolve_pytest_configuration(
+            &arguments,
+            root,
+            environment,
+            PytestConfigPolicy::TomlWithAddoptsOverrides,
+        )
+        .expect("resolve fixture-listing projection");
+        assert_eq!(
+            projection.fixture_listing, expected,
+            "{configured:?} {environment:?} {arguments:?}"
+        );
+    }
+}
+
+#[test]
 fn filtered_scope_uses_parsed_selector_groups_and_preserves_directory_suites() {
     let temporary = tempdir().expect("create selector fixture");
     let root = temporary.path();

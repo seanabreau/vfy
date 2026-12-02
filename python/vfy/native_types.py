@@ -87,6 +87,7 @@ class PytestConfigRecord(TypedDict):
     cli_args: Sequence[str]
     filtered_scope: bool
     collect_only: bool
+    fixture_listing: bool
     invocation_location: NotRequired[str]
     cache_dir: str
     basetemp: str | None

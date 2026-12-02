@@ -26,6 +26,7 @@ pub(super) struct Arguments {
     pub(super) targets: Vec<String>,
     filtered_scope: bool,
     pub(super) collect_only: bool,
+    pub(super) fixture_listing: bool,
     /// Selectors that depend on cached run state or skip execution.
     invocation_selection: bool,
 }
@@ -388,6 +389,10 @@ pub(super) fn parse_arguments_from(
         let argument = ungroup_short_option(argument);
         let argument = argument.as_ref();
         parsed.collect_only |= matches!(argument, "--collect-only" | "--co" | "--collectonly");
+        parsed.fixture_listing |= matches!(
+            argument,
+            "--fixtures" | "--funcargs" | "--fixtures-per-test"
+        );
         if let Some(selector) = selector(argument) {
             parsed.filtered_scope = true;
             parsed.invocation_selection |= selector == Selector::Invocation;
