@@ -159,7 +159,13 @@ class TerminalReporter:
     def short_test_summary(self) -> None:
         self._status_index.terminal_short_summary(self)
 
+    def pytest_internalerror(self, excrepr: ExceptionRepr) -> bool:
+        for line in str(excrepr).split("\n"):
+            self.write_line("INTERNALERROR> " + line)
+        return True
+
     def hasopt(self, char: str) -> bool:
+        char = {"xfailed": "x", "skipped": "s"}.get(char, char)
         return char in self.reportchars
 
     def pytest_collectreport(self, report: NativeIndependentCollectReport) -> None:

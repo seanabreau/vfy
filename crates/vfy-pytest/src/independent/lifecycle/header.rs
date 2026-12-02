@@ -36,9 +36,7 @@ impl NativeHeaderCallback {
         let registry = context.registry.bind(py);
         let reporter = registry.call_method1("get_plugin", ("terminalreporter",))?;
         if reporter.is_none() {
-            return Err(PyAssertionError::new_err(
-                "terminal header requires the configured terminalreporter plugin",
-            ));
+            return Ok(());
         }
         let bold = PyDict::new(py);
         bold.set_item("bold", true)?;
