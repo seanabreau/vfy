@@ -631,7 +631,8 @@
    "pytest-cov>=7,<8"
   ],
   "python": "3.13",
-  "notes": "Test deps from tox.ini [testenv] deps (pytest-mock, coverage<8, pytest-cov 7 env). No test extra declared."
+  "pre": ["mkdir -p tests/samples", "git show dd0bcd1864345d3e81e6250014a819d72499f408:tests/samples/empty.py > tests/samples/empty.py", "git show dd0bcd1864345d3e81e6250014a819d72499f408:tests/samples/no_newline_eof.py > tests/samples/no_newline_eof.py"],
+  "notes": "Test deps from tox.ini [testenv] deps (pytest-mock, coverage<8, pytest-cov 7 env). Restore the two upstream sample blobs whose Git object hashes the pinned tests assert."
  },
  {
   "name": "python-dotenv",
