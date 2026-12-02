@@ -916,11 +916,15 @@
   "commit": "a37bc93b65d6bcf00d3dc43d966bab6bd130ecd8",
   "install": [
    ".[socks,brotli,zstd,h2]",
-   "--group",
-   "dev"
+   "-r",
+   ".venv/vfy-upstream-lock.txt"
   ],
+  "pre": [
+   "uv export --frozen --no-hashes --no-emit-project --group dev --extra socks --extra brotli --extra zstd --extra h2 --output-file .venv/vfy-upstream-lock.txt"
+  ],
+  "pytest_pinned_by_project": true,
   "python": "3.13",
-  "notes": "noxfile: uv sync --group dev --extra socks,brotli,zstd,h2. Installed non-editable: the hatch-vcs generated urllib3/_version.py is missing from an editable install. Failures match (11 failed, 1 error). Passed/skipped/xfailed do not: 2476/317/4 here vs 2181/614/2 expected. The totals match (2809 items). Not explained; the skip split depends on the environment (OpenSSL TLSv1 and TLSv1.1 tests skip 126 each here, IPv6, and the requires_network route check)."
+  "notes": "Use the upstream frozen development lock and extras from noxfile.py. Install the project non-editably so its generated version file is present. Network timeout tests still require the expected route behavior."
  },
  {
   "name": "vcrpy",
