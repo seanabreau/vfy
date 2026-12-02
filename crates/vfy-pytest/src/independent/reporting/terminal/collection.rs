@@ -1,10 +1,11 @@
 //! Compact collection IDs belong to the authenticated invocation's terminal owner.
 
+use crate::hooks::native_caller::type_slot;
 use crate::independent::lifecycle::state::InvocationState;
 use crate::results::CollectOnlyCounts;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
-use pyo3::types::{PyInt, PyString};
+use pyo3::types::{PyBool, PyDict, PyInt, PyList, PyString};
 use std::rc::{Rc, Weak};
 
 pub(in crate::independent::reporting) fn start(reporter: &Bound<'_, PyAny>) -> PyResult<()> {
@@ -139,31 +140,44 @@ pub(in crate::independent) fn collect_only_counts(
     reporter: &Bound<'_, PyAny>,
 ) -> PyResult<Option<CollectOnlyCounts>> {
     let py = reporter.py();
-    let base = py
-        .import("vfy.independent.terminal")?
-        .getattr("TerminalReporter")?;
+    let terminal = py.import("vfy.independent.terminal")?;
+    let base = terminal.getattr("TerminalReporter")?;
     let reporter_type = reporter.get_type();
     // A replacement can delegate to the default footer. Capture its ordinary
     // buckets without calling a custom formatter or custom stats descriptor.
     if !reporter_type.is(&base)
         && (!reporter_type.is_subclass(&base)?
             || super::native_stats_owner(reporter)?.is_none()
-            || crate::hooks::native_caller::type_slot(
-                reporter,
-                pyo3::intern!(py, "_numcollected"),
-            )?
-            .is_some())
+            || type_slot(reporter, pyo3::intern!(py, "_numcollected"))?.is_some())
     {
         return Ok(None);
     }
     if super::super::terminal_stats::verbosity(reporter)?.lt(-1)? {
-        return Ok(None);
+        if !custom_footer(
+            reporter,
+            &base,
+            &terminal.getattr("_DEFAULT_SUMMARY_STATS")?,
+        )? || type_slot(reporter, pyo3::intern!(py, "_numcollected"))?.is_some()
+        {
+            return Ok(None);
+        }
+        let Some(count) = quiet_deselected_count(reporter)? else {
+            return Ok(None);
+        };
+        return reporter_counts(reporter, count);
     }
     let deselected = super::super::terminal_stats::reports(
         reporter,
         PyString::new(py, "deselected").as_any(),
         super::super::terminal_stats::ReportFilter::SummaryCounted,
     )?;
+    reporter_counts(reporter, deselected.bind(py).len())
+}
+
+fn reporter_counts(
+    reporter: &Bound<'_, PyAny>,
+    deselected: usize,
+) -> PyResult<Option<CollectOnlyCounts>> {
     let collected = reporter.getattr("_numcollected")?;
     let Some(collected) = collected
         .cast_exact::<PyInt>()
@@ -174,8 +188,100 @@ pub(in crate::independent) fn collect_only_counts(
     };
     Ok(Some(CollectOnlyCounts {
         collected,
-        deselected: deselected.bind(py).len(),
+        deselected,
     }))
+}
+
+fn custom_footer(
+    reporter: &Bound<'_, PyAny>,
+    base: &Bound<'_, PyAny>,
+    default: &Bound<'_, PyAny>,
+) -> PyResult<bool> {
+    let name = pyo3::intern!(reporter.py(), "summary_stats");
+    let Some(method) = type_slot(reporter, name)? else {
+        return Ok(false);
+    };
+    if !method.is(default) {
+        return Ok(method.is_callable());
+    }
+    // Use the built-in instance dictionary descriptor. A replacement may define its own.
+    let attributes = base
+        .getattr("__dict__")?
+        .get_item("__dict__")?
+        .call_method1("__get__", (reporter, reporter.get_type()))?
+        .cast_into_exact::<PyDict>()?;
+    Ok(attributes
+        .get_item(name)?
+        .is_some_and(|value| value.is_callable()))
+}
+
+fn quiet_deselected_count(reporter: &Bound<'_, PyAny>) -> PyResult<Option<usize>> {
+    let py = reporter.py();
+    let Some(index) = super::native_stats_owner(reporter)? else {
+        return Ok(None);
+    };
+    let stats = {
+        let index = index.borrow();
+        match &index.terminal.buckets {
+            Some(super::TerminalBuckets::Public(stats)) => stats.clone_ref(py),
+            Some(super::TerminalBuckets::Native { buckets, .. }) => {
+                return Ok((!buckets.iter().any(|(key, _)| key == "deselected")).then_some(0));
+            }
+            None => return Ok(None),
+        }
+    };
+    let Ok(stats) = stats.bind(py).cast_exact::<PyDict>() else {
+        return Ok(None);
+    };
+    if !stats
+        .keys()
+        .iter()
+        .all(|key| key.is_exact_instance_of::<PyString>())
+    {
+        return Ok(None);
+    }
+    let Some(rows) = stats.get_item("deselected")? else {
+        return Ok(Some(0));
+    };
+    let Ok(rows) = rows.cast_into_exact::<PyList>() else {
+        return Ok(None);
+    };
+    if rows.is_empty() {
+        return Ok(Some(0));
+    }
+
+    // An override can delegate to the quiet default. Only inspect ordinary function
+    // rows here, without invoking arbitrary count properties on a worker.
+    let function = py.import("vfy.independent.protocol")?.getattr("Function")?;
+    let first = rows.get_item(0)?;
+    let counted = pyo3::intern!(py, "count_towards_summary");
+    let getattribute = py
+        .import("builtins")?
+        .getattr("object")?
+        .getattr("__getattribute__")?;
+    if !first.get_type().is(&function)
+        || type_slot(&first, pyo3::intern!(py, "__getattr__"))?.is_some()
+        || type_slot(&first, counted)?.is_some()
+        || !type_slot(&first, pyo3::intern!(py, "__getattribute__"))?
+            .is_some_and(|method| method.is(&getattribute))
+    {
+        return Ok(None);
+    }
+    let mut total = 0;
+    for row in rows.iter() {
+        if !row.get_type().is(&function) {
+            return Ok(None);
+        }
+        if let Some(value) = row.getattr_opt(counted)? {
+            if !value.is_exact_instance_of::<PyBool>() {
+                return Ok(None);
+            }
+            total += usize::from(value.is_truthy()?);
+        } else {
+            total += 1;
+        }
+    }
+    Ok(Some(total))
 }
 
 /// The controller consumes its existing validated result without inventing Items.

@@ -391,6 +391,74 @@ def pytest_terminal_summary(terminalreporter):
     )
 
 
+@pytest.mark.parametrize("mode", ["class", "instance", "builtin", "delegating"])
+def test_very_quiet_worker_collect_only_only_counts_safe_custom_footers(
+    tmp_path: Path, mode: str
+) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_case.py", "def test_keep_a(): pass\ndef test_keep_b(): pass\ndef test_other(): pass\n"
+    )
+    project.write(
+        "conftest.py",
+        """import os
+from types import MethodType
+
+import pytest
+from _pytest.terminal import TerminalReporter
+
+
+def render(reporter):
+    parts, _ = reporter.build_summary_stats_line()
+    reporter.write_line(', '.join(text for text, _ in parts))
+
+
+class Replacement(TerminalReporter):
+    summary_stats = render
+
+
+class Delegating(TerminalReporter):
+    def summary_stats(self):
+        return super().summary_stats()
+
+
+class UnreadDeselection:
+    @property
+    def count_towards_summary(self):
+        raise AssertionError('quiet footer read a deselection it does not render')
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_configure(config):
+    manager = config.pluginmanager
+    reporter = manager.get_plugin('terminalreporter')
+    mode = os.environ['FOOTER_MODE']
+    if mode == 'instance':
+        reporter.summary_stats = MethodType(render, reporter)
+    elif mode in ('class', 'delegating'):
+        manager.unregister(reporter)
+        replacement = Replacement if mode == 'class' else Delegating
+        manager.register(replacement(config), 'terminalreporter')
+
+
+def pytest_terminal_summary(terminalreporter):
+    if os.environ['FOOTER_MODE'] in ('builtin', 'delegating'):
+        terminalreporter.stats['deselected'] = [UnreadDeselection()]
+""",
+    )
+    arguments = ("--collect-only", "-qq", "-k", "keep", "test_case.py")
+    env = {"FOOTER_MODE": mode}
+    stock = project.run_pytest(*arguments, env=env, load_xdist=False).expect(0)
+    native = project.run_vfy(
+        "test", "--engine=native", "--no-cov", "--workers=2", *arguments, env=env
+    ).expect(0)
+    expected = ["2/3 tests collected (1 deselected)"] if mode in ("class", "instance") else []
+    for result in (stock, native):
+        assert [
+            line for line in result.stdout.splitlines() if "tests collected" in line
+        ] == expected
+
+
 @pytest.mark.parametrize("workers", [1, 2])
 def test_reporter_collection_count_tracks_live_item_reports(tmp_path: Path, workers: int) -> None:
     project = VfyProject(tmp_path)
