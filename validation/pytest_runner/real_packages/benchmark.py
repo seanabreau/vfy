@@ -179,10 +179,13 @@ def _timed_command(route: str, outcome: dict[str, Any], python: Path) -> list[st
 
 
 def _require_stock_match(
-    name: str, route: str, stock: dict[str, Any], outcome: dict[str, Any]
+    name: str, route: str, stock: dict[str, Any], outcome: dict[str, Any], entry: dict[str, Any]
 ) -> None:
-    if any(outcome[key] != stock[key] for key in ("exit", "counts", "cases")):
-        raise ValueError(f"{name} {route}: ordered JUnit outcomes or counts differ from pytest")
+    parallel = corpus._parallel_evidence(entry, stock, outcome)
+    if any(outcome[key] != stock[key] for key in ("exit", "counts")) or not corpus._same_cases(
+        stock["cases"], outcome["cases"], parallel=parallel
+    ):
+        raise ValueError(f"{name} {route}: JUnit outcomes or counts differ from pytest")
     provenance = outcome["provenance"]
     reference = stock["provenance"]
     if any(
@@ -213,8 +216,10 @@ def _check_recorded_benchmarks(
 def _check_native_receipt(name: str, route: str, directory: Path, outcome: dict[str, Any]) -> None:
     if route != "pytest":
         native = json.loads((directory / f"{name}.native.json").read_text(encoding="utf-8"))
-        if native.get("engine") != outcome["engine"]:
-            raise ValueError(f"{name} {route}: native result engine differs from receipt")
+        if native.get("engine") != outcome["engine"] or native.get(
+            "execution_topology"
+        ) != outcome.get("execution_topology"):
+            raise ValueError(f"{name} {route}: native result differs from receipt")
 
 
 def _route_gate(
@@ -265,7 +270,7 @@ def _route_gate(
     for route in list(outcomes)[1:]:
         outcome = outcomes[route]
         assert outcome is not None
-        _require_stock_match(name, route, stock, outcome)
+        _require_stock_match(name, route, stock, outcome, entry)
     bare_outcome = outcomes.get("vfy-bare")
     bare_distributions = bare_outcome["provenance"]["distributions"] if bare_outcome else {}
     _check_recorded_benchmarks(name, full, stock, bare_distributions)
