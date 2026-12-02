@@ -2,9 +2,9 @@
 
 use super::fixture_lookup::{case_report_location, has_marker_named};
 use super::model::{
-    CachedFixtureInfo, CachedNames, CaseCallSpec, CompactCaseBindings, CompileOptions,
-    CompiledFixtureDefinition, FixtureSchemas, ScopeOwnerKeys, SuiteBindings, TestBindings,
-    TestFixtureBindings, XfailMode, asyncio_mode, optional_mapping_item, parse_fixture_scope,
+    AsyncioAdapter, CachedFixtureInfo, CachedNames, CaseCallSpec, CompactCaseBindings,
+    CompileOptions, CompiledFixtureDefinition, FixtureSchemas, ScopeOwnerKeys, SuiteBindings,
+    TestBindings, TestFixtureBindings, XfailMode, optional_mapping_item, parse_fixture_scope,
     scope_owners_from_item, test_async_loop_scope,
 };
 use super::runtime::SharedRuntime;
@@ -351,6 +351,7 @@ pub(super) fn compile_suite(
     let item_types = NativeItemTypes::load(py)?;
     let direct_callable = pytest_python.getattr(intern!(py, "get_direct_param_fixture_func"))?;
     let mut mode = None;
+    let mut asyncio_adapter = None;
     let mut fixtures = Vec::new();
     let mut fixture_bindings = Vec::new();
     let mut fixture_ids = HashMap::<usize, usize>::new();
@@ -367,13 +368,21 @@ pub(super) fn compile_suite(
     for item in items.try_iter()? {
         let item = item?;
         let config = item.getattr(intern!(py, "config"))?;
-        let item_mode = asyncio_mode(&config)?;
-        if mode.is_some_and(|mode| mode != item_mode) {
+        // All items in a pytest session share the registered adapter.
+        let adapter = if let Some(adapter) = asyncio_adapter {
+            adapter
+        } else {
+            let adapter = AsyncioAdapter::from_config(&config)?;
+            asyncio_adapter = Some(adapter);
+            adapter
+        };
+        let item_mode = adapter.mode(&config)?;
+        if mode.is_some() && mode != item_mode {
             return Err(PyRuntimeError::new_err(
                 "native suite items disagree about asyncio mode",
             ));
         }
-        mode = Some(item_mode);
+        mode = item_mode;
         let Some(body) = item_types.test_body(&item)? else {
             return Err(UnsupportedFeatureError::new_err(format!(
                 "native engine supports pytest Function, TestCaseFunction, and DoctestItem items; {}",
@@ -703,5 +712,6 @@ pub(super) fn compile_suite(
         report_locations,
     )?;
     suite.callspec_reader = callspec_reader;
+    suite.asyncio_adapter = asyncio_adapter.unwrap_or(AsyncioAdapter::Disabled);
     Ok(suite)
 }
