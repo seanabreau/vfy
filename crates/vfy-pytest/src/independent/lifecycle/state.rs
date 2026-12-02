@@ -96,6 +96,8 @@ pub(in crate::independent) struct InvocationState {
     role: Cell<InvocationRole>,
     pub(in crate::independent) surplus: Cell<bool>,
     pub(in crate::independent) collect_only_footer: Cell<CollectOnlyFooter>,
+    pub(in crate::independent) aborted_collection_markers:
+        RefCell<Option<Vec<vfy_core::test_execution::CaseMarkerObservation>>>,
     assignment: RefCell<std::sync::Weak<crate::parallel::independent::AssignedInvocation>>,
     pub(in crate::independent) worker: RefCell<Option<Py<crate::parallel::NativeParallelWorker>>>,
     worker_failures: Cell<usize>,
@@ -126,6 +128,7 @@ impl InvocationState {
             role: Cell::new(InvocationRole::Local),
             surplus: Cell::new(false),
             collect_only_footer: Cell::new(CollectOnlyFooter::Inactive),
+            aborted_collection_markers: RefCell::default(),
             assignment: RefCell::new(std::sync::Weak::new()),
             worker: RefCell::new(None),
             worker_failures: Cell::new(0),
@@ -222,9 +225,13 @@ impl InvocationState {
     }
 
     pub(in crate::independent) fn prepare_collect_only_footer(&self, collect_only: bool) {
-        if collect_only && matches!(self.role.get(), InvocationRole::Worker { index: 0 }) {
+        if collect_only && self.is_primary_collection_worker() {
             self.collect_only_footer.set(CollectOnlyFooter::Pending);
         }
+    }
+
+    pub(in crate::independent) fn is_primary_collection_worker(&self) -> bool {
+        matches!(self.role.get(), InvocationRole::Worker { index: 0 })
     }
 
     pub(in crate::independent) fn transports_summary(&self) -> bool {

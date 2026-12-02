@@ -128,7 +128,8 @@ def test_collection_abort_keeps_canonical_selected_ids(
     project = VfyProject(tmp_path)
     project.write(
         "pytest.ini",
-        "[pytest]\nmarkers =\n    chosen: preserve markers on canonical items\n",
+        "[pytest]\nmarkers =\n    chosen: preserve markers on canonical items\n"
+        "    late: marks added after collecting\n",
     )
     project.write(
         "test_a.py",
@@ -155,12 +156,27 @@ if os.environ['COLLECTION_FAILURE'] == 'all' or os.environ.get('PYTEST_XDIST_WOR
         "conftest.py",
         """import os
 
+import pytest
+
 def pytest_collection_modifyitems(items):
     secondary = os.environ.get('PYTEST_XDIST_WORKER') == 'gw1'
     if os.environ['COLLECTION_FAILURE'] == 'peer' and secondary:
         items.pop(0)
     elif os.environ['REPEAT_ID'] == '1':
         items.insert(1, items[0])
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtestloop(session):
+    if os.environ['COLLECTION_FAILURE'] == 'peer' and getattr(session.config, 'workerinput', None):
+        if session.config.workerinput['workerid'] == 'gw0':
+            for item in session.items:
+                session.config.hook.pytest_runtest_protocol(item=item, nextitem=None)
+    return (yield)
+
+def pytest_sessionfinish(session):
+    if os.environ.get('PYTEST_XDIST_WORKER') == 'gw0':
+        for item in session.items:
+            item.add_marker('late')
 """,
     )
     env = {"COLLECTION_FAILURE": failure, "REPEAT_ID": "1" if repeat else "0"}
@@ -188,6 +204,8 @@ def pytest_collection_modifyitems(items):
 
     assert listed_ids(oracle.stdout) == nodeids
     assert listed_ids(native.stdout) == (nodeids if collect_only else [])
+    if collect_only:
+        assert "2 tests collected, 1 error in " in native.stdout
     record = json.loads((project.root / "result.json").read_text())
     assert record["collected"] == len(expected)
     assert record["case_markers"] == expected

@@ -28,8 +28,17 @@ pub(super) fn publish(
         .iter()
         .map(|item| item.bind(py).getattr("nodeid")?.extract::<String>())
         .collect::<PyResult<Vec<_>>>()?;
-    let result = collection_result(py, suite)?;
-    let selected = callback.call1((&nodeids, Py::new(py, result)?))?;
+    let result = Py::new(py, collection_result(py, suite)?)?;
+    let selected = callback.call1((&nodeids, &result))?;
+    let invocation = &suite.context.invocation;
+    if invocation.is_primary_collection_worker()
+        && invocation.worker.borrow().is_none()
+        && let Some(observations) = &result.borrow(py).record().observations
+    {
+        *invocation.aborted_collection_markers.borrow_mut() =
+            Some(observations.case_markers.clone());
+    }
+    drop(result);
     if suite.context.invocation.surplus.get() {
         // A released spare retains the collection its session hooks observed,
         // while its native execution bindings contain no assigned tests.
@@ -62,34 +71,36 @@ pub(super) fn select(
     suite: &mut CollectedSuite,
     selected: &[String],
 ) -> PyResult<()> {
-    let nodeids = suite
-        .plan
-        .tests()
-        .iter()
-        .map(|test| test.nodeid.clone())
-        .collect::<Vec<_>>();
-    let mut indexes = BTreeMap::new();
-    for (index, nodeid) in nodeids.iter().enumerate() {
-        if indexes.insert(nodeid.as_str(), index).is_some() {
-            return Err(PyValueError::new_err(
-                "string selection requires unique collected node IDs",
-            ));
-        }
-    }
-    let mut seen = BTreeSet::new();
     let mut order = Vec::new();
-    for nodeid in selected {
-        let index = indexes.get(nodeid.as_str()).copied().ok_or_else(|| {
-            PyValueError::new_err(format!(
-                "worker assignment contains an uncollected test: {nodeid}"
-            ))
-        })?;
-        if !seen.insert(index) {
-            return Err(PyValueError::new_err(format!(
-                "worker assignment repeats test: {nodeid}"
-            )));
+    if !selected.is_empty() {
+        let nodeids = suite
+            .plan
+            .tests()
+            .iter()
+            .map(|test| test.nodeid.clone())
+            .collect::<Vec<_>>();
+        let mut indexes = BTreeMap::new();
+        for (index, nodeid) in nodeids.iter().enumerate() {
+            if indexes.insert(nodeid.as_str(), index).is_some() {
+                return Err(PyValueError::new_err(
+                    "string selection requires unique collected node IDs",
+                ));
+            }
         }
-        order.push(index);
+        let mut seen = BTreeSet::new();
+        for nodeid in selected {
+            let index = indexes.get(nodeid.as_str()).copied().ok_or_else(|| {
+                PyValueError::new_err(format!(
+                    "worker assignment contains an uncollected test: {nodeid}"
+                ))
+            })?;
+            if !seen.insert(index) {
+                return Err(PyValueError::new_err(format!(
+                    "worker assignment repeats test: {nodeid}"
+                )));
+            }
+            order.push(index);
+        }
     }
     let arena = super::collection::arena::for_context(py, &suite.context)?;
     let items = super::collection::arena::NativeCollectionArena::items(&arena)?;

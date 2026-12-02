@@ -8,19 +8,10 @@ use vfy_core::test_execution::{
 };
 
 pub(super) fn snapshot(py: Python<'_>, context: &Context) -> PyResult<RunObservations> {
-    let mut case_markers = Vec::new();
-    for item in &context.items {
-        let item = item.bind(py);
-        let names = item
-            .call_method0("iter_markers")?
-            .try_iter()?
-            .map(|mark| mark?.getattr("name")?.extract::<String>())
-            .collect::<PyResult<Vec<_>>>()?;
-        case_markers.push(CaseMarkerObservation {
-            nodeid: item.getattr("nodeid")?.extract()?,
-            names,
-        });
-    }
+    let case_markers = match context.invocation.aborted_collection_markers.take() {
+        Some(markers) => markers,
+        None => collection_markers(py, context)?,
+    };
     Ok(RunObservations {
         configuration: configuration(py, context)?,
         coordinator_configuration: None,
@@ -43,6 +34,23 @@ pub(super) fn snapshot(py: Python<'_>, context: &Context) -> PyResult<RunObserva
             worker_pids: vec![std::process::id()],
         },
     })
+}
+
+fn collection_markers(py: Python<'_>, context: &Context) -> PyResult<Vec<CaseMarkerObservation>> {
+    let mut case_markers = Vec::new();
+    for item in &context.items {
+        let item = item.bind(py);
+        let names = item
+            .call_method0("iter_markers")?
+            .try_iter()?
+            .map(|mark| mark?.getattr("name")?.extract::<String>())
+            .collect::<PyResult<Vec<_>>>()?;
+        case_markers.push(CaseMarkerObservation {
+            nodeid: item.getattr("nodeid")?.extract()?,
+            names,
+        });
+    }
+    Ok(case_markers)
 }
 
 pub(super) fn configuration(

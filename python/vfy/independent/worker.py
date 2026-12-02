@@ -65,8 +65,6 @@ class WorkerCollection:
                     self.owner.mark_worker_surplus()
                 else:
                     self.options["_collection_aborted"] = True
-                    # An abort skips execution and keeps this worker's collected items.
-                    return None
             return []
         self.owner.bind_worker_assignment(self.worker)
         return self.worker.prepare_independent(nodeids)
