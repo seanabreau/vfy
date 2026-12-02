@@ -312,14 +312,21 @@ where
         let state = states.entry(nodeid).or_default();
         state.record(phase, outcome, duration_ms);
     }
+    Ok(test_run_from_states(states, infrastructure_failed))
+}
+
+fn test_run_from_states(
+    states: BTreeMap<Cow<'_, str>, State>,
+    infrastructure_failed: bool,
+) -> TestRun {
     let tests = states
         .into_iter()
         .filter_map(|(nodeid, state)| state.into_report(nodeid.into_owned()))
         .collect();
-    Ok(TestRun {
+    TestRun {
         infrastructure_failed,
         tests,
-    })
+    }
 }
 
 fn write_json<T: Serialize>(
@@ -455,6 +462,39 @@ where
             Ok((Cow::Borrowed(nodeid), phase, outcome, duration))
         });
     normalize_reports(reports, infrastructure_failed)
+}
+
+/// Normalize typed reports grouped by the case that produced them.
+///
+/// Groups and their phases are processed in input order, including repeated
+/// node IDs. Empty groups do not produce a result.
+///
+/// # Errors
+/// Returns an error when any report is invalid.
+pub fn normalize_test_phase_groups<'a, I, P>(
+    groups: I,
+    infrastructure_failed: bool,
+) -> Result<TestRun, CoreError>
+where
+    I: IntoIterator<Item = (&'a str, P)>,
+    P: IntoIterator<Item = (FailedPhase, TestOutcome, f64)>,
+{
+    let mut states = BTreeMap::<Cow<'a, str>, State>::new();
+    for (nodeid, phases) in groups {
+        let mut phases = phases.into_iter();
+        let Some((phase, outcome, duration_ms)) = phases.next() else {
+            continue;
+        };
+        validate_nodeid(nodeid)?;
+        validate_duration(duration_ms)?;
+        let state = states.entry(Cow::Borrowed(nodeid)).or_default();
+        state.record(phase, outcome, duration_ms);
+        for (phase, outcome, duration_ms) in phases {
+            validate_duration(duration_ms)?;
+            state.record(phase, outcome, duration_ms);
+        }
+    }
+    Ok(test_run_from_states(states, infrastructure_failed))
 }
 
 /// Validate and atomically write borrowed, typed pytest phase reports.

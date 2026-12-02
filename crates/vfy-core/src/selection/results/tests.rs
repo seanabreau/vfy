@@ -1,8 +1,64 @@
 use super::{
-    FailedPhase, TestAttempt, TestOutcome, TestRun, normalize_test_results,
-    record_test_execution_artifact, record_test_run, record_test_run_artifact, write_test_phases,
-    write_test_reports, write_test_run_result,
+    FailedPhase, TestAttempt, TestOutcome, TestRun, normalize_test_phase_groups,
+    normalize_test_phases, normalize_test_results, record_test_execution_artifact, record_test_run,
+    record_test_run_artifact, write_test_phases, write_test_reports, write_test_run_result,
 };
+
+#[test]
+fn grouped_phases_match_the_flat_normalizer_for_duplicates_and_validation() {
+    use FailedPhase::{Call, Setup, Teardown};
+    use TestOutcome::{Failed, Passed, Skipped};
+
+    let groups = [
+        ("b", vec![(Setup, Passed, 1.0e16), (Call, Passed, 1.0)]),
+        ("a", vec![(Setup, Skipped, 0.25)]),
+        ("b", vec![(Call, Failed, 1.0), (Teardown, Failed, 2.0)]),
+        ("", Vec::new()),
+    ];
+    let grouped = || {
+        normalize_test_phase_groups(
+            groups
+                .iter()
+                .map(|(id, phases)| (*id, phases.iter().copied())),
+            false,
+        )
+    };
+    let flat = || {
+        normalize_test_phases(
+            groups.iter().flat_map(|(id, phases)| {
+                phases
+                    .iter()
+                    .map(|&(phase, outcome, duration)| (*id, phase, outcome, duration))
+            }),
+            false,
+        )
+    };
+    let expected = flat().expect("normalize flat phases");
+    assert_eq!(grouped().expect("normalize grouped phases"), expected);
+    assert_eq!(expected.tests[1].failed_phase, Some(Call));
+    assert_eq!(expected.tests[1].call_duration_ms, Some(1.0));
+
+    for (nodeid, duration) in [
+        ("", f64::NAN),
+        ("case", f64::NAN),
+        ("case", -1.0),
+        ("case", f64::INFINITY),
+    ] {
+        let phases = [(Setup, Passed, 1.0), (Call, Passed, duration)];
+        let grouped = normalize_test_phase_groups([(nodeid, phases)], false)
+            .expect_err("reject invalid grouped phases")
+            .to_string();
+        let flat = normalize_test_phases(
+            phases
+                .into_iter()
+                .map(|(phase, outcome, duration)| (nodeid, phase, outcome, duration)),
+            false,
+        )
+        .expect_err("reject invalid flat phases")
+        .to_string();
+        assert_eq!(grouped, flat);
+    }
+}
 
 #[test]
 fn history_write_preserves_sorted_custom_fields_and_array_order() {
