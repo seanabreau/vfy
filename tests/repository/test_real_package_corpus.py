@@ -84,6 +84,22 @@ def test_summary_rejects_invalid_final_outcomes(corpus: ModuleType, last_summary
     assert corpus.summary(f"2 passed in 0.10s\n{last_summary}\n") == {}
 
 
+def test_pretty_summary_reads_real_multiline_result_and_rejects_damaged_rows(
+    corpus: ModuleType,
+) -> None:
+    result = ".........                                                                [100%]\n"
+    result += "Results (18.73s):\n      1444 passed\n         5 skipped\n"
+    assert corpus.summary(result) == {"passed": 1444, "skipped": 5}
+    for suffix in (
+        "         5 skipped",
+        "         5 skipped\n         1 skipped\n",
+        "         5 skipped\n         1 mysterious\n",
+        "         5 skipp\n",
+    ):
+        assert corpus.summary("Results (18.73s):\n      1444 passed\n" + suffix) == {}
+    assert corpus.summary("Results (18.73s):\n") == {}
+
+
 @pytest.fixture
 def recorded_pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, corpus: ModuleType) -> Path:
     """Use an actual pinned pytest report as the gate's positive evidence."""
@@ -531,7 +547,12 @@ def test_preparation_applies_recipe_environment_to_full_and_bare_commands(
     calls: list[tuple[object, object, object]] = []
 
     def run(
-        command: object, cwd: object = None, env: object = None, *_args: object
+        command: list[str] | str,
+        cwd: Path | None = None,
+        env: dict[str, str] | None = None,
+        timeout: float | None = None,
+        *,
+        subprocess_umask: int | None = None,
     ) -> subprocess.CompletedProcess[str]:
         calls.append((command, cwd, env))
         if isinstance(command, list) and command[:2] == ["uv", "venv"]:
