@@ -351,3 +351,29 @@ def test_timing_rejects_changed_counts_and_retains_diagnostic_output(
             "sample",
             0,
         )
+
+
+def test_timing_records_child_cpu_outside_parity_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cpu = iter((56.0, 59.5))
+    monkeypatch.setattr(benchmark, "_child_cpu_ms", lambda: next(cpu))
+    monkeypatch.setattr(
+        benchmark,
+        "run_captured",
+        lambda command, **_: subprocess.CompletedProcess(command, 0, "1 passed in 0.01s\n", ""),
+    )
+    result = benchmark._sample(
+        "example",
+        {},
+        tmp_path,
+        tmp_path,
+        tmp_path,
+        "pytest",
+        {"command": ["fake"], "env": {}},
+        {"passed": 1},
+        "sample",
+        0,
+    )
+    receipt = tmp_path / "example/sample-00-pytest/result.json"
+    assert result["cpu_ms"] == json.loads(receipt.read_text())["cpu_ms"] == 3.5
