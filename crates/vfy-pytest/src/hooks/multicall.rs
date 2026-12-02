@@ -51,15 +51,23 @@ pub(super) fn prepare_call(
     Ok((implementations, firstresult))
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum DefaultPlacement {
+    Normal,
+    TryLast,
+}
+
+pub(super) struct DefaultCallback<'a> {
+    pub(super) callback: Py<PyAny>,
+    pub(super) plugin_name: &'a str,
+    pub(super) signature: CallbackSignature,
+    pub(super) placement: DefaultPlacement,
+}
+
 /// What joins the selected implementations for one call.
 pub(super) enum Extension<'a, 'py> {
     None,
-    /// Inserted before the first trylast plain implementation.
-    Default {
-        callback: Py<PyAny>,
-        plugin_name: &'a str,
-        signature: CallbackSignature,
-    },
+    Default(DefaultCallback<'a>),
     /// Inserted before the last implementation that is neither a wrapper nor tryfirst.
     Extra(&'a Bound<'py, PyAny>),
 }
@@ -116,21 +124,9 @@ pub(super) fn multicall(
     }
     match extension {
         Extension::None => {}
-        Extension::Default {
-            callback,
-            plugin_name,
-            signature,
-        } => {
+        Extension::Default(default) => {
             let mut owned = implementations.into_owned(py);
-            insert_default(
-                registry,
-                py,
-                name,
-                &mut owned,
-                callback,
-                plugin_name,
-                signature,
-            )?;
+            insert_default(registry, py, name, &mut owned, default)?;
             implementations = HookSelection::Owned(owned);
         }
         Extension::Extra(methods) => {
@@ -147,10 +143,14 @@ pub(super) fn insert_default(
     py: Python<'_>,
     name: &str,
     implementations: &mut Vec<Py<Implementation>>,
-    callback: Py<PyAny>,
-    plugin_name: &str,
-    signature: CallbackSignature,
+    default: DefaultCallback<'_>,
 ) -> PyResult<()> {
+    let DefaultCallback {
+        callback,
+        plugin_name,
+        signature,
+        placement,
+    } = default;
     let plugin = match callback
         .bind(py)
         .getattr_opt(pyo3::intern!(py, "__self__"))?
@@ -158,7 +158,19 @@ pub(super) fn insert_default(
         Some(plugin) if !plugin.is_none() => plugin.unbind(),
         _ => callback.clone_ref(py),
     };
-    let callback = callback_implementation(py, name, callback, plugin_name, plugin, signature)?;
+    let mut callback = callback_implementation(py, name, callback, plugin_name, plugin, signature)?;
+    if matches!(placement, DefaultPlacement::TryLast) {
+        callback.priority = -1;
+        callback.trylast = true;
+    }
+    // The builtin default registers before external trylast hooks.
+    let position = implementations
+        .iter()
+        .position(|implementation| {
+            let implementation = implementation.borrow(py);
+            implementation.style == Style::Plain && implementation.priority == -1
+        })
+        .unwrap_or(implementations.len());
     let specification = registry
         .borrow()
         .specifications
@@ -168,13 +180,6 @@ pub(super) fn insert_default(
         verify(py, &specification, &callback)?;
     }
     let callback = Py::new(py, callback)?;
-    let position = implementations
-        .iter()
-        .position(|implementation| {
-            let implementation = implementation.borrow(py);
-            implementation.style == Style::Plain && implementation.priority == -1
-        })
-        .unwrap_or(implementations.len());
     implementations.insert(position, callback);
     Ok(())
 }

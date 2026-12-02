@@ -25,6 +25,9 @@ class ExecutionConfiguration(Protocol):
     """The configured collection facts needed to record a run."""
 
     @property
+    def coverage_enabled(self) -> bool: ...
+
+    @property
     def projection(self) -> PytestConfigRecord: ...
 
 
@@ -254,7 +257,8 @@ class Execution:
         self.temporary_path = temporary_path
         self.environment = environment
         self.run_data = temporary_path / ".coverage" if incremental else Path(args.data_file)
-        self.environment["COVERAGE_FILE"] = str(self.run_data.resolve())
+        if invocation.configuration.coverage_enabled:
+            self.environment["COVERAGE_FILE"] = str(self.run_data.resolve())
         self.primary_result_path = temporary_path / "primary-results.json"
         self.environment["VFY_TEST_RESULTS"] = str(self.primary_result_path)
         if selected is not None:

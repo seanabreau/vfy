@@ -14,7 +14,7 @@ import sys
 import warnings
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from enum import IntEnum
+from enum import Enum, IntEnum
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from pprint import pformat
@@ -108,21 +108,31 @@ class MarkGenerator:
 mark = MarkGenerator()
 
 
+class _HiddenParam(Enum):
+    token = 0
+
+
+HIDDEN_PARAM = _HiddenParam.token
+
+
 @dataclass(frozen=True)
 class ParameterSet:
     values: tuple[object, ...]
     marks: tuple[MarkDecorator, ...]
-    id: str | None
+    id: str | _HiddenParam | None
 
 
 def param(
     *values: object,
     marks: MarkDecorator | Iterable[MarkDecorator] = (),
-    id: str | None = None,  # noqa: A002 - pytest public keyword.
+    id: str | _HiddenParam | None = None,  # noqa: A002 - pytest public keyword.
 ) -> ParameterSet:
     """Keep parameter marks and IDs available to the native collector."""
-    if id is not None and not isinstance(id, str):
-        raise TypeError("pytest.param id must be a string or None")
+    if id is not None and id is not HIDDEN_PARAM and not isinstance(id, str):
+        raise TypeError(
+            "Expected id to be a string or a `pytest.HIDDEN_PARAM` sentinel, "
+            f"got {type(id)}: {id!r}"
+        )
     normalized_marks = (marks,) if isinstance(marks, MarkDecorator) else tuple(marks)
     return ParameterSet(values, normalized_marks, id)
 
@@ -286,7 +296,7 @@ class TracebackEntry:
     def statement(self) -> str:
         return linecache.getline(self.frame.f_code.co_filename, self.lineno + 1).strip()
 
-    def ishidden(self, excinfo: ExceptionInfo | None) -> bool:
+    def ishidden(self, excinfo: ExceptionInfo[BaseException] | None) -> bool:
         """Return whether the frame's ``__tracebackhide__`` hides it.
 
         A callable ``__tracebackhide__`` receives ``excinfo`` and decides.
@@ -335,7 +345,7 @@ class Traceback(list[TracebackEntry]):
         return self
 
     def filter(
-        self, excinfo_or_fn: ExceptionInfo | Callable[[TracebackEntry], bool], /
+        self, excinfo_or_fn: ExceptionInfo[BaseException] | Callable[[TracebackEntry], bool], /
     ) -> Traceback:
         """Return the entries kept by a predicate, or those an ``ExceptionInfo`` does not hide."""
         if isinstance(excinfo_or_fn, ExceptionInfo):
@@ -349,7 +359,7 @@ class Traceback(list[TracebackEntry]):
         return Traceback(entry for entry in self if keep(entry))
 
 
-class ExceptionInfo:
+class ExceptionInfo[E: BaseException]:
     """Wrap a captured exception with pytest's public ``ExceptionInfo`` API."""
 
     _assert_start_repr = "AssertionError('assert "
@@ -517,7 +527,7 @@ def raises(
     func: Callable[..., object],
     *args: object,
     **kwargs: object,
-) -> ExceptionInfo: ...
+) -> ExceptionInfo[BaseException]: ...
 
 
 def raises(
@@ -525,7 +535,7 @@ def raises(
     func: Callable[..., object] | None = None,
     *args: object,
     **kwargs: object,
-) -> RaisesExc[BaseException] | ExceptionInfo:
+) -> RaisesExc[BaseException] | ExceptionInfo[BaseException]:
     """Check a context or callable; callable keywords are forwarded unchanged."""
     context_form = func is None and not args
     if not context_form and not expected_exception:
@@ -881,6 +891,7 @@ def install_pytest_facade() -> ModuleType:
         "fixture": fixture,
         "yield_fixture": fixture,
         "mark": mark,
+        "HIDDEN_PARAM": HIDDEN_PARAM,
         "param": param,
         "skip": skip,
         "xfail": xfail,

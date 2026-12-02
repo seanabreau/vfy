@@ -105,6 +105,7 @@ fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     #[cfg(unix)]
     vfy_pytest::register(&pytest)?;
     module.add("_pytest", &pytest)?;
+    module.setattr("_PYTEST_TRIO_VERSION", pytest_version::PYTEST_TRIO_VERSION)?;
     module
         .py()
         .import("sys")?

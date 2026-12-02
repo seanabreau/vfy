@@ -5,14 +5,13 @@ from __future__ import annotations
 import os
 import sys
 import threading
-from argparse import Namespace
 from collections.abc import Callable, Generator, Sequence
 from functools import partial
-from types import FunctionType, ModuleType
+from types import ModuleType
 from typing import TYPE_CHECKING, cast
 
 import pytest
-from _pytest import fixtures as _pytest_fixtures, stepwise as _pytest_stepwise
+from _pytest import stepwise as _pytest_stepwise
 from _pytest.config import Config
 from _pytest.pathlib import resolve_from_str
 from _pytest.python import PyCollector
@@ -47,6 +46,7 @@ from .native_junit import (
 )
 from .native_state import (
     _NATIVE_PLUGIN_MODULE,
+    _VFY_ASYNCIO_PLUGIN_MODULE,
     _VFY_COVERAGE_BRIDGE as _VFY_COVERAGE_BRIDGE,
     NativeExecutionSession,
     NativeParallelWorker,
@@ -65,7 +65,6 @@ from .native_state import (
     _worker_benchmark_fixture_key,
     _worker_benchmarks_note_key,
     _worker_collection_reports_key,
-    _xdist_fixture_listing_key,
     run_native_suite,
 )
 from .native_warnings import _NativeSessionWarningRecorder, _publish_native_warnings
@@ -103,6 +102,7 @@ from .terminal_capture import (
     _terminal_reports_success_capture,
 )
 from .timeout_support import TimeoutSettings, trusted_pytest_timeout_plugin
+from .trio_support import PYTEST_TRIO_PLUGIN_NAMES, trusted_pytest_trio_plugin
 from .unittest_support import (
     normalize_unittest_skip as normalize_unittest_skip,
     subtest_xfail_matcher as subtest_xfail_matcher,
@@ -135,79 +135,6 @@ if TYPE_CHECKING:
     from xdist.workermanage import WorkerController
 
 pytest_plugins = ("vfy.asyncio_plugin",)
-
-_fixture_command = _pytest_fixtures.pytest_cmdline_main
-_fixture_command_code = _fixture_command.__code__
-_fixture_callback_names = (
-    "showfixtures",
-    "_showfixtures_main",
-    "show_fixtures_per_test",
-    "_show_fixtures_per_test",
-)
-_fixture_callbacks = {
-    name: (callback, callback.__code__)
-    for name in _fixture_callback_names
-    for callback in (vars(_pytest_fixtures).get(name),)
-    if isinstance(callback, FunctionType)
-    and callback.__code__.co_filename == _fixture_command_code.co_filename
-}
-
-
-def _standard_fixture_options(config: Config) -> bool:
-    options = config.option
-    if type(options) is not Namespace:
-        return False
-    show = getattr(options, "showfixtures", False)
-    per_test = getattr(options, "show_fixtures_per_test", False)
-    return type(show) is bool and type(per_test) is bool and (show or per_test)
-
-
-@pytest.hookimpl(wrapper=True, trylast=True)
-def pytest_cmdline_main(config: Config) -> Generator[None, int | None, int | None]:
-    """Identify fixture inspection at its upstream command hook."""
-    if not is_xdist_worker(config) or not _standard_fixture_options(config):
-        return (yield)
-    implementation = next(
-        (
-            hook
-            for hook in config.hook.pytest_cmdline_main.get_hookimpls()
-            if hook.plugin is _pytest_fixtures and hook.function is _fixture_command
-        ),
-        None,
-    )
-    if (
-        implementation is None
-        or _fixture_command.__code__ is not _fixture_command_code
-        or _fixture_command_code.co_filename != _pytest_fixtures.__file__
-        or len(_fixture_callbacks) != len(_fixture_callback_names)
-    ):
-        return (yield)
-
-    def inspect_fixtures(config: Config) -> int | None:
-        if (
-            not _standard_fixture_options(config)
-            or config.stash.get(_xdist_fixture_listing_key, False)
-            or _fixture_command.__code__ is not _fixture_command_code
-            or any(
-                vars(_pytest_fixtures).get(name) is not callback or callback.__code__ is not code
-                for name, (callback, code) in _fixture_callbacks.items()
-            )
-        ):
-            return _fixture_command(config)
-        config.stash[_xdist_fixture_listing_key] = True
-        try:
-            return _fixture_command(config)
-        finally:
-            del config.stash[_xdist_fixture_listing_key]
-
-    # Keep pytest's own first-result ordering. This wrapper is active during
-    # the command itself, so later option changes cannot misclassify its session.
-    object.__setattr__(implementation, "function", inspect_fixtures)
-    try:
-        return (yield)
-    finally:
-        if implementation.function is inspect_fixtures:
-            object.__setattr__(implementation, "function", _fixture_command)
 
 
 @pytest.hookimpl(trylast=True)
@@ -334,9 +261,25 @@ def pytest_configure_node(node: WorkerController) -> None:
         node.workerinput.setdefault(name, seed)
 
 
+def _validate_trio_configuration(config: Config) -> None:
+    if config.option.help or not config.pluginmanager.has_plugin(_VFY_ASYNCIO_PLUGIN_MODULE):
+        return
+    for name in PYTEST_TRIO_PLUGIN_NAMES:
+        if trusted_pytest_trio_plugin(config.pluginmanager.get_plugin(name), name):
+            from vfy.asyncio_plugin import _asyncio_mode  # noqa: PLC0415 - opt-in Trio
+
+            if _asyncio_mode(config) == "auto":
+                raise UnsupportedExtensionError(
+                    "native pytest cannot combine pytest-trio with asyncio_mode=auto. "
+                    "Use asyncio_mode=strict or run with --engine=pytest"
+                )
+            return
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_configure(config: Config) -> None:
     compatibility_policy(config)
+    _validate_trio_configuration(config)
     xdist = is_native_xdist(config)
     if xdist:
         _validate_xdist_protocol_hooks(config)
@@ -524,6 +467,7 @@ _DISTRIBUTION_ADAPTERS: dict[str, Callable[[ModuleType, str], bool]] = {
     "pytest-mock": trusted_pytest_mock_plugin,
     "pytest-benchmark": trusted_pytest_benchmark_plugin,
     "pytest-timeout": trusted_pytest_timeout_plugin,
+    "pytest-trio": trusted_pytest_trio_plugin,
     "platformdirs": trusted_platformdirs_plugin,
     "pytest-xdist": trusted_xdist_plugin,
 }
