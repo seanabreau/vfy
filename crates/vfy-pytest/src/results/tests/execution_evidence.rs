@@ -1,6 +1,8 @@
 use super::{CaseResult, ExecutionOutcome, ExecutionPhase, PhasePayload, PhaseResult, RunRecord};
 use crate::results::native_run_result;
-use vfy_core::selection::{TestOutcome, TestRun, read_test_run};
+use vfy_core::selection::{
+    TestAttempt, TestOutcome, TestRun, read_test_run, record_test_execution_artifact,
+};
 
 fn project(record: RunRecord, infrastructure_failed: bool) -> TestRun {
     let directory = tempfile::tempdir().expect("create result projection directory");
@@ -87,4 +89,47 @@ fn native_partial_projection_keeps_its_existing_infrastructure_policy() {
         assert_eq!(run.infrastructure_failed, infrastructure_failed);
         assert_eq!(run.tests.len(), 1);
     }
+}
+
+#[test]
+fn compact_controller_evidence_preserves_history_and_the_existing_result_format() {
+    let directory = tempfile::tempdir().expect("create result projection directory");
+    let standard = directory.path().join("standard.json");
+    let compact = directory.path().join("compact.json");
+    let standard_history = directory.path().join("standard-history.json");
+    let compact_history = directory.path().join("compact-history.json");
+    let result = native_run_result(
+        independent(
+            vec![
+                super::worker_case("test_pass", 1.0, ExecutionOutcome::Passed),
+                super::worker_case("test_fail", 2.0, ExecutionOutcome::Failed),
+            ],
+            2,
+        ),
+        None,
+    );
+    result
+        .write_vfy_result(standard.to_str().expect("UTF-8 path"), false)
+        .expect("write standard evidence");
+    result
+        ._write_controller_result(compact.to_str().expect("UTF-8 path"), false)
+        .expect("write controller evidence");
+    assert_eq!(
+        read_test_run(&standard).expect("read standard evidence"),
+        read_test_run(&compact).expect("read controller evidence"),
+    );
+    let standard_run =
+        record_test_execution_artifact(&standard_history, &standard, "run", TestAttempt::Primary)
+            .expect("record standard evidence");
+    let compact_run =
+        record_test_execution_artifact(&compact_history, &compact, "run", TestAttempt::Primary)
+            .expect("record controller evidence");
+    assert_eq!(standard_run, compact_run);
+    assert_eq!(
+        std::fs::read(&standard_history).expect("read standard history"),
+        std::fs::read(&compact_history).expect("read controller history"),
+    );
+    let standard_bytes = std::fs::read(standard).expect("read standard bytes");
+    let compact_bytes = std::fs::read(compact).expect("read compact bytes");
+    assert!(compact_bytes.len() < standard_bytes.len());
 }
