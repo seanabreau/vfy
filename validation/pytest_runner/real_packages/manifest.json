@@ -54,7 +54,9 @@
    "requirements/requirements-tests.txt"
   ],
   "python": "3.13",
-  "notes": "Test deps from requirements/requirements-tests.txt (tox [testenv] deps). Config from tox.ini [pytest] (addopts include --cov)."
+  "pytest_args": ["-o", "addopts=-v -o junit_family=legacy", "--no-cov"],
+  "env": {"PYTHONHASHSEED": "0"},
+  "notes": "Test deps from requirements/requirements-tests.txt (tox [testenv] deps). Override tox.ini addopts to retain verbosity and JUnit family without coverage or its extra JUnit file. Fix the hash seed for deterministic timezone parameter order."
  },
  {
   "name": "asttokens",
@@ -145,7 +147,8 @@
    "--group",
    "test"
   ],
-  "notes": "Latest default-branch commit dated on or before 2026-10-22. The upstream Justfile test and coverage recipes use all extras and the test group; list the extras explicitly here. pytest-benchmark is required because [tool.pytest] addopts passes --benchmark-* flags. pytest-typing, mypy, and pyrefly install only on CPython 3.14, so they are skipped on 3.13.",
+  "pytest_args": ["--benchmark-disable"],
+  "notes": "Latest default-branch commit dated on or before 2026-10-22. The upstream Justfile test and coverage recipes use all extras and the test group; list the extras explicitly here. pytest-benchmark is required because [tool.pytest] addopts passes --benchmark-* flags. Disable repeated benchmark measurement while retaining its test cases. pytest-typing, mypy, and pyrefly install only on CPython 3.14, so they are skipped on 3.13.",
   "python": "3.13"
  },
  {
@@ -327,7 +330,8 @@
    "-r",
    "requirements/test.txt"
   ],
-  "notes": "requirements/test.txt pins pytest==9.1.1 (same as the harness pin, so not pytest_pinned_by_project) and pytest-cov, which pytest.ini requires via -p pytest_cov. Editable build uses the in-tree PEP 517 backend and cythonizes the extensions (pure-python defaults to off on CPython, matching make .develop). pytest.ini adds --doctest-modules, testpaths=tests/.",
+  "pytest_args": ["--no-cov"],
+  "notes": "requirements/test.txt pins pytest==9.1.1 (same as the harness pin, so not pytest_pinned_by_project) and pytest-cov, which pytest.ini requires via -p pytest_cov. Disable its configured coverage on both routes. Editable build uses the in-tree PEP 517 backend and cythonizes the extensions (pure-python defaults to off on CPython, matching make .develop). pytest.ini adds --doctest-modules, testpaths=tests/.",
   "python": "3.13"
  },
  {
