@@ -605,6 +605,15 @@ class Node:
                     yield mark
             node = node.parent
 
+    def iter_markers_with_node(
+        self, name: str | None = None
+    ) -> Iterator[tuple[Node, MarkDecorator]]:
+        """Yield each marker with its declaring node, starting with this node."""
+        for node in reversed(self.listchain()):
+            for mark in node.own_markers:
+                if name is None or mark.name == name:
+                    yield node, mark
+
     def get_closest_marker(
         self, name: str, default: MarkDecorator | None = None
     ) -> MarkDecorator | None:
