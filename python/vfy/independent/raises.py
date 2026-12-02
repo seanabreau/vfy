@@ -75,11 +75,11 @@ class RaisesExc[ExcT: BaseException](AbstractRaises[ExcT]):
     def __repr__(self) -> str:
         return self._matcher.description()
 
-    def __enter__(self) -> ExceptionInfo:
+    def __enter__(self) -> ExceptionInfo[BaseException]:
         # The facade owns ExceptionInfo and imports this module.
         from .facade import ExceptionInfo  # noqa: PLC0415 - facade import cycle
 
-        self.excinfo = ExceptionInfo()
+        self.excinfo: ExceptionInfo[BaseException] = ExceptionInfo()
         return self.excinfo
 
     def __exit__(
@@ -166,10 +166,10 @@ class RaisesGroup[ExcT: BaseException](AbstractRaises[BaseExceptionGroup[ExcT]])
     def expected_type(self) -> str:
         return self._matcher.expected_type()
 
-    def __enter__(self) -> ExceptionInfo:
+    def __enter__(self) -> ExceptionInfo[BaseException]:
         from .facade import ExceptionInfo  # noqa: PLC0415 - facade import cycle
 
-        self.excinfo = ExceptionInfo()
+        self.excinfo: ExceptionInfo[BaseException] = ExceptionInfo()
         return self.excinfo
 
     def __exit__(

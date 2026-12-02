@@ -11,6 +11,7 @@ pytestmark = requires_native_pytest
 
 _PROBE = """
 import importlib
+import typing
 import pytest
 
 CODE_NAMES = (
@@ -25,6 +26,9 @@ def test_names(pytestconfig):
     present = {name: hasattr(code, name) for name in CODE_NAMES}
     assert all(present.values()), present
     assert package_info is code.ExceptionInfo is pytest.ExceptionInfo
+    parameterized = code.ExceptionInfo[BaseException]
+    assert typing.get_origin(parameterized) is pytest.ExceptionInfo
+    assert typing.get_args(parameterized) == (BaseException,)
     assert isinstance(pytestconfig.pluginmanager, pytest.PytestPluginManager)
     assert hasattr(pytest.PytestPluginManager, "add_hookspecs")
     assert issubclass(code.ExceptionChainRepr, code.ExceptionRepr)
