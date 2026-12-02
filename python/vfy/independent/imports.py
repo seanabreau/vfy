@@ -20,8 +20,8 @@ from pathlib import Path
 from types import BuiltinFunctionType, CodeType, FunctionType, MethodType, ModuleType
 from typing import TYPE_CHECKING, cast, override
 
+from vfy._mutation_source import read_mutation_source
 from vfy._version import __version__
-from vfy.mutation import read_mutation_source
 
 if TYPE_CHECKING:
     from _typeshed.importlib import LoaderProtocol

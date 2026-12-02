@@ -25,6 +25,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import TYPE_CHECKING, Protocol, cast, override
 
+from ._mutation_source import MutationSourceFinder, read_mutation_source
+
 if TYPE_CHECKING:
     import pytest
 
@@ -157,7 +159,7 @@ class _MutationLoader(importlib.abc.Loader):
         exec(code, module.__dict__)
 
 
-class _MutationFinder(importlib.abc.MetaPathFinder):
+class _MutationFinder(importlib.abc.MetaPathFinder, MutationSourceFinder):
     def __init__(
         self,
         spec: MutationSpec,
@@ -166,6 +168,18 @@ class _MutationFinder(importlib.abc.MetaPathFinder):
         self._spec = spec
         self._patch = patch
         self._target = str(Path(spec.path).resolve())
+
+    @override
+    def read_source(self, path: str) -> bytes | None:
+        if not _same_file(path, self._target):
+            return None
+        source = Path(path).read_bytes()
+        if self._patch is not None:
+            return self._patch(path, source)
+        patched = _patch_bytes(source, self._spec)
+        global _mutation_applied
+        _mutation_applied = True
+        return patched
 
     @override
     def find_spec(
@@ -245,20 +259,6 @@ def _install_spec(
     sys.meta_path.insert(0, finder)
 
     return finder
-
-
-def read_mutation_source(path: str) -> bytes | None:
-    """Read an active target through its existing mutation import resource."""
-    for finder in sys.meta_path:
-        if isinstance(finder, _MutationFinder) and _same_file(path, finder._target):
-            source = Path(path).read_bytes()
-            if finder._patch is not None:
-                return finder._patch(path, source)
-            patched = _patch_bytes(source, finder._spec)
-            global _mutation_applied
-            _mutation_applied = True
-            return patched
-    return None
 
 
 class _RewritingLoader(Protocol):

@@ -104,6 +104,20 @@ def test_after_first():
     assert (tmp_path / ".vfy/mutations.json").is_file()
 
 
+def test_mutation_rewrites_registered_helper_source(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    project.write("conftest.py", _GUARD + "\npytest.register_assert_rewrite('subject')\n")
+    project.write("subject.py", "def check(value):\n    assert value == 1\n")
+    project.write(
+        "test_subject.py", "from subject import check\n\ndef test_value():\n    check(1)\n"
+    )
+    result = _mutate(project, "--engine=native", "--max-mutations=1")
+    result.expect(0)
+    report = json.loads(result.stdout)
+    assert report["summary"] == {"protected": 1}, report
+    assert report["mutations"][0]["killer"] == "test_subject.py::test_value", report
+
+
 def test_failed_baseline_then_repair_does_not_cache_a_mutation_kill(tmp_path: Path) -> None:
     project = _project(tmp_path)
     project.write("subject.py", "def value():\n    return 1\n")
