@@ -3,7 +3,10 @@
 use pyo3::prelude::*;
 
 #[pyfunction]
-pub(crate) fn independent_iterable_diff(left: &Bound<'_, PyAny>, right: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+pub(crate) fn independent_iterable_diff(
+    left: &Bound<'_, PyAny>,
+    right: &Bound<'_, PyAny>,
+) -> PyResult<Vec<String>> {
     let py = left.py();
     let printer = py
         .import("vfy.independent.pprint")?
