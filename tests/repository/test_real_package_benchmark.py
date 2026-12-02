@@ -366,6 +366,34 @@ def test_timing_honors_recipe_timeout(tmp_path: Path, monkeypatch: pytest.Monkey
     )
 
 
+def test_timing_cold_bytecode_uses_a_fresh_prefix_per_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = []
+
+    def captured(
+        command: Sequence[str], *, env: Mapping[str, str], **kwargs: object
+    ) -> subprocess.CompletedProcess[str]:
+        prefix = Path(env["PYTHONPYCACHEPREFIX"])
+        assert not prefix.exists()
+        prefix.mkdir()
+        seen.append(prefix)
+        return subprocess.CompletedProcess(command, 0, "1 passed in 0.01s\n", "")
+
+    monkeypatch.setattr(benchmark, "run_captured", captured)
+    environment = {"PYTHONPYCACHEPREFIX": str(tmp_path / "default")}
+    settings = {"command": ["fake"], "env": environment, "cold_bytecode": True}
+    for route in ("pytest", "vfy-full"):
+        benchmark._sample(
+            "example", {}, tmp_path, tmp_path, tmp_path, route, settings, {"passed": 1}, "sample", 0
+        )
+    assert len(set(seen)) == 2
+    assert environment["PYTHONPYCACHEPREFIX"] == str(tmp_path / "default")
+    for prefix in seen:
+        command = json.loads((prefix.parent / "command.json").read_text())
+        assert command["environment"]["PYTHONPYCACHEPREFIX"] == str(prefix)
+
+
 @pytest.mark.parametrize(
     ("reported_names", "parallel", "matches"),
     [

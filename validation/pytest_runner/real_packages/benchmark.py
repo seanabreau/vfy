@@ -478,6 +478,9 @@ def _sample(
     destination = output / name / f"{phase}-{index:02d}-{route}"
     destination.mkdir(parents=True, exist_ok=False)
     command = settings["command"]
+    environment = settings["env"].copy()
+    if settings.get("cold_bytecode"):
+        environment["PYTHONPYCACHEPREFIX"] = str(destination / "bytecode")
     expected_cases = settings.get("expected_cases")
     report = destination / "cases.xml"
     if expected_cases is not None:
@@ -489,6 +492,7 @@ def _sample(
         "PYTEST_PLUGINS",
         "PYTHONPATH",
         "PYTHONHASHSEED",
+        "PYTHONPYCACHEPREFIX",
         "LANG",
         "LC_ALL",
         "TZ",
@@ -503,7 +507,7 @@ def _sample(
             {
                 "argv": command,
                 "cwd": str(cwd),
-                "environment": {name: settings["env"].get(name) for name in sorted(names)},
+                "environment": {name: environment.get(name) for name in sorted(names)},
                 "umask": entry.get("umask"),
                 "codspeed_environment_present": "CODSPEED_ENV" in settings["env"],
             },
@@ -516,7 +520,7 @@ def _sample(
         completed = run_captured(
             command,
             cwd=cwd,
-            env=settings["env"],
+            env=environment,
             timeout=float(entry.get("timeout", 180)),
             subprocess_umask=corpus._subprocess_umask(entry),
         )
@@ -611,6 +615,7 @@ def _run_package(
             "command": command,
             "env": env,
             "python": python,
+            "cold_bytecode": args.cold_bytecode,
             "expected_cases": outcomes[route]["cases"] if args.verify_cases else None,
             "parallel_cases": parallel_cases,
             "benchmark_table_guard": (
@@ -683,6 +688,7 @@ def run(args: argparse.Namespace) -> bool:
         "diagnostic_only": True,
         "per_sample_case_parity": args.verify_cases,
         "sample_observer": "JUnit reports included in timing" if args.verify_cases else None,
+        "sample_bytecode": "isolated fresh prefix" if args.cold_bytecode else "existing caches",
         "preflight_scope": (
             "JUnit identities/outcomes and terminal counts, in order for serial suites"
         ),
@@ -748,6 +754,11 @@ def main() -> None:
         "--verify-cases",
         action="store_true",
         help="include JUnit and verify case identities and outcomes in every sample",
+    )
+    parser.add_argument(
+        "--cold-bytecode",
+        action="store_true",
+        help="start each command with a new Python bytecode cache prefix",
     )
     parser.add_argument("names", nargs="*")
     raise SystemExit(0 if run(parser.parse_args()) else 1)
