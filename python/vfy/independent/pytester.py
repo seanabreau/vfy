@@ -10,6 +10,7 @@ import subprocess
 import sys
 import textwrap
 import time
+import traceback
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, cast, override
@@ -108,6 +109,8 @@ class LineMatcher:
 
 
 class RunResult:
+    reprec: HookRecorder
+
     def __init__(self, ret: int, out: list[str], err: list[str], duration: float) -> None:
         self.ret = _exit_code(ret)
         self.outlines = out
@@ -337,11 +340,53 @@ class Pytester:
         self._monkeypatch.syspath_prepend(str(self.path if path is None else path))
 
     def runpytest(self, *args: str | os.PathLike[str], timeout: float | None = None) -> RunResult:
-        if self._method != "subprocess":
-            raise NotImplementedError("independent pytester does not support inprocess runs")
         if not any(str(arg).startswith("--basetemp") for arg in args):
             args = (*args, f"--basetemp={self.path.parent / 'basetemp'}")
+        if self._method == "inprocess":
+            if timeout is not None:
+                raise TypeError("timeout is only supported for subprocess runs")
+            return self.runpytest_inprocess(*args)
         return self.runpytest_subprocess(*args, timeout=timeout)
+
+    def runpytest_inprocess(
+        self,
+        *args: str | os.PathLike[str],
+        syspathinsert: bool = False,
+        plugins: Iterable[object] = (),
+        no_reraise_ctrlc: bool = False,
+    ) -> RunResult:
+        from .stdio import SysCaptureIO  # noqa: PLC0415 - inline stream capture is on demand
+
+        if syspathinsert:
+            self.syspathinsert()
+        start = time.monotonic()
+        capture = SysCaptureIO()
+        capture.resume()
+        try:
+            try:
+                recorder = self.inline_run(
+                    *args, plugins=plugins, no_reraise_ctrlc=no_reraise_ctrlc
+                )
+            except SystemExit as error:
+                recorder = HookRecorder()
+                code = error.code
+                recorder.ret = 0 if code is None else code if isinstance(code, int) else 1
+            except Exception:  # noqa: BLE001 - pytester reports unexpected inline runner errors
+                traceback.print_exc()
+                recorder = HookRecorder()
+                recorder.ret = ExitCode.INTERNAL_ERROR
+        finally:
+            try:
+                out, err = capture.readouterr()
+                capture.write_original(out, err)
+            finally:
+                capture.close()
+        assert recorder.ret is not None
+        result = RunResult(
+            recorder.ret, out.splitlines(), err.splitlines(), time.monotonic() - start
+        )
+        result.reprec = recorder
+        return result
 
     def runpytest_subprocess(
         self, *args: str | os.PathLike[str], timeout: float | None = None
@@ -475,6 +520,17 @@ class Testdir:
         self, *args: str | os.PathLike[str], timeout: float | None = None
     ) -> RunResult:
         return self._pytester.runpytest_subprocess(*args, timeout=timeout)
+
+    def runpytest_inprocess(
+        self,
+        *args: str | os.PathLike[str],
+        syspathinsert: bool = False,
+        plugins: Iterable[object] = (),
+        no_reraise_ctrlc: bool = False,
+    ) -> RunResult:
+        return self._pytester.runpytest_inprocess(
+            *args, syspathinsert=syspathinsert, plugins=plugins, no_reraise_ctrlc=no_reraise_ctrlc
+        )
 
 
 @fixture

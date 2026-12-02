@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import sys
+from importlib import import_module
 from types import ModuleType
 from typing import TYPE_CHECKING
 
@@ -130,6 +131,7 @@ def _exports() -> dict[str, dict[str, object]]:
             "NotSetType": NotSetType,
         },
         "_pytest.compat": {"NOTSET": NOTSET, "NotSetType": NotSetType},
+        "_pytest.pytester": {},
         "_pytest.capture": {"CaptureFixture": native._pytest.NativeCaptureFixture},
         "_pytest.monkeypatch": {
             "MonkeyPatch": facade.MonkeyPatch,
@@ -207,22 +209,18 @@ def _exports() -> dict[str, dict[str, object]]:
     }
 
 
-def _install_lazy_doctest(module: ModuleType) -> None:
+def _install_lazy_exports(module: ModuleType, provider: str, exports: tuple[str, ...]) -> None:
     def load(name: str) -> object:
-        if name not in {"DoctestItem", "DoctestModule"}:
+        if name not in exports:
             raise AttributeError(f"module {module.__name__!r} has no attribute {name!r}")
-        from . import (  # noqa: PLC0415 - lazy compatibility alias
-            doctest_support,
-        )
-
-        value = getattr(doctest_support, name)
+        value = getattr(import_module(provider, __package__), name)
         vars(module)[name] = value
         return value
 
     def names() -> list[str]:
-        return sorted({*vars(module), "DoctestItem", "DoctestModule"})
+        return sorted({*vars(module), *exports})
 
-    vars(module)["__all__"] = ["DoctestItem", "DoctestModule"]
+    vars(module)["__all__"] = list(exports)
     vars(module)["__getattr__"] = load
     vars(module)["__dir__"] = names
 
@@ -243,7 +241,20 @@ def install_outcome_modules() -> Callable[[], None]:
             module.__path__ = []
         vars(module).update(exports)
         if name == "_pytest.doctest":
-            _install_lazy_doctest(module)
+            _install_lazy_exports(module, ".doctest_support", ("DoctestItem", "DoctestModule"))
+        elif name == "_pytest.pytester":
+            _install_lazy_exports(
+                module,
+                ".pytester",
+                (
+                    "HookRecorder",
+                    "LineMatcher",
+                    "Pytester",
+                    "RecordedHookCall",
+                    "RunResult",
+                    "Testdir",
+                ),
+            )
         parent, _, child = name.rpartition(".")
         if parent:
             setattr(sys.modules[parent], child, module)

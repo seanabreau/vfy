@@ -70,22 +70,32 @@ def test_environment_restored():
     assert json.loads((tmp_path / "observation.json").read_text()) == expected
 
 
-def test_pytester_requires_activation_and_does_not_force_subprocess(tmp_path: Path) -> None:
+def test_pytester_requires_activation_and_defaults_to_inprocess(tmp_path: Path) -> None:
     project = VfyProject(tmp_path)
     project.write("pytest.ini", "[pytest]\n")
     project.write(
         "test_outer.py",
-        """import pytest
+        """import os
+import pytest
+from _pytest.pytester import HookRecorder, Pytester
 
 def test_default(pytester):
-    pytester.makepyfile("def test_ok(): pass")
-    with pytest.raises(NotImplementedError, match="inprocess"):
-        pytester.runpytest()
-    result = pytester.runpytest_subprocess('-q')
-    result.assert_outcomes(passed=1)
+    assert Pytester is pytest.Pytester is type(pytester)
+    pytester.makepyfile("import os\\n"
+                       "def test_ok(): print('inner PID', os.getpid())")
+    run = pytester.runpytest('-q', '-s')
+    run.assert_outcomes(passed=1)
+    run.stdout.fnmatch_lines([f'inner PID {os.getpid()}'])
+    assert isinstance(run.reprec, HookRecorder)
+    assert run.reprec.getcall('pytest_sessionfinish').exitstatus == pytest.ExitCode.OK
+    child = pytester.runpytest_subprocess('-q', '-s')
+    child.assert_outcomes(passed=1)
+    child.stdout.no_fnmatch_line(f'inner PID {os.getpid()}')
 """,
     )
     env = {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+    stock = project.run_engine("stock", "-q", "-p", "pytester", env=env)
+    stock.expect(0)
     candidate = project.run_engine("native", "-q", "-p", "pytester", env=env)
     candidate.expect(0)
     inactive = project.run_engine("native", "-q", "--runpytest=subprocess", env=env)
