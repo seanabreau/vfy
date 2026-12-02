@@ -17,6 +17,8 @@ from .facade import ExitCode, fail, fixture
 from .legacy_path import LegacyPath
 
 if TYPE_CHECKING:
+    from typing import IO
+
     from vfy._pytest_native import NativeIndependentRequest
 
     from .helpers import MonkeyPatch, TempPathFactory
@@ -36,8 +38,22 @@ class LineMatcher:
     def __str__(self) -> str:
         return "\n".join(self.lines)
 
+    def str(self) -> str:
+        return str(self)
+
     def fnmatch_lines(self, lines2: Sequence[str], *, consecutive: bool = False) -> None:
         self._match_lines(lines2, fnmatch.fnmatch, "fnmatch", consecutive=consecutive)
+
+    def fnmatch_lines_random(self, lines2: Sequence[str]) -> None:
+        patterns = (
+            textwrap.dedent(lines2).strip().splitlines() if isinstance(lines2, str) else lines2
+        )
+        matches = []
+        for pattern in patterns:
+            if any(line == pattern or fnmatch.fnmatch(line, pattern) for line in self.lines):
+                matches.append(f"matched:  {pattern!r}")
+            else:
+                fail("\n".join([*matches, f"line {pattern!r} not found in output"]))
 
     def re_match_lines(self, lines2: Sequence[str], *, consecutive: bool = False) -> None:
         self._match_lines(
@@ -139,6 +155,7 @@ class RunResult:
 
 class Pytester:
     __test__ = False
+    CLOSE_STDIN = b""
 
     class TimeoutExpired(Exception):  # noqa: N818 - matches pytest public exception
         pass
@@ -212,6 +229,20 @@ class Pytester:
     def makeconftest(self, source: str) -> Path:
         return self.makepyfile(conftest=source)
 
+    def makeini(self, source: str) -> Path:
+        return self.makefile(".ini", tox=source)
+
+    def makepyprojecttoml(self, source: str) -> Path:
+        return self.makefile(".toml", pyproject=source)
+
+    def maketxtfile(self, *args: str, **kwargs: str) -> Path:
+        return self.makefile(".txt", *args, **kwargs)
+
+    def mkdir(self, name: str | os.PathLike[str]) -> Path:
+        path = self.path / name
+        path.mkdir()
+        return path
+
     def runpytest(self, *args: str | os.PathLike[str], timeout: float | None = None) -> RunResult:
         if self._method != "subprocess":
             raise NotImplementedError("independent pytester does not support inprocess runs")
@@ -239,6 +270,19 @@ class Pytester:
                 )
             command.extend(("-p", plugin))
         command.extend((f"--basetemp={root}", *(os.fspath(arg) for arg in args)))
+        return self.run(*command, timeout=timeout)
+
+    def run(
+        self,
+        *cmdargs: str | os.PathLike[str],
+        timeout: float | None = None,
+        stdin: bytes | IO[bytes] | IO[str] | int | None = CLOSE_STDIN,
+    ) -> RunResult:
+        command = tuple(os.fspath(argument) for argument in cmdargs)
+        environment = os.environ.copy()
+        environment["PYTHONPATH"] = os.pathsep.join(
+            filter(None, (str(Path.cwd()), environment.get("PYTHONPATH", "")))
+        )
         print("running:", *command)  # noqa: T201 - pytester echoes the child command
         print("     in:", Path.cwd())  # noqa: T201 - pytester echoes the child directory
         started = time.monotonic()
@@ -248,17 +292,24 @@ class Pytester:
             stdout_path.open("w", encoding="utf8") as stdout,
             stderr_path.open("w", encoding="utf8") as stderr,
         ):
-            process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=stdout, stderr=stderr)
-            assert process.stdin is not None
-            process.stdin.close()
+            process = subprocess.Popen(
+                command,
+                stdin=subprocess.PIPE if isinstance(stdin, bytes) else stdin,
+                stdout=stdout,
+                stderr=stderr,
+                env=environment,
+            )
             try:
-                ret = process.wait(timeout=timeout)
+                process.communicate(
+                    input=stdin if isinstance(stdin, bytes) else None, timeout=timeout
+                )
             except subprocess.TimeoutExpired as error:
                 process.kill()
                 process.wait()
                 raise self.TimeoutExpired(
-                    f"{timeout} second timeout expired running: {tuple(command)}"
+                    f"{timeout} second timeout expired running: {command}"
                 ) from error
+            ret = process.returncode
         duration = time.monotonic() - started
         out = stdout_path.read_text(encoding="utf8").splitlines()
         err = stderr_path.read_text(encoding="utf8").splitlines()
@@ -272,6 +323,7 @@ class Pytester:
 class Testdir:
     __test__ = False
     TimeoutExpired = Pytester.TimeoutExpired
+    CLOSE_STDIN = Pytester.CLOSE_STDIN
 
     def __init__(self, pytester: Pytester) -> None:
         self._pytester = pytester
@@ -283,8 +335,31 @@ class Testdir:
     def makepyfile(self, *args: str, **kwargs: str) -> LegacyPath:
         return LegacyPath(self._pytester.makepyfile(*args, **kwargs))
 
+    def makefile(self, ext: str, *args: str, **kwargs: str) -> LegacyPath:
+        return LegacyPath(self._pytester.makefile(ext, *args, **kwargs))
+
     def makeconftest(self, source: str) -> LegacyPath:
         return LegacyPath(self._pytester.makeconftest(source))
+
+    def makeini(self, source: str) -> LegacyPath:
+        return LegacyPath(self._pytester.makeini(source))
+
+    def makepyprojecttoml(self, source: str) -> LegacyPath:
+        return LegacyPath(self._pytester.makepyprojecttoml(source))
+
+    def maketxtfile(self, *args: str, **kwargs: str) -> LegacyPath:
+        return LegacyPath(self._pytester.maketxtfile(*args, **kwargs))
+
+    def mkdir(self, name: str | os.PathLike[str]) -> LegacyPath:
+        return LegacyPath(self._pytester.mkdir(name))
+
+    def run(
+        self,
+        *cmdargs: str | os.PathLike[str],
+        timeout: float | None = None,
+        stdin: bytes | IO[bytes] | IO[str] | int | None = CLOSE_STDIN,
+    ) -> RunResult:
+        return self._pytester.run(*cmdargs, timeout=timeout, stdin=stdin)
 
     def runpytest(self, *args: str | os.PathLike[str], timeout: float | None = None) -> RunResult:
         return self._pytester.runpytest(*args, timeout=timeout)
