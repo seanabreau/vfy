@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import socket
+import sys
+from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, Literal, cast
 
 import pytest
@@ -74,10 +76,33 @@ def event_loop_policy() -> asyncio.AbstractEventLoopPolicy:
     return _policy()
 
 
-unused_tcp_port = pytest.fixture(asyncio_runtime.unused_tcp_port)
-unused_udp_port = pytest.fixture(asyncio_runtime.unused_udp_port)
-unused_tcp_port_factory = pytest.fixture(scope="session")(asyncio_runtime.unused_tcp_port_factory)
-unused_udp_port_factory = pytest.fixture(scope="session")(asyncio_runtime.unused_udp_port_factory)
+_unused_port = asyncio_runtime._unused_port
+
+
+def _allocate_port(transport: int) -> int:
+    plugin = sys.modules.get("pytest_asyncio.plugin")
+    allocate = getattr(plugin, "_unused_port", _unused_port)
+    return allocate(transport)
+
+
+@pytest.fixture
+def unused_tcp_port() -> int:
+    return _allocate_port(socket.SOCK_STREAM)
+
+
+@pytest.fixture
+def unused_udp_port() -> int:
+    return _allocate_port(socket.SOCK_DGRAM)
+
+
+@pytest.fixture(scope="session")
+def unused_tcp_port_factory() -> Callable[[], int]:
+    return asyncio_runtime._PortAllocator(socket.SOCK_STREAM, _allocate_port)
+
+
+@pytest.fixture(scope="session")
+def unused_udp_port_factory() -> Callable[[], int]:
+    return asyncio_runtime._PortAllocator(socket.SOCK_DGRAM, _allocate_port)
 
 
 def _runner_fixture(scope: Literal["function", "class", "module", "package", "session"]) -> object:

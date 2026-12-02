@@ -30,6 +30,31 @@ def _config(project: VfyProject, mode: str = "strict", scope: str = "function") 
     )
 
 
+def test_asyncio_port_factories_observe_live_plugin_allocator(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    _config(project)
+    project.write(
+        "test_ports.py",
+        """import socket
+import pytest_asyncio.plugin
+
+def test_ports(monkeypatch, unused_tcp_port_factory, unused_udp_port_factory):
+    values = iter([32001, 32001, 32002, 32001, 32001, 32003])
+    transports = []
+    def allocate(transport):
+        transports.append(transport)
+        return next(values)
+    monkeypatch.setattr(pytest_asyncio.plugin, '_unused_port', allocate)
+    assert [unused_tcp_port_factory(), unused_tcp_port_factory()] == [32001, 32002]
+    assert [unused_udp_port_factory(), unused_udp_port_factory()] == [32001, 32003]
+    assert transports == [socket.SOCK_STREAM] * 3 + [socket.SOCK_DGRAM] * 3
+""",
+    )
+    for route in ("stock", "independent"):
+        code, output = _run(project, route)
+        assert code == 0, output
+
+
 @pytest.mark.parametrize(
     ("mode", "marked", "status"),
     [("strict", True, 0), ("strict", False, 1), ("auto", False, 0)],

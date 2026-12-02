@@ -23,13 +23,15 @@ def _unused_port(transport: int) -> int:
 
 
 class _PortAllocator:
-    def __init__(self, transport: int) -> None:
+    def __init__(self, transport: int, allocate: Callable[[int], int] | None = None) -> None:
         self.transport = transport
+        self.allocate = allocate
         self.issued: set[int] = set()
 
     def __call__(self) -> int:
         while True:
-            port = _unused_port(self.transport)
+            allocate = _unused_port if self.allocate is None else self.allocate
+            port = allocate(self.transport)
             if port not in self.issued:
                 self.issued.add(port)
                 return port
