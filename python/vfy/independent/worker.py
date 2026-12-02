@@ -224,7 +224,7 @@ def run_parallel(
         **os.environ,
         "PYTEST_XDIST_WORKER_COUNT": str(workers),
         "VFY_NATIVE_MAINARGV": os.environ.get("VFY_NATIVE_MAINARGV") or json.dumps(sys.argv),
-        "PYTEST_XDIST_TESTRUNUID": os.environ.get("PYTEST_XDIST_TESTRUNUID") or uuid4().hex,
+        "PYTEST_XDIST_TESTRUNUID": uuid4().hex,
     }
     worker_seed_environment(config, environment)
     command, environment = prepare_bootstrap(

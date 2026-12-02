@@ -30,6 +30,7 @@ from _pytest.fixtures import SubRequest, resolve_fixture_function
 from _pytest.python import FunctionDefinition
 
 from . import asyncio_runtime
+from ._pytest.asyncio_state import _BUILTIN_ASYNCIO, _NATIVE_PLAIN_SYNC_FUNCTION, _callable_kind
 from .asyncio_adapter import run_async_fixture, run_async_test
 from .asyncio_facade import (
     _ASYNC_TEST_ADAPTER,
@@ -51,15 +52,12 @@ if TYPE_CHECKING:
     from _pytest.fixtures import FixtureFunctionDefinition
 
 _ScopeName = Literal["function", "class", "module", "package", "session"]
-_CallableKind = Literal["coroutine", "asyncgen", "sync"]
 _CollectedNodes = pytest.Item | pytest.Collector | Sequence[pytest.Item | pytest.Collector] | None
 LoopFactory = Callable[[], "asyncio.AbstractEventLoop"]
 _SCOPES: tuple[_ScopeName, ...] = ("function", "class", "module", "package", "session")
 _SCOPE_PLANS: pytest.StashKey[dict[tuple[str | None, str | None, str], _ScopeName]] = (
     pytest.StashKey()
 )
-_NATIVE_PLAIN_SYNC_FUNCTION: pytest.StashKey[bool] = pytest.StashKey()
-_BUILTIN_ASYNCIO: pytest.StashKey[bool] = pytest.StashKey()
 _UPSTREAM_NAMES = frozenset(("asyncio", "pytest_asyncio", "pytest_asyncio.plugin"))
 
 
@@ -233,14 +231,6 @@ def _test_scope(item: pytest.Function) -> _ScopeName:
         "loop_scope",
         item.config,
     )
-
-
-def _callable_kind(_config: pytest.Config, obj: object) -> _CallableKind:
-    """Classify live callables, including code replacements and coroutine markers."""
-    function = getattr(obj, "__func__", obj)
-    if inspect.iscoroutinefunction(function):
-        return "coroutine"
-    return "asyncgen" if inspect.isasyncgenfunction(function) else "sync"
 
 
 class _AsyncTestAdapter:

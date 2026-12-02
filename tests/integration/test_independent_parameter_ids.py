@@ -14,36 +14,42 @@ pytestmark = requires_native_pytest
 _SOURCE = isolated_vfy_path()
 
 
-def test_usefixtures_parameters_precede_function_arguments(tmp_path: Path) -> None:
+def test_mark_parameter_arguments_accept_keywords(tmp_path: Path) -> None:
     project = VfyProject(tmp_path)
     project.write(
-        "test_order.py",
+        "test_parameters.py",
         """import pytest
 
-@pytest.fixture(params=('extra1', 'extra2'))
-def extra(request):
-    return request.param
+@pytest.fixture
+def value(request):
+    return request.param + 1
 
-@pytest.fixture(params=('arg1', 'arg2'))
-def argument(request):
-    return request.param
+@pytest.mark.parametrize(argnames='value', argvalues=[1, 2], ids=['one', 'two'])
+def test_direct(value):
+    assert value in (1, 2)
 
-@pytest.mark.usefixtures('extra')
-def test_order(argument, request):
-    assert argument.startswith('arg')
-    assert request.getfixturevalue('extra').startswith('extra')
+@pytest.mark.parametrize('value', argvalues=[3], indirect=True)
+def test_indirect(value):
+    assert value == 4
+
+@pytest.mark.parametrize(argnames=['value'], argvalues=[('pair',)])
+def test_sequence(value):
+    assert value == 'pair'
 """,
     )
     expected = [
-        f"test_order.py::test_order[extra{extra}-arg{argument}]"
-        for extra in (1, 2)
-        for argument in (1, 2)
+        "test_parameters.py::test_direct[one]",
+        "test_parameters.py::test_direct[two]",
+        "test_parameters.py::test_indirect[3]",
+        "test_parameters.py::test_sequence[pair]",
     ]
     for engine in ("stock", "native"):
         collected = project.run_engine(engine, "--collect-only", "-q")
         collected.expect(0)
         assert [line for line in collected.stdout.splitlines() if "::" in line] == expected
-        assert "4 passed" in project.run_engine(engine, "-q").expect(0).stdout
+        execution = project.run_engine(engine, "-q")
+        execution.expect(0)
+        assert "4 passed" in execution.stdout
 
 
 def test_class_fixture_dimensions_precede_direct_parameters_and_name_fallbacks(
@@ -280,3 +286,35 @@ def test_other(session_value, module_value, request):
     independent = project.run_vfy("test", "--engine=native", "--no-cov", "-q")
     independent.expect(0)
     assert json.loads((tmp_path / "events.json").read_text()) == expected
+
+
+def test_usefixtures_parameters_precede_function_arguments(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_order.py",
+        """import pytest
+
+@pytest.fixture(params=('extra1', 'extra2'))
+def extra(request):
+    return request.param
+
+@pytest.fixture(params=('arg1', 'arg2'))
+def argument(request):
+    return request.param
+
+@pytest.mark.usefixtures('extra')
+def test_order(argument, request):
+    assert argument.startswith('arg')
+    assert request.getfixturevalue('extra').startswith('extra')
+""",
+    )
+    expected = [
+        f"test_order.py::test_order[extra{extra}-arg{argument}]"
+        for extra in (1, 2)
+        for argument in (1, 2)
+    ]
+    for engine in ("stock", "native"):
+        collected = project.run_engine(engine, "--collect-only", "-q")
+        collected.expect(0)
+        assert [line for line in collected.stdout.splitlines() if "::" in line] == expected
+        assert "4 passed" in project.run_engine(engine, "-q").expect(0).stdout

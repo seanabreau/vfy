@@ -143,7 +143,6 @@ impl<'py> Collector<'py> {
         file: &CollectionFile,
         owner: arena::CollectionNodeId,
     ) -> PyResult<Vec<arena::CollectionNodeId>> {
-        let mut chains = self.plugin_and_conftest_chains(root, &file.path)?;
         let context = self
             .context
             .as_ref()
@@ -152,6 +151,8 @@ impl<'py> Collector<'py> {
         let arena = arena::for_context(self.py, context)?;
         let module_node = arena.borrow().object(self.py, owner)?;
         let module = module_node.bind(self.py).getattr("obj")?.unbind();
+        self.load_declared_plugins(module.bind(self.py))?;
+        let mut chains = self.plugin_and_conftest_chains(root, &file.path)?;
         self.modules
             .insert(file.path.clone(), module.clone_ref(self.py));
         collection::refresh_naming(self)?;

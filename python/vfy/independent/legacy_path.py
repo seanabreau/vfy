@@ -2,16 +2,25 @@
 
 from __future__ import annotations
 
+import fnmatch
 import io
 import os
 import shutil
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import overload, override
 
 from .helpers import TempPathFactory
+
+
+def _legacy_matches(pattern: str, path: LegacyPath) -> bool:
+    if os.sep not in pattern:
+        return fnmatch.fnmatch(path.basename, pattern)
+    if not os.path.isabs(pattern):
+        pattern = "*" + os.sep + pattern
+    return fnmatch.fnmatch(path.strpath, pattern)
 
 
 class LegacyPath:
@@ -48,6 +57,9 @@ class LegacyPath:
     @override
     def __hash__(self) -> int:
         return hash(os.path.normcase(self.strpath))
+
+    def __lt__(self, other: str | os.PathLike[str]) -> bool:
+        return self.strpath < os.fspath(other)
 
     # The legacy public protocol names its absolute-path keyword ``abs``.
     def join(self, *parts: str | os.PathLike[str], abs: bool = False) -> LegacyPath:  # noqa: A002 - py.path keyword
@@ -111,6 +123,50 @@ class LegacyPath:
 
     def listdir(self) -> list[LegacyPath]:
         return [LegacyPath(child) for child in sorted(self._path.iterdir())]
+
+    def visit(
+        self,
+        fil: str | Callable[[LegacyPath], object] | None = None,
+        rec: str | Callable[[LegacyPath], object] | bool | None = None,
+        ignore: type[BaseException] | tuple[type[BaseException], ...] = (),
+        bf: bool = False,
+        sort: bool = False,
+    ) -> Iterator[LegacyPath]:
+        """Yield descendants, optionally filtering entries and recursion."""
+
+        def selected(path: LegacyPath) -> bool:
+            if fil is None:
+                return True
+            return _legacy_matches(fil, path) if isinstance(fil, str) else bool(fil(path))
+
+        def descend(path: LegacyPath) -> bool:
+            if rec is None or rec is True:
+                return True
+            if isinstance(rec, str):
+                return _legacy_matches(rec, path)
+            if callable(rec):
+                return bool(rec(path))
+            if rec:
+                return True
+            raise TypeError(f"'{type(rec).__name__}' object is not callable")
+
+        def walk(path: LegacyPath) -> Iterator[LegacyPath]:
+            try:
+                entries = [path.join(name) for name in os.listdir(path.strpath)]
+            except ignore:
+                return
+            if sort:
+                entries.sort()
+            directories = [entry for entry in entries if entry.isdir() and descend(entry)]
+            if not bf:
+                for directory in directories:
+                    yield from walk(directory)
+            yield from (entry for entry in entries if selected(entry))
+            if bf:
+                for directory in directories:
+                    yield from walk(directory)
+
+        yield from walk(self)
 
     def ensure(self, *parts: str | os.PathLike[str], dir: bool = False) -> LegacyPath:  # noqa: A002 - legacy keyword
         path = self.join(*parts)

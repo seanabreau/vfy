@@ -66,8 +66,29 @@ pub(super) struct ParameterRow {
     inferred_scope_groups: Vec<Vec<String>>,
 }
 
-fn parameter_names(args: &Bound<'_, PyTuple>) -> PyResult<Vec<String>> {
-    let names = args.get_item(0)?;
+fn parameter_argument<'py>(
+    args: &Bound<'py, PyTuple>,
+    kwargs: &Bound<'py, PyDict>,
+    index: usize,
+    name: &str,
+) -> PyResult<Bound<'py, PyAny>> {
+    let keyword = kwargs.get_item(name)?;
+    if index < args.len() {
+        if keyword.is_some() {
+            return Err(PyTypeError::new_err(format!(
+                "Metafunc.parametrize() got multiple values for argument '{name}'"
+            )));
+        }
+        return args.get_item(index);
+    }
+    keyword.ok_or_else(|| {
+        PyTypeError::new_err(format!(
+            "Metafunc.parametrize() missing 1 required positional argument: '{name}'"
+        ))
+    })
+}
+
+fn parameter_names(names: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
     let names = if let Ok(names) = names.extract::<String>() {
         names
             .split(',')
@@ -112,14 +133,14 @@ pub(super) fn direct_parameter_names(marks: &Bound<'_, PyList>) -> PyResult<BTre
     let mut direct = BTreeSet::new();
     for call in parametrize_calls(marks) {
         let (_, args, kwargs) = call?;
-        let names = parameter_names(&args)?;
+        let names = parameter_names(&parameter_argument(&args, &kwargs, 0, "argnames")?)?;
         let indirect = indirect_names(&kwargs, &names)?;
         direct.extend(names.into_iter().filter(|name| !indirect.contains(name)));
     }
     Ok(direct)
 }
 
-type ParameterChoice<'py> = (Vec<Bound<'py, PyAny>>, Vec<Py<PyAny>>, String);
+type ParameterChoice<'py> = (Vec<Bound<'py, PyAny>>, Vec<Py<PyAny>>, Option<String>);
 
 fn warn_parameter_iterator(
     nodeid: &str,
@@ -216,26 +237,22 @@ fn empty_parameter_choice<'py>(
         .call1((marker, PyTuple::empty(py), kwargs))?
         .unbind();
     // Stock pytest yields one NOTSET parameter set whatever the argument count.
-    Ok((values, vec![mark], "NOTSET".to_owned()))
+    Ok((values, vec![mark], Some("NOTSET".to_owned())))
 }
 
 fn parameter_choices<'py>(
     generation: &ParameterGeneration<'_, 'py>,
-    args: &Bound<'py, PyTuple>,
+    values: &Bound<'py, PyAny>,
+    shape: ValueShape,
     kwargs: &Bound<'py, PyDict>,
     names: &[String],
 ) -> PyResult<Vec<ParameterChoice<'py>>> {
     let mut parameters = Vec::new();
-    let shape = if names.len() == 1 && args.get_item(0)?.is_instance_of::<PyString>() {
-        ValueShape::Single
-    } else {
-        ValueShape::Sequence
-    };
-    let py = args.py();
+    let py = values.py();
     let parameter_set_type = py
         .import("vfy.independent.facade")?
         .getattr("ParameterSet")?;
-    for values in args.get_item(1)?.try_iter()? {
+    for values in values.try_iter()? {
         let values = values?;
         let (sequence, parameter_set) = if values.is_instance(&parameter_set_type)? {
             (values.getattr("values")?, Some(values))
@@ -292,20 +309,27 @@ pub(super) fn parameter_rows(
     let mut parameter_order = Vec::new();
     for call in parametrize_calls(marks) {
         let (mark_index, args, kwargs) = call?;
+        let values = parameter_argument(&args, &kwargs, 1, "argvalues")?;
         if mark_index < generation.marker_count {
-            warn_parameter_iterator(generation.nodeid, &args.get_item(1)?, 0)?;
+            warn_parameter_iterator(generation.nodeid, &values, 0)?;
         }
-        let names = parameter_names(&args)?;
+        let raw_names = parameter_argument(&args, &kwargs, 0, "argnames")?;
+        let names = parameter_names(&raw_names)?;
+        let shape = if names.len() == 1 && raw_names.is_instance_of::<PyString>() {
+            ValueShape::Single
+        } else {
+            ValueShape::Sequence
+        };
         parameter_order.extend(names.iter().cloned());
         let indirect = indirect_names(&kwargs, &names)?;
         let scope = parameter_scope(&kwargs)?
             .or_else(|| (indirect.len() != names.len()).then_some(FixtureScope::Function));
-        let choices = parameter_choices(generation, &args, &kwargs, &names)?;
+        let choices = parameter_choices(generation, &values, shape, &kwargs, &names)?;
         let mut identifiers = choices
             .iter()
             .map(|(_, _, id)| id.clone())
             .collect::<Vec<_>>();
-        unique_identifiers(&mut identifiers);
+        unique_parameter_identifiers(py, &mut identifiers, generation.nodeid)?;
         let mut expanded = Vec::new();
         for row in &rows {
             for (index, ((values, parameter_marks, _), id)) in
@@ -330,9 +354,13 @@ pub(super) fn parameter_rows(
                     .idlist
                     .iter()
                     .cloned()
-                    .chain(std::iter::once(id.clone()))
+                    .chain(id.iter().cloned())
                     .collect::<Vec<_>>();
-                let suffix = parameter_suffix(&idlist);
+                let suffix = if idlist.is_empty() {
+                    String::new()
+                } else {
+                    parameter_suffix(&idlist)
+                };
                 let row_marks = row
                     .marks
                     .iter()
@@ -669,8 +697,8 @@ fn expand_fixture_parameter(
     let Some(values) = &binding.parameters else {
         return Ok(rows);
     };
-    let attach = |row: &mut ParameterRow, id: String, index: usize, value: Py<PyAny>| {
-        row.fixture_ids.push(id);
+    let attach = |row: &mut ParameterRow, id: Option<String>, index: usize, value: Py<PyAny>| {
+        row.fixture_ids.extend(id);
         row.fixture_names.push(fixture.name.clone());
         row.scopes
             .insert(fixture.name.clone(), fixture.declared_scope);
@@ -911,7 +939,7 @@ fn fixture_identifiers(
     values: &[Py<PyAny>],
     binding: &FixtureBinding,
     name: &str,
-) -> PyResult<Vec<String>> {
+) -> PyResult<Vec<Option<String>>> {
     let py = generation.callable.py();
     let declared = binding.runtime.get().parameter_ids(py)?;
     let ids = ParameterIds::resolve(
@@ -944,8 +972,37 @@ fn fixture_identifiers(
             generation.escaping,
         )?);
     }
-    unique_identifiers(&mut choices);
+    unique_parameter_identifiers(py, &mut choices, generation.nodeid)?;
     Ok(choices)
+}
+
+fn unique_parameter_identifiers(
+    py: Python<'_>,
+    ids: &mut [Option<String>],
+    nodeid: &str,
+) -> PyResult<()> {
+    if ids.iter().filter(|id| id.is_none()).count() > 1 {
+        let facade = py.import("vfy.independent.facade")?;
+        return Err(PyErr::from_value(facade.getattr("Failed")?.call1((
+            format!(
+                "In {nodeid}: multiple instances of HIDDEN_PARAM cannot be used in the same \
+             parametrize call, because the tests names need to be unique."
+            ),
+        ))?));
+    }
+    let mut visible = ids
+        .iter_mut()
+        .flatten()
+        .map(std::mem::take)
+        .collect::<Vec<_>>();
+    unique_identifiers(&mut visible);
+    let mut visible = visible.into_iter();
+    for id in ids.iter_mut().flatten() {
+        if let Some(unique) = visible.next() {
+            *id = unique;
+        }
+    }
+    Ok(())
 }
 
 fn unique_identifiers(identifiers: &mut [String]) {
