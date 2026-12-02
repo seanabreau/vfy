@@ -142,6 +142,8 @@ jobs:
           uv pip install --reinstall --no-deps dist/vfy-*.whl
       - name: Verify installed native typing declarations
         run: uv run --no-sync python scripts/check_wheel_typing.py
+      - name: Test the installed pytest-examples plugin
+        run: bash scripts/check_native_pytest_examples.sh dist/vfy-*.whl
       - name: Run the complete Python suite
         run: uv run --no-sync pytest -n auto
 

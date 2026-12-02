@@ -15,6 +15,8 @@ const CO_ASYNC_GENERATOR: u32 = 0x200;
 #[cfg(test)]
 mod tests;
 
+pub(super) mod factories;
+
 pub(super) fn enabled(context: Option<&Context>, py: Python<'_>) -> PyResult<bool> {
     context.map_or(Ok(false), |context| {
         let enabled = context
@@ -125,28 +127,8 @@ pub(super) fn test_scope(
         return Ok(None);
     }
     let explicit = if let Some(marker) = marker {
-        if marker.getattr("args")?.len()? != 0 {
-            return Err(PyValueError::new_err(
-                "asyncio markers accept keyword arguments only",
-            ));
-        }
         let kwargs = marker.getattr("kwargs")?.cast_into::<PyDict>()?;
-        for (name, _) in kwargs.iter() {
-            let name = name.extract::<String>()?;
-            if name == "loop_factories" {
-                return Err(PyValueError::new_err(
-                    "the asyncio marker argument loop_factories is not supported by the \
-                     independent engine; use --engine=pytest-native",
-                ));
-            }
-            if name != "loop_scope" {
-                return Err(PyValueError::new_err(format!(
-                    "unsupported asyncio marker option: {name}"
-                )));
-            }
-        }
-        kwargs
-            .get_item("loop_scope")?
+        marker_scope_value(&kwargs)?
             .map(|value| optional(&value))
             .transpose()?
             .flatten()
@@ -160,6 +142,15 @@ pub(super) fn test_scope(
     vfy_core::plan_asyncio_loop_scope(explicit.as_deref(), configured.as_deref(), "function")
         .map(Some)
         .map_err(PyValueError::new_err)
+}
+
+fn marker_scope_value<'py>(options: &Bound<'py, PyDict>) -> PyResult<Option<Bound<'py, PyAny>>> {
+    if let Some(scope) = options.get_item("loop_scope")?
+        && scope.is_truthy()?
+    {
+        return Ok(Some(scope));
+    }
+    options.get_item("scope")
 }
 
 pub(super) fn runner_name(scope: AsyncioLoopScope) -> String {
@@ -216,6 +207,37 @@ pub(super) fn classify(callable: &Bound<'_, PyAny>) -> PyResult<FixtureExecution
         }
     }
     Ok(FixtureExecution::Callable)
+}
+
+pub(super) fn hypothesis_handle<'py>(
+    callable: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyAny>>> {
+    let py = callable.py();
+    let Some(flag) =
+        crate::module_cache::optional_attr(callable, pyo3::intern!(py, "is_hypothesis_test"))?
+    else {
+        return Ok(None);
+    };
+    if !flag.is_truthy()? {
+        return Ok(None);
+    }
+    let Some(handle) =
+        crate::module_cache::optional_attr(callable, pyo3::intern!(py, "hypothesis"))?
+    else {
+        return Ok(None);
+    };
+    if !handle.is_truthy()? {
+        return Ok(None);
+    }
+    let inner = handle.getattr(pyo3::intern!(py, "inner_test"))?;
+    Ok((classify(&inner)? == FixtureExecution::AsyncCoroutine).then_some(handle))
+}
+
+fn test_supports_asyncio(callable: &Bound<'_, PyAny>) -> PyResult<bool> {
+    Ok(matches!(
+        classify(callable)?,
+        FixtureExecution::AsyncCoroutine | FixtureExecution::AsyncGenerator
+    ) || hypothesis_handle(callable)?.is_some())
 }
 
 fn classify_function(
@@ -285,10 +307,7 @@ pub(super) fn test_requirement(
     if !enabled(context, callable.py())? {
         return Ok(None);
     }
-    if matches!(
-        classify(callable)?,
-        FixtureExecution::AsyncCoroutine | FixtureExecution::AsyncGenerator
-    ) {
+    if test_supports_asyncio(callable)? {
         test_scope(context, callable.py(), marks)
     } else {
         Ok(None)
@@ -349,10 +368,7 @@ impl super::Collector<'_> {
         if !enabled(self.context.as_ref(), callable.py())? {
             return Ok(());
         }
-        if !matches!(
-            classify(callable)?,
-            FixtureExecution::AsyncCoroutine | FixtureExecution::AsyncGenerator
-        ) {
+        if !test_supports_asyncio(callable)? {
             return Ok(());
         }
         for row in rows {

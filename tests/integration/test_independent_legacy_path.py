@@ -103,6 +103,53 @@ def test_chmod_limits(tmpdir):
 """
 
 
+_VISIT_TEST = """\
+import json
+import os
+
+
+def test_visit(tmpdir):
+    root = tmpdir.mkdir('tree')
+    for name in ('alpha/root.txt', 'alpha/nested/deep.txt', 'beta/other.py', 'top.txt'):
+        root.ensure(*name.split('/'))
+
+    def names(paths):
+        return [os.path.relpath(str(path), str(root)) for path in paths]
+
+    results = {
+        'depth': names(root.visit(sort=True)),
+        'breadth': names(root.visit(bf=True, sort=True)),
+        'glob': names(root.visit('**/*.txt', sort=True)),
+        'basename': names(root.visit('*.txt', sort=True)),
+        'callable': names(root.visit(lambda path: path.basename.endswith('.py'), sort=True)),
+        'recurse': names(root.visit(rec=lambda path: path.basename != 'alpha', sort=True)),
+        'recurse_glob': names(root.visit(rec='a*', sort=True)),
+        'ordered': names(sorted([root.join('top.txt'), root.join('alpha')])),
+        'ignored_missing': names(root.join('missing').visit(ignore=OSError)),
+        'path_order': root.join('alpha') < str(root.join('beta')),
+    }
+    try:
+        list(root.visit(rec=False))
+    except TypeError:
+        results['false_rec_type_error'] = True
+    else:
+        results['false_rec_type_error'] = False
+    with open('results.json', 'w') as stream:
+        json.dump(results, stream, sort_keys=True)
+"""
+
+
+def test_legacy_path_visit_matches_stock(tmp_path: Path) -> None:
+    observed = []
+    for engine in ("stock", "native"):
+        project = VfyProject(tmp_path / engine)
+        project.write("test_visit.py", _VISIT_TEST)
+        result = project.run_engine(engine, "-q", "test_visit.py")
+        result.expect(0)
+        observed.append((project.root / "results.json").read_text())
+    assert observed[1] == observed[0]
+
+
 def test_legacy_path_chmod_matches_stock_success(tmp_path: Path) -> None:
     for engine in ("stock", "native"):
         project = VfyProject(tmp_path / engine)

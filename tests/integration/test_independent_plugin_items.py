@@ -317,6 +317,34 @@ def test_package_initializer_imports_as_its_package(tmp_path: Path) -> None:
     assert result.returncode == 0
 
 
+def test_module_plugin_declarations_provide_fixtures(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "declared_plugin.py",
+        """import pytest
+
+@pytest.fixture
+def declared_fixture():
+    return "from the declared plugin"
+""",
+    )
+    project.write(
+        "test_declaring.py",
+        """pytest_plugins = ["declared_plugin"]
+
+def test_uses_declared_plugin(declared_fixture):
+    assert declared_fixture == "from the declared plugin"
+""",
+    )
+    project.write(
+        "test_later.py",
+        """def test_uses_already_registered_plugin(declared_fixture):
+    assert declared_fixture == "from the declared plugin"
+""",
+    )
+    assert _differential(project).returncode == 0
+
+
 def test_nested_classes_collect_with_parent_fixtures_and_marks(tmp_path: Path) -> None:
     project = VfyProject(tmp_path)
     project.write(

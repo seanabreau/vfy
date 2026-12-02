@@ -192,8 +192,22 @@ fn a_fifo_is_written_in_place() {
 
     atomic_write(&fifo, b"streamed").expect("write FIFO");
 
+    // A child forked by a concurrent test can briefly inherit the write end
+    // before exec closes it, so end of file may arrive after the write.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     let mut content = Vec::new();
-    reader.read_to_end(&mut content).expect("read FIFO");
+    loop {
+        match reader.read_to_end(&mut content) {
+            Ok(_) => break,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::WouldBlock
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(error) => panic!("read FIFO: {error}"),
+        }
+    }
     assert_eq!(content, b"streamed");
     assert!(
         std::fs::symlink_metadata(&fifo)
