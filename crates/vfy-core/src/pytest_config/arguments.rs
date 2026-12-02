@@ -15,6 +15,12 @@ enum CoverageSources {
 }
 
 #[derive(Default)]
+pub(super) struct InspectionOptions {
+    pub(super) collect_only: bool,
+    pub(super) fixture_listing: bool,
+}
+
+#[derive(Default)]
 pub(super) struct Arguments {
     pub(super) config_file: Option<String>,
     pub(super) rootdir: Option<String>,
@@ -25,8 +31,7 @@ pub(super) struct Arguments {
     pytest_workers: Option<String>,
     pub(super) targets: Vec<String>,
     filtered_scope: bool,
-    pub(super) collect_only: bool,
-    pub(super) fixture_listing: bool,
+    pub(super) inspection: InspectionOptions,
     /// Selectors that depend on cached run state or skip execution.
     invocation_selection: bool,
 }
@@ -49,6 +54,19 @@ impl Arguments {
             || self.targets.iter().any(|target| {
                 target.contains("::") || Path::new(target).extension() == Some(OsStr::new("py"))
             })
+    }
+
+    fn record_selection(&mut self, argument: &str) {
+        self.inspection.collect_only |=
+            matches!(argument, "--collect-only" | "--co" | "--collectonly");
+        self.inspection.fixture_listing |= matches!(
+            argument,
+            "--fixtures" | "--funcargs" | "--fixtures-per-test"
+        );
+        if let Some(selector) = selector(argument) {
+            self.filtered_scope = true;
+            self.invocation_selection |= selector == Selector::Invocation;
+        }
     }
 }
 
@@ -388,15 +406,7 @@ pub(super) fn parse_arguments_from(
         }
         let argument = ungroup_short_option(argument);
         let argument = argument.as_ref();
-        parsed.collect_only |= matches!(argument, "--collect-only" | "--co" | "--collectonly");
-        parsed.fixture_listing |= matches!(
-            argument,
-            "--fixtures" | "--funcargs" | "--fixtures-per-test"
-        );
-        if let Some(selector) = selector(argument) {
-            parsed.filtered_scope = true;
-            parsed.invocation_selection |= selector == Selector::Invocation;
-        }
+        parsed.record_selection(argument);
         if argument == "--" {
             separator.consume(phase, parser_behavior);
             index += 1;
