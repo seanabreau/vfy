@@ -294,6 +294,19 @@ class TerminalReporter:
         parts, main_color = self._status_index.terminal_live_collect_only_parts(self)
         return [(text, {color: True}) for text, color, _ in parts], main_color
 
+    def build_summary_stats_line(self) -> tuple[list[tuple[str, dict[str, bool]]], str]:
+        """Return summary text and markup from this reporter's live state."""
+        if self.config.getoption("collectonly"):
+            return self._build_collect_only_summary_stats_line()
+        return self._build_normal_summary_stats_line()
+
+    def _build_normal_summary_stats_line(
+        self,
+    ) -> tuple[list[tuple[str, dict[str, bool]]], str]:
+        main_color, categories = self._get_main_color()
+        parts = self._status_index.terminal_live_normal_parts(self, main_color, categories)
+        return parts, main_color
+
     def summary_stats(self) -> None:
         """Write pytest's final counts with the session duration."""
         if self.verbosity < -1:
