@@ -128,6 +128,8 @@ def test_pytester_legacy_file_helpers(tmp_path: Path) -> None:
 from pathlib import Path
 
 def test_paths(pytester, testdir):
+    package = pytester.mkpydir(Path('package'))
+    assert (package / '__init__.py').read_text() == ''
     assert pytester.makepyprojecttoml('[tool.pytest.ini_options]').name == 'pyproject.toml'
     assert testdir.makepyprojecttoml('[tool.coverage]').basename == 'pyproject.toml'
     assert testdir.makeini('[pytest]').basename == 'tox.ini'
@@ -136,6 +138,11 @@ def test_paths(pytester, testdir):
     folder = testdir.mkdir(Path('data'))
     assert folder.basename == 'data' and Path(str(folder)).is_dir()
     assert testdir.run(sys.executable, '-c', 'print(42)').stdout.str() == '42'
+    output = pytester.run(sys.executable, '-c', 'print("known output")').stdout
+    output.no_fnmatch_line('missing*')
+    import pytest
+    with pytest.raises(pytest.fail.Exception, match='known output'):
+        output.no_fnmatch_line('known*')
 """,
     )
     for engine in ("stock", "native"):

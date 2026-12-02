@@ -44,6 +44,11 @@ class LineMatcher:
     def fnmatch_lines(self, lines2: Sequence[str], *, consecutive: bool = False) -> None:
         self._match_lines(lines2, fnmatch.fnmatch, "fnmatch", consecutive=consecutive)
 
+    def no_fnmatch_line(self, pattern: str) -> None:
+        for line in self.lines:
+            if fnmatch.fnmatch(line, pattern):
+                fail(f"fnmatch: {pattern!r}\n   with: {line!r}")
+
     def fnmatch_lines_random(self, lines2: Sequence[str]) -> None:
         patterns = (
             textwrap.dedent(lines2).strip().splitlines() if isinstance(lines2, str) else lines2
@@ -241,6 +246,11 @@ class Pytester:
     def mkdir(self, name: str | os.PathLike[str]) -> Path:
         path = self.path / name
         path.mkdir()
+        return path
+
+    def mkpydir(self, name: str | os.PathLike[str]) -> Path:
+        path = self.mkdir(name)
+        (path / "__init__.py").touch()
         return path
 
     def runpytest(self, *args: str | os.PathLike[str], timeout: float | None = None) -> RunResult:
