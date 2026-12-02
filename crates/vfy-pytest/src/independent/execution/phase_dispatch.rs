@@ -177,16 +177,20 @@ impl Executor {
             |item| Ok(item.bind(py).getattr(pyo3::intern!(py, "obj"))?.unbind()),
         )?;
         let kind = asyncio::classify(callable.bind(py))?;
+        let hypothesis = if kind == FixtureExecution::Callable && test.async_loop_scope.is_some() {
+            asyncio::hypothesis_handle(callable.bind(py))?
+        } else {
+            None
+        };
         if matches!(
             kind,
             FixtureExecution::AsyncCoroutine | FixtureExecution::AsyncGenerator
-        ) {
+        ) || hypothesis.is_some()
+        {
             if !asyncio::enabled(Some(&suite.context), py)? {
                 return asyncio::unhandled_test(py);
             }
-            // `classify` evaluates `iscoroutinefunction` first and returns
-            // `AsyncCoroutine` exactly when it is true, so no second probe is needed.
-            if kind == FixtureExecution::AsyncCoroutine {
+            if kind == FixtureExecution::AsyncCoroutine || hypothesis.is_some() {
                 let item = item
                     .ok_or_else(|| PyAssertionError::new_err("test item is unavailable"))?
                     .bind(py);
@@ -203,10 +207,18 @@ impl Executor {
                     &request,
                     &resolved,
                 )?;
-                py.import("vfy.asyncio_adapter")?.call_method1(
-                    "run_async_test",
-                    (runner, callable.bind(py), PyTuple::empty(py), &kwargs),
-                )?;
+                let adapter = py.import("vfy.asyncio_adapter")?;
+                if let Some(handle) = hypothesis {
+                    adapter.call_method1(
+                        "run_async_hypothesis",
+                        (runner, callable.bind(py), handle, &kwargs),
+                    )?;
+                } else {
+                    adapter.call_method1(
+                        "run_async_test",
+                        (runner, callable.bind(py), PyTuple::empty(py), &kwargs),
+                    )?;
+                }
                 return Ok(());
             }
         }

@@ -209,6 +209,37 @@ pub(super) fn classify(callable: &Bound<'_, PyAny>) -> PyResult<FixtureExecution
     Ok(FixtureExecution::Callable)
 }
 
+pub(super) fn hypothesis_handle<'py>(
+    callable: &Bound<'py, PyAny>,
+) -> PyResult<Option<Bound<'py, PyAny>>> {
+    let py = callable.py();
+    let Some(flag) =
+        crate::module_cache::optional_attr(callable, pyo3::intern!(py, "is_hypothesis_test"))?
+    else {
+        return Ok(None);
+    };
+    if !flag.is_truthy()? {
+        return Ok(None);
+    }
+    let Some(handle) =
+        crate::module_cache::optional_attr(callable, pyo3::intern!(py, "hypothesis"))?
+    else {
+        return Ok(None);
+    };
+    if !handle.is_truthy()? {
+        return Ok(None);
+    }
+    let inner = handle.getattr(pyo3::intern!(py, "inner_test"))?;
+    Ok((classify(&inner)? == FixtureExecution::AsyncCoroutine).then_some(handle))
+}
+
+fn test_supports_asyncio(callable: &Bound<'_, PyAny>) -> PyResult<bool> {
+    Ok(matches!(
+        classify(callable)?,
+        FixtureExecution::AsyncCoroutine | FixtureExecution::AsyncGenerator
+    ) || hypothesis_handle(callable)?.is_some())
+}
+
 fn classify_function(
     function: &Bound<'_, PyAny>,
     callable: &Bound<'_, PyAny>,
@@ -276,10 +307,7 @@ pub(super) fn test_requirement(
     if !enabled(context, callable.py())? {
         return Ok(None);
     }
-    if matches!(
-        classify(callable)?,
-        FixtureExecution::AsyncCoroutine | FixtureExecution::AsyncGenerator
-    ) {
+    if test_supports_asyncio(callable)? {
         test_scope(context, callable.py(), marks)
     } else {
         Ok(None)
@@ -340,10 +368,7 @@ impl super::Collector<'_> {
         if !enabled(self.context.as_ref(), callable.py())? {
             return Ok(());
         }
-        if !matches!(
-            classify(callable)?,
-            FixtureExecution::AsyncCoroutine | FixtureExecution::AsyncGenerator
-        ) {
+        if !test_supports_asyncio(callable)? {
             return Ok(());
         }
         for row in rows {

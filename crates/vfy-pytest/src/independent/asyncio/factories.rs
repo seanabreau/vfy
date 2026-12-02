@@ -1,11 +1,10 @@
 //! Expand the pytest-asyncio loop-factory hook into native parameter rows.
 
-use super::{classify, marker_scope_value, test_requirement};
+use super::{marker_scope_value, test_requirement, test_supports_asyncio};
 use crate::independent::lifecycle::Context;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 use vfy_core::AsyncioLoopScope;
-use vfy_core::test_plan::FixtureExecution;
 
 fn fail(py: Python<'_>, message: String) -> PyResult<()> {
     let kwargs = PyDict::new(py);
@@ -245,10 +244,7 @@ pub(in crate::independent) fn generate(
             return Ok(());
         }
     }
-    if !matches!(
-        classify(callable)?,
-        FixtureExecution::AsyncCoroutine | FixtureExecution::AsyncGenerator
-    ) {
+    if !test_supports_asyncio(callable)? {
         return Ok(());
     }
     let mut marker = item.call_method1("get_closest_marker", ("asyncio",))?;
