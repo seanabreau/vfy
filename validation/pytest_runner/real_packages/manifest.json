@@ -1256,10 +1256,12 @@
    "-p",
    "no:sugar"
   ],
-  "notes": "Uses the upstream tests group and the terminal settings from scripts/test.sh. Both routes use the default terminal reporter and the configured serial test scope.",
+  "notes": "Uses the upstream tests group and the terminal settings from scripts/test.sh. Both routes use the default terminal reporter and the configured serial test scope. Allow Rich color in tutorial tests that force a terminal.",
   "run_env": {
    "_TYPER_FORCE_DISABLE_TERMINAL": "1",
-   "TERMINAL_WIDTH": "3000"
+   "TERMINAL_WIDTH": "3000",
+   "NO_COLOR": "",
+   "TERM": "xterm-256color"
   }
  },
  {
