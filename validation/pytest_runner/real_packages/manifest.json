@@ -692,10 +692,12 @@
    "-e",
    ".[email]",
    "--group",
-   "dev"
+   "dev",
+   "--group",
+   "pydantic-core/pyproject.toml:testing-extra"
   ],
   "python": "3.13",
-  "notes": "Uses the upstream dev test dependencies and email extra; UV_NO_CONFIG avoids its uv >=0.13 requirement when resolving with uv 0.12. Stock and vfy parity has not yet been verified for this recipe.",
+  "notes": "Uses the upstream dev group, pydantic-core testing-extra group and email extra; UV_NO_CONFIG avoids its uv >=0.13 requirement when resolving with uv 0.12. Stock and vfy parity has not yet been verified for this recipe.",
   "env": {
    "UV_NO_CONFIG": "1"
   }
