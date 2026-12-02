@@ -383,3 +383,40 @@ class TestOuter:
         assert nested in collected.stdout
     assert _differential(project).returncode == 0
     assert _differential(project, nested).returncode == 0
+
+
+def test_nested_classes_share_the_outer_class_scope(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_scope.py",
+        """from pathlib import Path
+
+import pytest
+
+@pytest.fixture(scope="class")
+def shared():
+    with Path("events.txt").open("a") as events:
+        events.write("setup\\n")
+    yield
+    with Path("events.txt").open("a") as events:
+        events.write("teardown\\n")
+
+class TestOuter:
+    def test_a(self, shared):
+        pass
+
+    class TestInner:
+        def test_b(self, shared):
+            pass
+
+    def test_d(self, shared):
+        pass
+""",
+    )
+    events = tmp_path / "events.txt"
+    observed = []
+    for run in (lambda: project.run_pytest("-q"), lambda: project.run_engine("native", "-q")):
+        events.unlink(missing_ok=True)
+        run().expect(0)
+        observed.append(events.read_text())
+    assert observed[0] == observed[1]
