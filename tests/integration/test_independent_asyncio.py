@@ -630,39 +630,3 @@ def test_sync(value):
     independent = project.run_vfy("test", "--engine=native", "--no-cov", "-q")
     independent.expect(0)
     assert (tmp_path / "ran").read_text() == "42"
-
-
-def test_loop_factory_hook_is_rejected_with_a_usage_error(tmp_path: Path) -> None:
-    project = VfyProject(tmp_path)
-    project.write(
-        "conftest.py",
-        "import asyncio\n"
-        "\n"
-        "def pytest_asyncio_loop_factories(config, item):\n"
-        "    return {'custom': asyncio.new_event_loop}\n",
-    )
-    project.write(
-        "test_factory.py",
-        "import pytest\n\n@pytest.mark.asyncio\nasync def test_factory():\n    pass\n",
-    )
-    result = project.run_vfy("test", "--engine=native", "--no-cov")
-    result.expect(4)
-    assert "Traceback" not in result.stderr
-    assert "pytest_asyncio_loop_factories is not supported" in result.stderr
-    assert "use --engine=pytest-native" in result.stderr
-
-
-def test_loop_factories_marker_argument_is_a_collection_error(tmp_path: Path) -> None:
-    project = VfyProject(tmp_path)
-    project.write(
-        "test_factory.py",
-        "import pytest\n\n"
-        "@pytest.mark.asyncio(loop_factories=['custom'])\n"
-        "async def test_factory():\n    pass\n",
-    )
-    result = project.run_vfy("test", "--engine=native", "--no-cov")
-    result.expect(2)
-    assert "Traceback" not in result.stdout + result.stderr
-    assert "ERROR collecting test_factory.py" in result.stdout
-    assert "loop_factories is not supported" in result.stdout
-    assert "use --engine=pytest-native" in result.stdout

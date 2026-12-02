@@ -180,12 +180,12 @@ impl Executor {
         self: &Rc<Self>,
         py: Python<'py>,
         context: &RequestContext,
-        fixture: &FixturePlan,
+        dependencies: &[String],
         request: &Py<NativeIndependentRequest>,
     ) -> PyResult<Bound<'py, PyDict>> {
         let resolved = request.bind(py).get().fixture_definitions(py)?;
         let kwargs = PyDict::new(py);
-        for dependency in &fixture.dependencies {
+        for dependency in dependencies {
             if dependency == "request" {
                 kwargs.set_item(dependency, request)?;
             } else {

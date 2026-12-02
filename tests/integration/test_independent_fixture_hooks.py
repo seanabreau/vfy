@@ -632,3 +632,52 @@ def test_fixture_setup_hooks_read_pytest_fixture_definition_attributes(tmp_path:
     assert {json.loads(record)["argname"] for record in expected} == declared
     project.run_engine("native", "-q").expect(1)
     assert records() == expected
+
+
+def test_hook_changed_fixture_dependencies_persist_across_setups(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "conftest.py",
+        """import json
+from pathlib import Path
+import pytest
+
+events = []
+
+@pytest.fixture
+def dependency():
+    events.append("dependency")
+    return 42
+
+@pytest.fixture
+def provider():
+    raise AssertionError("hook must replace this fixture")
+
+@pytest.hookimpl(wrapper=True)
+def pytest_fixture_setup(fixturedef, request):
+    if fixturedef.argname == "provider":
+        events.append("hook")
+        fixturedef.func = lambda dependency: dependency
+        fixturedef.argnames = ("dependency",)
+    return (yield)
+
+def pytest_sessionfinish():
+    Path("events.json").write_text(json.dumps(events))
+""",
+    )
+    project.write(
+        "test_body.py",
+        "def test_first(provider):\n    assert provider == 42\n"
+        "def test_second(provider):\n    assert provider == 42\n",
+    )
+    events = tmp_path / "events.json"
+    expected = None
+    for route in ("stock", "independent"):
+        result = project.run_engine(route, "-q")
+        result.expect(0)
+        actual = json.loads(events.read_text())
+        if route == "stock":
+            expected = actual
+            assert actual == ["hook", "dependency", "dependency", "hook"]
+        else:
+            assert actual == expected

@@ -1,6 +1,6 @@
 # Internal types for vfy's Rust pytest execution module.
 
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, MutableMapping, Sequence
 from contextlib import AbstractContextManager
 from inspect import Signature
 from pathlib import Path
@@ -98,6 +98,7 @@ __all__ = [
     "fresh_mutation_test_plans",
     "get_independent_verbosity",
     "has_collectable_mutations",
+    "independent_apply_warning_filters",
     "independent_callspec_setmulti",
     "independent_capture_fixture",
     "independent_collector_repr_failure",
@@ -119,8 +120,6 @@ __all__ = [
     "independent_node_warn",
     "independent_parameter_iterator_warning",
     "independent_parse_warning_filter",
-    "independent_pretty_builtin",
-    "independent_pretty_format",
     "independent_repr_entry_lines",
     "independent_repr_locals_terminal",
     "independent_saferepr_dict",
@@ -222,6 +221,7 @@ def independent_faulthandler_configure(config: object, stderr: object) -> None: 
 def independent_faulthandler_unconfigure(config: object) -> None: ...
 def independent_faulthandler_start(config: object) -> bool: ...
 def independent_faulthandler_cancel() -> None: ...
+def independent_apply_warning_filters(config: object) -> None: ...
 def independent_parse_warning_filter(
     filter_text: str, escape: bool
 ) -> tuple[str, str, type[Warning], str, int]: ...
@@ -1368,6 +1368,8 @@ class NativeFixtureBinding:
     argname: str
     @property
     def argnames(self) -> tuple[str, ...]: ...
+    @argnames.setter
+    def argnames(self, value: object) -> None: ...
     @property
     def baseid(self) -> str: ...
     @property
@@ -1404,6 +1406,8 @@ class NativeIndependentRequest:
     fixturename: str | None
     fixturenames: list[str]
     node: object
+    @property
+    def keywords(self, /) -> MutableMapping[str, object]: ...
     @property
     def path(self, /) -> Path: ...
     config: object
@@ -1452,7 +1456,7 @@ def independent_callspec_setmulti(
     callspec: object,
     argnames: Iterable[str],
     valset: Iterable[object],
-    identifier: str,
+    identifier: object,
     marks: Iterable[object],
     scope: object,
     param_index: int,
@@ -1659,25 +1663,6 @@ def create_independent_subtests(request: NativeIndependentRequest) -> Subtests: 
 def configure_subtests(config: object) -> None: ...
 def report_subtest_status(report: object, config: object) -> tuple[str, str, str] | None: ...
 def independent_saferepr_render(adapter: object, value: object) -> str: ...
-def independent_pretty_format(
-    printer: object,
-    value: object,
-    stream: TextIO,
-    indent: int,
-    allowance: int,
-    context: set[int],
-    level: int,
-) -> None: ...
-def independent_pretty_builtin(
-    printer: object,
-    kind: str,
-    value: object,
-    stream: TextIO,
-    indent: int,
-    allowance: int,
-    context: set[int],
-    level: int,
-) -> None: ...
 def independent_saferepr_instance(adapter: object, value: object) -> str: ...
 def independent_saferepr_dict(adapter: object, value: dict[object, object], level: int) -> str: ...
 
