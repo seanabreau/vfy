@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::hint::black_box;
+use std::path::Path;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use sha2::{Digest, Sha256};
@@ -11,7 +12,7 @@ use vfy_core::report::{
     render::render_json, report_totals, select_report_indices,
 };
 use vfy_core::semantic::{DecisionDefinition, Logic, SemanticData};
-use vfy_core::{TraceStore, WatchSession};
+use vfy_core::{TraceStore, WatchSession, relative_path};
 
 #[path = "engine/analysis_cache.rs"]
 mod analysis_cache;
@@ -23,6 +24,31 @@ mod path_major;
 mod semantic_reports;
 #[path = "engine/test_execution.rs"]
 mod test_execution;
+
+fn benchmark_relative_path(criterion: &mut Criterion) {
+    let root = Path::new("workspace/checkouts/project");
+    let sources = [
+        (
+            "within",
+            "workspace/checkouts/project/tests/data/test.yaml",
+            "tests/data/test.yaml",
+        ),
+        (
+            "sibling",
+            "workspace/checkouts/shared/test.yaml",
+            "../shared/test.yaml",
+        ),
+    ];
+    let mut group = criterion.benchmark_group("relative_path");
+    for (name, source, expected) in sources {
+        let source = Path::new(source);
+        assert_eq!(relative_path(root, source), Path::new(expected));
+        group.bench_function(name, |bencher| {
+            bencher.iter(|| relative_path(black_box(root), black_box(source)));
+        });
+    }
+    group.finish();
+}
 
 fn benchmark_watch_idle_metadata(c: &mut Criterion) {
     const FILES: usize = 10_000;
@@ -600,6 +626,7 @@ criterion_group!(
     benchmark_json_regions_sparse_control,
     benchmark_trace_updates,
     benchmark_watch_idle_metadata,
+    benchmark_relative_path,
     benchmark_data_merge,
     benchmark_near_overlap_data_merge,
     benchmark_semantic_data_merge
