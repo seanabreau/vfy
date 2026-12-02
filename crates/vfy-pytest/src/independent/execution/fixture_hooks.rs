@@ -1,5 +1,6 @@
 //! Dispatch fixture hooks with the request and its authoritative binding.
 
+use super::super::asyncio;
 use super::super::fixture_binding::{FixtureOutcome, NativeFixtureBinding, NativeFixtureOutcome};
 use super::asynchronous;
 use super::executor::Executor;
@@ -248,8 +249,11 @@ impl Executor {
             ..context.clone()
         };
         let active = RefCell::new(None);
-        let result = {
+        let result = (|| {
             let protocol = &suite.context;
+            if fixture.name == "event_loop_policy" {
+                asyncio::warn_event_loop_policy(protocol, binding.bind(py).as_any())?;
+            }
             let arguments = PyDict::new(py);
             arguments.set_item(pyo3::intern!(py, "fixturedef"), &binding)?;
             arguments.set_item(pyo3::intern!(py, "request"), request)?;
@@ -288,7 +292,7 @@ impl Executor {
                     },
                 },
             )
-        };
+        })();
         if let Some(active) = active.into_inner() {
             active.set(false);
         }

@@ -179,6 +179,50 @@ pub(super) fn unhandled_test(py: Python<'_>) -> PyResult<()> {
     Ok(())
 }
 
+pub(super) fn warn_marked_sync_test(context: &Context, item: &Bound<'_, PyAny>) -> PyResult<()> {
+    let py = item.py();
+    if enabled(Some(context), py)?
+        && !item
+            .call_method1(pyo3::intern!(py, "get_closest_marker"), ("asyncio",))?
+            .is_none()
+    {
+        let message = format!(
+            "The test {item} is marked with '@pytest.mark.asyncio' but it is not an async function. \
+             Please remove the asyncio mark. If the test is not marked explicitly, \
+             check for global marks applied via 'pytestmark'."
+        );
+        let warning = py
+            .import("pytest")?
+            .getattr("PytestWarning")?
+            .call1((message,))?;
+        item.call_method1("warn", (warning,))?;
+    }
+    Ok(())
+}
+
+pub(super) fn warn_event_loop_policy(
+    context: &Context,
+    definition: &Bound<'_, PyAny>,
+) -> PyResult<()> {
+    let py = definition.py();
+    if !enabled(Some(context), py)? {
+        return Ok(());
+    }
+    let function = definition.getattr(pyo3::intern!(py, "func"))?;
+    let provider = function.getattr_opt(pyo3::intern!(py, "__module__"))?;
+    if provider.is_some_and(|name| {
+        name.extract::<&str>()
+            .is_ok_and(|name| name == "vfy.independent.asyncio_support")
+    }) {
+        return Ok(());
+    }
+    let warning = py.import("pytest")?.getattr("PytestDeprecationWarning")?.call1((
+        "Overriding the \"event_loop_policy\" fixture is deprecated and will be removed in a future version of pytest-asyncio. Use the \"pytest_asyncio_loop_factories\" hook to customize event loop creation.",
+    ))?;
+    py.import("warnings")?.call_method1("warn", (warning,))?;
+    Ok(())
+}
+
 pub(super) fn classify(callable: &Bound<'_, PyAny>) -> PyResult<FixtureExecution> {
     let py = callable.py();
     if callable.is_exact_instance_of::<PyCFunction>() {
