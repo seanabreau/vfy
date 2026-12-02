@@ -77,6 +77,8 @@ pub(super) struct TerminalStatusIndex {
     buckets: Option<TerminalBuckets>,
     parallel_progress: bool,
     warning_cursor: Option<usize>,
+    pub(super) worker_footer: Option<crate::results::CollectOnlyCounts>,
+    stats_replaced: bool,
 }
 
 impl TerminalStatusIndex {
@@ -88,6 +90,8 @@ impl TerminalStatusIndex {
             }),
             parallel_progress: false,
             warning_cursor: None,
+            worker_footer: None,
+            stats_replaced: false,
         }
     }
 
@@ -336,12 +340,39 @@ pub(super) fn public_stats(history: &Bound<'_, NativeSessionReports>) -> PyResul
 }
 
 pub(super) fn replace_stats(history: &Bound<'_, NativeSessionReports>, stats: &Bound<'_, PyAny>) {
-    let old = history
-        .borrow_mut()
-        .terminal
-        .buckets
-        .replace(TerminalBuckets::Public(stats.clone().unbind()));
+    let old = {
+        let mut history = history.borrow_mut();
+        history.terminal.stats_replaced = true;
+        history
+            .terminal
+            .buckets
+            .replace(TerminalBuckets::Public(stats.clone().unbind()))
+    };
     release_buckets(history, old);
+}
+
+pub(super) fn worker_footer_counts(
+    index: &Bound<'_, NativeSessionReports>,
+) -> PyResult<Option<crate::results::CollectOnlyCounts>> {
+    let (counts, stats) = {
+        let history = index.borrow();
+        let terminal = &history.terminal;
+        let counts = terminal.worker_footer.filter(|_| !terminal.stats_replaced);
+        let Some(counts) = counts else {
+            return Ok(None);
+        };
+        match &terminal.buckets {
+            Some(TerminalBuckets::Native { buckets, .. }) => {
+                return Ok((!buckets.iter().any(|(key, _)| key == "deselected")).then_some(counts));
+            }
+            Some(TerminalBuckets::Public(stats)) => (counts, stats.clone_ref(index.py())),
+            None => return Ok(None),
+        }
+    };
+    let Ok(stats) = stats.bind(index.py()).cast_exact::<PyDict>() else {
+        return Ok(None);
+    };
+    Ok((!stats.contains("deselected")?).then_some(counts))
 }
 
 fn release_buckets(history: &Bound<'_, NativeSessionReports>, old: Option<TerminalBuckets>) {
@@ -394,7 +425,7 @@ impl NativeTerminalStats {
     }
 }
 
-fn native_stats_owner<'py>(
+pub(super) fn native_stats_owner<'py>(
     reporter: &Bound<'py, PyAny>,
 ) -> PyResult<Option<Bound<'py, NativeSessionReports>>> {
     let Some(descriptor) =

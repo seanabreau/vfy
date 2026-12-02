@@ -47,10 +47,10 @@ impl NativeSessionReports {
     }
 
     fn terminal_live_collect_only_parts(
-        _slf: &Bound<'_, Self>,
+        slf: &Bound<'_, Self>,
         reporter: &Bound<'_, PyAny>,
     ) -> PyResult<crate::reporting::SummaryStats> {
-        terminal_stats::live_collect_only_parts(reporter)
+        terminal_stats::live_collect_only_parts(reporter, Some(slf))
     }
 
     fn terminal_live_normal_parts(

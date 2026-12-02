@@ -311,7 +311,7 @@ fn dispatch_terminal_summary(
         // Unregistering pytest's terminal reporter also removes its session summary.
         return Ok(());
     }
-    let has_result = super::reporting::terminal::session::has_result(&reporter)?;
+    let (has_result, worker_counts) = super::reporting::terminal::session::footer_state(&reporter)?;
     if has_result && !super::reporting::terminal::session::has_parallel_progress(&reporter)? {
         reporter.getattr("_tw")?.call_method1("line", ("",))?;
     }
@@ -358,7 +358,7 @@ fn dispatch_terminal_summary(
                     .getattr("TerminalReporter")?,
             )?)
     {
-        reporter.call_method0("summary_stats")?;
+        super::reporting::terminal::session::write_footer(&reporter, worker_counts)?;
     }
     if let Some(invocation) = invocation
         && matches!(

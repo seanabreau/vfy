@@ -4,7 +4,7 @@ use crate::reporting::SUMMARY_TYPE_COLORS;
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::PyAssertionError;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList, PyString, PyTuple};
+use pyo3::types::{PyDict, PyInt, PyList, PyString, PyTuple};
 
 pub(super) fn live_normal_parts(
     reporter: &Bound<'_, PyAny>,
@@ -55,20 +55,71 @@ pub(super) fn live_normal_parts(
 
 pub(super) fn live_collect_only_parts(
     reporter: &Bound<'_, PyAny>,
+    index: Option<&Bound<'_, super::NativeSessionReports>>,
 ) -> PyResult<crate::reporting::SummaryStats> {
-    let display = |key| {
-        reporter
-            .call_method1("_get_reports_to_display", (key,))?
-            .len()
+    let Some(index) = index.filter(|index| index.borrow().terminal.worker_footer.is_some()) else {
+        let display = |key| {
+            reporter
+                .call_method1("_get_reports_to_display", (key,))?
+                .len()
+        };
+        let deselected = display("deselected")?;
+        let errors = display("error")?;
+        return collect_only_parts(
+            reporter.py(),
+            || reporter.getattr("_numcollected"),
+            deselected,
+            errors,
+        );
     };
-    let deselected = display("deselected")?;
-    let errors = display("error")?;
-    collect_only_parts(
-        reporter.py(),
-        || reporter.getattr("_numcollected"),
-        deselected,
-        errors,
-    )
+    let deselected_display = reporter.getattr("_get_reports_to_display")?;
+    let deselected = deselected_display.call1(("deselected",))?.len()?;
+    let error_display = reporter.getattr("_get_reports_to_display")?;
+    let errors = error_display.call1(("error",))?.len()?;
+    let py = reporter.py();
+    if deselected == 0
+        && let Some(counts) = super::terminal::worker_footer_counts(index)?
+        && default_display_methods(reporter, &deselected_display, &error_display)?
+        && super::terminal::native_stats_owner(reporter)?.is_some_and(|owner| owner.is(index))
+        && super::terminal::session::is_active_reporter(reporter)?
+        && crate::hooks::native_caller::type_slot(reporter, pyo3::intern!(py, "_numcollected"))?
+            .is_none()
+        && let Ok(collected) = reporter
+            .getattr("_numcollected")?
+            .cast_into_exact::<PyInt>()
+        && collected.as_any().eq(0)?
+    {
+        // The replacement's final renderer can use worker totals without inventing
+        // deselected Items or overwriting controller stats.
+        return collect_only_parts(
+            py,
+            || Ok(counts.collected.into_pyobject(py)?.into_any()),
+            counts.deselected,
+            errors,
+        );
+    }
+    collect_only_parts(py, || reporter.getattr("_numcollected"), deselected, errors)
+}
+
+fn default_display_methods(
+    reporter: &Bound<'_, PyAny>,
+    deselected: &Bound<'_, PyAny>,
+    error: &Bound<'_, PyAny>,
+) -> PyResult<bool> {
+    let py = reporter.py();
+    let method_type = py.import("types")?.getattr("MethodType")?;
+    let default = py
+        .import("vfy.independent.terminal")?
+        .getattr("_DEFAULT_REPORTS_TO_DISPLAY")?;
+    for method in [deselected, error] {
+        if !method.get_type().is(&method_type)
+            || !method.getattr("__self__")?.is(reporter)
+            || !method.getattr("__func__")?.is(&default)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Format the stock collect-only line with either live or finalized counts.

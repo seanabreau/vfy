@@ -263,9 +263,44 @@ fn publish_worker_warnings(
     Ok(())
 }
 
-pub(in crate::independent) fn has_result(reporter: &Bound<'_, PyAny>) -> PyResult<bool> {
-    Ok(active_history(reporter)?
-        .is_some_and(|history| history.borrow().summary.is_publication_owner()))
+pub(in crate::independent) fn footer_state(
+    reporter: &Bound<'_, PyAny>,
+) -> PyResult<(bool, Option<crate::results::CollectOnlyCounts>)> {
+    let Some(history) = active_history(reporter)? else {
+        return Ok((false, None));
+    };
+    let history = history.borrow();
+    Ok(match &history.summary.binding {
+        Binding::Active {
+            result,
+            origin: SummaryOrigin::WorkerMerge { .. },
+        } => (true, result.borrow(reporter.py()).collect_only_counts),
+        Binding::Active { .. } => (true, None),
+        Binding::Unbound | Binding::Closed => (false, None),
+    })
+}
+
+pub(in crate::independent) fn write_footer(
+    reporter: &Bound<'_, PyAny>,
+    counts: Option<crate::results::CollectOnlyCounts>,
+) -> PyResult<()> {
+    if let Some(counts) = counts
+        && let Some(index) = super::native_stats_owner(reporter)?
+    {
+        let previous = index.borrow_mut().terminal.worker_footer.replace(counts);
+        let footer = reporter.call_method0("summary_stats");
+        index.borrow_mut().terminal.worker_footer = previous;
+        footer?;
+    } else {
+        reporter.call_method0("summary_stats")?;
+    }
+    Ok(())
+}
+
+pub(in crate::independent::reporting) fn is_active_reporter(
+    reporter: &Bound<'_, PyAny>,
+) -> PyResult<bool> {
+    Ok(active_history(reporter)?.is_some())
 }
 
 pub(in crate::independent) fn has_parallel_progress(reporter: &Bound<'_, PyAny>) -> PyResult<bool> {
@@ -493,7 +528,7 @@ pub(in crate::independent::reporting) fn summary_parts(
         .is_truthy()?
     {
         return match origin {
-            SummaryOrigin::Serial => terminal_stats::live_collect_only_parts(reporter),
+            SummaryOrigin::Serial => terminal_stats::live_collect_only_parts(reporter, None),
             SummaryOrigin::WorkerMerge { .. } => {
                 let (collected, deselected) = {
                     let result = result.borrow(py);

@@ -314,6 +314,83 @@ def pytest_sessionfinish(session):
         assert record["deselected_nodeids"] == ["test_case.py::test_other"]
 
 
+@pytest.mark.parametrize("edit", ["none", "bucket", "mapping", "reentrant"])
+def test_custom_worker_footer_uses_worker_counts_only_with_default_display(
+    tmp_path: Path, edit: str
+) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_case.py", "def test_keep_a(): pass\ndef test_keep_b(): pass\ndef test_other(): pass\n"
+    )
+    project.write(
+        "conftest.py",
+        """import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from _pytest.terminal import TerminalReporter
+
+
+class Replacement(TerminalReporter):
+    def summary_stats(self):
+        edit = os.environ['FOOTER_EDIT']
+        calls = []
+        if edit == 'bucket':
+            self._numcollected = 0
+            self.stats['deselected'] = []
+        elif edit == 'mapping':
+            self._numcollected = 0
+            self.stats = {}
+        elif edit == 'reentrant':
+            def display(key):
+                calls.append(key)
+                if key == 'error':
+                    self._numcollected = 7
+                    return []
+                return [SimpleNamespace(count_towards_summary=True)]
+            self._get_reports_to_display = display
+        parts, _ = self.build_summary_stats_line()
+        Path('footer.json').write_text(json.dumps([[text for text, _ in parts], calls]))
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_configure(config):
+    manager = config.pluginmanager
+    manager.unregister(manager.get_plugin('terminalreporter'))
+    manager.register(Replacement(config), 'terminalreporter')
+
+
+def pytest_terminal_summary(terminalreporter):
+    if 'PYTEST_XDIST_WORKER' not in os.environ:
+        parts, _ = terminalreporter.build_summary_stats_line()
+        Path('before-footer.json').write_text(json.dumps([text for text, _ in parts]))
+""",
+    )
+    arguments = ("--collect-only", "-q", "-k", "keep", "test_case.py")
+    env = {"FOOTER_EDIT": edit}
+    project.run_pytest(*arguments, env=env, load_xdist=False).expect(0)
+    footer = project.root / "footer.json"
+    before = project.root / "before-footer.json"
+    stock = json.loads(footer.read_text())
+    assert json.loads(before.read_text()) == ["2/3 tests collected (1 deselected)"]
+    project.run_vfy(
+        "test", "--engine=native", "--no-cov", "--workers=2", *arguments, env=env
+    ).expect(0)
+    assert json.loads(before.read_text()) == ["no tests collected"]
+    assert json.loads(footer.read_text()) == stock
+    assert (
+        stock
+        == {
+            "none": [["2/3 tests collected (1 deselected)"], []],
+            "bucket": [["no tests collected"], []],
+            "mapping": [["no tests collected"], []],
+            "reentrant": [["6/7 tests collected (1 deselected)"], ["deselected", "error"]],
+        }[edit]
+    )
+
+
 @pytest.mark.parametrize("workers", [1, 2])
 def test_reporter_collection_count_tracks_live_item_reports(tmp_path: Path, workers: int) -> None:
     project = VfyProject(tmp_path)

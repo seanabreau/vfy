@@ -509,3 +509,4 @@ class TerminalReporter:
 
 
 _DEFAULT_SUMMARY_BUILDER = TerminalReporter.build_summary_stats_line
+_DEFAULT_REPORTS_TO_DISPLAY = TerminalReporter._get_reports_to_display
