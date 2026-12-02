@@ -24,8 +24,8 @@
   ],
   "python": "3.13",
   "parallel_workers": 4,
-  "pytest_args": ["-p", "pytester", "--runpytest=subprocess", "-o", "addopts=--durations=10 -ra --showlocals --doctest-modules -p pytest_cov --cov --cov-config=.coveragerc.toml --no-cov-on-fail --strict-markers -m \"not dev_mode and not autobahn and not internal\" -p no:aiohttp", "--no-cov", "--numprocesses=4"],
-  "vfy_args": ["-p", "pytester", "--runpytest=subprocess", "-o", "addopts=--durations=10 -ra --showlocals --doctest-modules -p pytest_cov --cov --cov-config=.coveragerc.toml --no-cov-on-fail --strict-markers -m \"not dev_mode and not autobahn and not internal\" -p no:aiohttp", "--no-cov"],
+  "pytest_args": ["-p", "pytester", "--runpytest=subprocess", "-o", "addopts=--durations=10 -ra --showlocals --doctest-modules -p pytest_cov --cov --cov-config=.coveragerc.toml --no-cov-on-fail --strict-markers -m \"not dev_mode and not autobahn and not internal\" -p no:aiohttp", "--no-cov", "--basetemp=.pytest_cache", "--numprocesses=4"],
+  "vfy_args": ["-p", "pytester", "--runpytest=subprocess", "-o", "addopts=--durations=10 -ra --showlocals --doctest-modules -p pytest_cov --cov --cov-config=.coveragerc.toml --no-cov-on-fail --strict-markers -m \"not dev_mode and not autobahn and not internal\" -p no:aiohttp", "--no-cov", "--basetemp=.pytest_cache"],
   "run_env": {
    "HTTP_PROXY": "",
    "HTTPS_PROXY": "",
@@ -34,7 +34,7 @@
    "https_proxy": "",
    "all_proxy": ""
   },
-  "notes": "Initializes the llhttp submodule and uses the upstream Makefile to generate llhttp and Cython sources required by the accelerated build. Uses upstream test.in rather than its compiled lock, whose pytest 9.2 pin conflicts with the corpus pytest 9.1.1. Clear inherited proxies during execution, matching the upstream test environment. Run the upstream test scope with four workers and no coverage. The suite loads its own pytest-aiohttp provider, so disable the duplicate entry point on both routes.",
+  "notes": "Initializes the llhttp submodule and uses the upstream Makefile to generate llhttp and Cython sources required by the accelerated build. Uses upstream test.in rather than its compiled lock, whose pytest 9.2 pin conflicts with the corpus pytest 9.1.1. Clear inherited proxies during execution, matching the upstream test environment. Run the upstream test scope with four workers and no coverage. The suite loads its own pytest-aiohttp provider, so disable the duplicate entry point on both routes. Set an explicit temporary base under the corpus-cleared cache so stock pytest skips numbered temporary-directory shutdown cleanup.",
   "pre": [
    "git submodule update --init",
    "make generate-llhttp",
