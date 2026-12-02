@@ -712,3 +712,27 @@ def test_checkout_symlink_cannot_escape_managed_sources(
     with pytest.raises(ValueError, match="checkout resolves outside"):
         corpus._execute({"name": "example"}, "pytest", tmp_path, bare=False, vfy_source=None)
     assert marker.read_text() == "keep"
+
+
+def test_both_execution_routes_disable_the_same_plugins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, corpus: ModuleType
+) -> None:
+    project = tmp_path / "example"
+    project.mkdir()
+    (project / ".venv").symlink_to(sys.prefix, target_is_directory=True)
+    (project / "test_plugins.py").write_text(
+        """def test_disabled(pytestconfig):
+    assert pytestconfig.pluginmanager.is_blocked("randomly")
+    assert pytestconfig.pluginmanager.is_blocked("cacheprovider")
+"""
+    )
+    output = tmp_path / "out"
+    output.mkdir()
+    monkeypatch.setattr(corpus, "SOURCES", tmp_path)
+    monkeypatch.setattr(corpus, "_checkout", lambda _entry: project)
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    monkeypatch.delenv("CORPUS_VFY_ARGS", raising=False)
+    for route in ("pytest", "vfy"):
+        result = corpus._execute({"name": "example"}, route, output, bare=False, vfy_source=None)
+        assert result["exit"] == 0, (output / f"example.{route}.log").read_text()
+        assert result["counts"] == {"passed": 1}
