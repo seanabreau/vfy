@@ -31,11 +31,10 @@ if TYPE_CHECKING:
 # AST identifiers cannot collide with identifiers accepted by Python's parser.
 _ADAPTER = "@vfy_assertion_adapter"
 _BUILTINS = "@vfy_assertion_builtins"
-# Execution temporaries are numbered as pytest numbers `@py_assert<N>`, so a
-# failed assertion leaves the same values alive until a later assertion
-# overwrites the same slot. Diagnostic temporaries have their own namespace and
-# are always released.
-_TEMPORARY = "@vfy_assertion_"
+# Pytest's numbered execution names let bytecode consumers detect rewritten
+# assertions. Reusing a slot also preserves the lifetime of its previous value.
+# Diagnostic temporaries have their own namespace and are always released.
+_TEMPORARY = "@py_assert"
 _EXPLANATION = "@vfy_explain_"
 
 # Cached rewritten code depends on the source bytes, the assert mode, and this
