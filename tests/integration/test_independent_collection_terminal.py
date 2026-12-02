@@ -40,6 +40,118 @@ def _collect(
 
 
 @pytest.mark.parametrize("workers", [1, 2])
+def test_collect_only_summary_uses_live_reporter_state(tmp_path: Path, workers: int) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_case.py",
+        "def test_keep_one(): pass\ndef test_keep_two(): pass\ndef test_omit(): pass\n",
+    )
+    project.write(
+        "conftest.py",
+        """import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+def snapshot(reporter):
+    build = getattr(reporter, '_build_collect_only_summary_stats_line', None)
+    return None if build is None else build()
+
+def pytest_sessionstart(session):
+    global reporter
+    reporter = session.config.pluginmanager.getplugin('terminalreporter')
+
+@pytest.hookimpl(wrapper=True)
+def pytest_collectreport(report):
+    global early
+    result = yield
+    if report.nodeid == 'test_case.py':
+        early = snapshot(reporter)
+    return result
+
+def pytest_collection_finish(session):
+    initial = snapshot(reporter)
+    Path(f'live-collection-{os.getpid()}.json').write_text(json.dumps([early, initial]))
+
+def pytest_terminal_summary(terminalreporter):
+    if 'VFY_NATIVE_PARALLEL_INDEX' in os.environ:
+        return
+    reporter = terminalreporter
+    reporter._numcollected = 3
+    calls = []
+    display = reporter._get_reports_to_display
+    old_deselected = reporter.stats.get('deselected')
+    reporter.stats['deselected'] = [SimpleNamespace(count_towards_summary=True)]
+
+    def get_reports(key):
+        calls.append(key)
+        if key == 'error':
+            reporter._numcollected = 7
+        return display(key)
+
+    reporter.stats['error'] = [SimpleNamespace(count_towards_summary=False),
+                               SimpleNamespace(count_towards_summary=True)]
+    reporter._get_reports_to_display = get_reports
+    try:
+        first = snapshot(reporter)
+        if first is not None:
+            first[0][0][1].clear()
+        second = snapshot(reporter)
+    finally:
+        del reporter.stats['error']
+        del reporter._get_reports_to_display
+    class Count(int):
+        def __ne__(self, other):
+            return True
+
+    del reporter.stats['deselected']
+    reporter._numcollected = Count(1)
+    try:
+        plural = snapshot(reporter)
+    finally:
+        if old_deselected is not None:
+            reporter.stats['deselected'] = old_deselected
+    reporter._numcollected = 3
+    Path('live-summary.json').write_text(json.dumps([first, second, calls, plural]))
+""",
+    )
+    arguments = ("--collect-only", "-q", "-rN", "-k", "keep")
+    footer = "2/3 tests collected (1 deselected) in <duration>"
+    stock = project.run_pytest(*arguments, load_xdist=False).expect(0)
+    assert footer in _without_duration(stock.stdout)
+    receipt = project.root / "live-summary.json"
+    collection = [
+        [[["3 tests collected", {"green": True}]], "green"],
+        [[["2/3 tests collected (1 deselected)", {"green": True}]], "green"],
+    ]
+    expected = [
+        [[["6/7 tests collected (1 deselected)", {}], ["1 error", {"red": True}]], "red"],
+        [
+            [["6/7 tests collected (1 deselected)", {"green": True}], ["1 error", {"red": True}]],
+            "red",
+        ],
+        ["deselected", "error", "deselected", "error"],
+        [[["1 tests collected", {"green": True}]], "green"],
+    ]
+    assert json.loads(receipt.read_text()) == expected
+    stock_collections = list(project.root.glob("live-collection-*.json"))
+    assert len(stock_collections) == 1
+    assert json.loads(stock_collections[0].read_text()) == collection
+    stock_collections[0].unlink()
+    receipt.unlink()
+    native = project.run_vfy(
+        "test", "--engine=native", "--no-cov", f"--workers={workers}", *arguments
+    ).expect(0)
+    assert json.loads(receipt.read_text()) == expected
+    native_collections = list(project.root.glob("live-collection-*.json"))
+    assert native_collections
+    assert all(json.loads(path.read_text()) == collection for path in native_collections)
+    assert footer in _without_duration(native.stdout)
+
+
+@pytest.mark.parametrize("workers", [1, 2])
 def test_reporter_collection_count_tracks_live_item_reports(tmp_path: Path, workers: int) -> None:
     project = VfyProject(tmp_path)
     project.write(
