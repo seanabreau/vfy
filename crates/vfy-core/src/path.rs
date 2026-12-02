@@ -57,10 +57,9 @@ pub fn glob_path(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-fn lexical_components(path: &Path) -> Vec<Component<'_>> {
+fn lexical_components(path: &Path) -> impl Iterator<Item = Component<'_>> {
     path.components()
         .filter(|part| !matches!(part, Component::CurDir))
-        .collect()
 }
 
 /// Compute a relative path from the operands' lexical components.
@@ -69,26 +68,30 @@ pub fn relative_path(root: &Path, source: &Path) -> PathBuf {
     if root.is_absolute() != source.is_absolute() {
         return source.to_path_buf();
     }
-    let root_parts = lexical_components(root);
-    let source_parts = lexical_components(source);
-    let common = root_parts
-        .iter()
-        .zip(&source_parts)
-        .take_while(|(left, right)| left == right)
-        .count();
-    let rooted = |parts: &[Component<'_>]| {
-        parts
-            .first()
-            .is_some_and(|part| matches!(part, Component::Prefix(_) | Component::RootDir))
+    let mut root_parts = lexical_components(root).peekable();
+    let mut source_parts = lexical_components(source).peekable();
+    let rooted = |part: Option<&Component<'_>>| {
+        matches!(part, Some(Component::Prefix(_) | Component::RootDir))
     };
-    if common == 0 && (rooted(&root_parts) || rooted(&source_parts)) {
+    let has_anchor = rooted(root_parts.peek()) || rooted(source_parts.peek());
+    let mut common = false;
+    while root_parts
+        .peek()
+        .zip(source_parts.peek())
+        .is_some_and(|(left, right)| left == right)
+    {
+        root_parts.next();
+        source_parts.next();
+        common = true;
+    }
+    if !common && has_anchor {
         return source.to_path_buf();
     }
     let mut relative = PathBuf::new();
-    for _ in common..root_parts.len() {
+    for _ in root_parts {
         relative.push("..");
     }
-    for part in &source_parts[common..] {
+    for part in source_parts {
         relative.push(part.as_os_str());
     }
     relative
