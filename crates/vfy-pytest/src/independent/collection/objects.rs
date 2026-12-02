@@ -1,6 +1,6 @@
 //! Bind builtin collectors to the plan and fixture runtime.
 
-use super::arena;
+use super::{arena, makeitem::FunctionCandidate};
 use crate::hooks::NativeHookRegistry;
 use crate::independent::plugin_fixtures::{ConftestDirectory, FixtureOrigin};
 use crate::independent::{
@@ -319,44 +319,6 @@ impl<'py> Collector<'py> {
         Ok(())
     }
 
-    /// Let plug-ins such as anyio mark a test candidate through
-    /// `pytest_pycollect_makeitem` before the native collector builds its items.
-    fn pycollect_makeitem(
-        &self,
-        collector: &Bound<'py, PyAny>,
-        path: &Path,
-        name: &str,
-        object: &Bound<'py, PyAny>,
-    ) -> PyResult<()> {
-        let context = self
-            .context
-            .as_ref()
-            .ok_or_else(|| PyRuntimeError::new_err("collection requires a live session"))?;
-        let registry = context.registry.bind(self.py);
-        if registry
-            .call_method1("get_hookimpls", ("pytest_pycollect_makeitem",))?
-            .is_empty()?
-        {
-            return Ok(());
-        }
-        let kwargs = PyDict::new(self.py);
-        kwargs.set_item("collector", collector)?;
-        kwargs.set_item("name", name)?;
-        kwargs.set_item("obj", object)?;
-        let removed = context.removed_plugins(self.py, path.parent().unwrap_or(path))?;
-        let result = registry.call_method1(
-            "call_subset",
-            ("pytest_pycollect_makeitem", kwargs, removed, true),
-        )?;
-        if result.is_none() {
-            return Ok(());
-        }
-        Err(crate::UnsupportedFeatureError::new_err(format!(
-            "pytest_pycollect_makeitem returned a collection result for {name:?}; \
-             the independent engine collects Python functions natively"
-        )))
-    }
-
     pub(in crate::independent) fn collect_file_hooked(&self) -> PyResult<bool> {
         let context = self
             .context
@@ -470,8 +432,15 @@ impl<'py> Collector<'py> {
                 && !fixtures::is_declaration(callable)?
             {
                 let module_node = arena.borrow().object(self.py, owner)?;
-                self.pycollect_makeitem(module_node.bind(self.py), &file.path, &name, callable)?;
-                children.extend(self.add_test(file, &name, callable, None, chains)?);
+                children.extend(self.collect_function(FunctionCandidate {
+                    file,
+                    collector: module_node.bind(self.py),
+                    name: &name,
+                    qualified_name: &name,
+                    callable,
+                    class_method: false,
+                    chains,
+                })?);
             } else if self
                 .inspect
                 .call_method1("isclass", (callable,))?
@@ -712,15 +681,15 @@ impl<'py> Collector<'py> {
                     }
                     continue;
                 }
-                self.pycollect_makeitem(class_node, &file.path, &method, function.bind(self.py))?;
-                let class = class_node.getattr("obj")?;
-                functions.extend(self.add_test(
+                functions.extend(self.collect_function(FunctionCandidate {
                     file,
-                    &format!("{name}::{method}"),
-                    function.bind(self.py),
-                    Some(&class),
-                    &chains,
-                )?);
+                    collector: class_node,
+                    name: &method,
+                    qualified_name: &format!("{name}::{method}"),
+                    callable: function.bind(self.py),
+                    class_method: true,
+                    chains: &chains,
+                })?);
             }
         }
         Ok(functions)

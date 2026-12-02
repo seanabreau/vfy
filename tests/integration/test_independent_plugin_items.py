@@ -204,6 +204,93 @@ def pytest_pycollect_makeitem(collector, name, obj):
     assert result.returncode == 0
 
 
+def test_pycollect_makeitem_wraps_and_replaces_the_live_default(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "conftest.py",
+        r"""from pathlib import Path
+import pytest
+
+
+class Replacement(pytest.Collector):
+    def collect(self):
+        return [Probe.from_parent(self, name="replacement")]
+
+
+class Probe(pytest.Item):
+    def runtest(self):
+        assert self.name in {"replacement", "plugin_override"}
+
+
+@pytest.hookimpl(specname="pytest_pycollect_makeitem")
+def pytest_override_candidate(collector, name, obj):
+    if name == "test_plugin_first":
+        return Probe.from_parent(collector, name="plugin_override")
+
+
+@pytest.hookimpl(trylast=True, specname="pytest_pycollect_makeitem")
+def pytest_last_candidate(collector, name, obj):
+    if name == "test_kept":
+        raise AssertionError("the earlier default should handle this function")
+
+
+@pytest.hookimpl(hookwrapper=True, trylast=True)
+def pytest_pycollect_makeitem(collector, name, obj):
+    outcome = yield
+    result = outcome.get_result()
+    if name in {"test_original", "test_ignored"}:
+        assert isinstance(result[0], pytest.Function)
+        if name == "test_ignored":
+            outcome.force_result(None)
+        else:
+            outcome.force_result(Replacement.from_parent(collector, name=name))
+
+
+def pytest_configure(config):
+    def before(hook, implementations, kwargs):
+        if hook == "pytest_pycollect_makeitem" and kwargs["name"] == "test_kept":
+            priorities = [impl.trylast for impl in implementations if impl.plugin_name == "python"]
+            assert priorities == [True]
+
+    config.add_cleanup(config.pluginmanager.add_hookcall_monitoring(before, lambda *args: None))
+
+
+def pytest_collection_finish(session):
+    Path("nodeids.txt").write_text("\n".join(item.nodeid for item in session.items))
+""",
+    )
+    project.write(
+        "test_items.py",
+        """def test_original():
+    raise AssertionError("replaced")
+
+
+def test_ignored():
+    raise AssertionError("ignored")
+
+
+def test_kept():
+    pass
+
+
+def test_plugin_first():
+    raise AssertionError("plugin override was bypassed")
+""",
+    )
+    expected = [
+        "test_items.py::test_original::replacement",
+        "test_items.py::test_kept",
+        "test_items.py::plugin_override",
+    ]
+    for engine in ENGINE_NAMES:
+        result = _run(project, engine)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "3 passed" in result.stdout
+        inventory = project.root / "nodeids.txt"
+        assert inventory.read_text().splitlines() == expected
+        inventory.unlink()
+
+
 def test_conftest_import_error_is_reported_like_pytest(tmp_path: Path) -> None:
     project = VfyProject(tmp_path)
     project.write("tests/conftest.py", "import helper_that_does_not_exist\n")
