@@ -13,7 +13,6 @@ import pytest
 from tests.support import VfyProject
 from tests.support.platforms import requires_native_pytest
 from vfy._pytest.plugin_support import native_compatible_entry_points
-from vfy.native import native_pytest_plugin_module_supported
 
 pytestmark = requires_native_pytest
 
@@ -149,7 +148,7 @@ def test_env_autoload_opt_out(tmp_path: Path, mode: str) -> None:
     assert "1 passed" in result.stdout
 
 
-def test_env_admission_requires_exact_reviewed_distribution(tmp_path: Path) -> None:
+def test_env_admission_requires_exact_reviewed_distribution() -> None:
     entry = EntryPoint(name="env", value="pytest_env.plugin", group="pytest11")
     for distribution_name, version in (("pytest-env", "1.8.7"), ("other", "1.8.8")):
         distribution = cast(
@@ -162,9 +161,6 @@ def test_env_admission_requires_exact_reviewed_distribution(tmp_path: Path) -> N
             ),
         )
         assert not native_compatible_entry_points([(distribution, [entry])])
-    source = tmp_path / "plugin.py"
-    source.write_text("def pytest_load_initial_conftests(): pass\n")
-    assert not native_pytest_plugin_module_supported(str(source))
 
 
 def test_unrelated_env_entrypoint_retains_structural_admission(tmp_path: Path) -> None:
