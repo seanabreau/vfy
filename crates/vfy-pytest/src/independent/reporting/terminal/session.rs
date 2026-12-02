@@ -109,12 +109,9 @@ impl SummarySession {
         Ok(())
     }
 
-    pub(in crate::independent::reporting) fn result(
-        &self,
-        py: Python<'_>,
-    ) -> Option<Py<NativeRunResult>> {
+    fn active_result(&self, py: Python<'_>) -> Option<(Py<NativeRunResult>, SummaryOrigin)> {
         match &self.binding {
-            Binding::Active { result, .. } => Some(result.clone_ref(py)),
+            Binding::Active { result, origin } => Some((result.clone_ref(py), *origin)),
             Binding::Unbound | Binding::Closed => None,
         }
     }
@@ -162,7 +159,11 @@ fn history<'py>(reporter: &Bound<'py, PyAny>) -> PyResult<Bound<'py, NativeSessi
 }
 
 fn result(reporter: &Bound<'_, PyAny>) -> PyResult<Option<Py<NativeRunResult>>> {
-    Ok(history(reporter)?.borrow().summary.result(reporter.py()))
+    Ok(history(reporter)?
+        .borrow()
+        .summary
+        .active_result(reporter.py())
+        .map(|(result, _)| result))
 }
 
 pub(in crate::independent) fn begin_summary(reporter: &Bound<'_, PyAny>) -> PyResult<()> {
@@ -404,7 +405,11 @@ fn warning_locations(reporter: &Bound<'_, PyAny>, records: &[&WarningRecord]) ->
 }
 
 pub(in crate::independent) fn totals(reporter: &Bound<'_, PyAny>) -> PyResult<()> {
-    let Some(result) = result(reporter)? else {
+    let active = history(reporter)?
+        .borrow()
+        .summary
+        .active_result(reporter.py());
+    let Some((result, origin)) = active else {
         return Ok(());
     };
     if reporter
@@ -412,12 +417,19 @@ pub(in crate::independent) fn totals(reporter: &Bound<'_, PyAny>) -> PyResult<()
         .call_method1("getoption", ("collect_only", false))?
         .is_truthy()?
     {
-        let record = result.borrow(reporter.py());
-        let record = record.record();
-        reporter.call_method1(
-            "collect_only_summary",
-            (record.collected, record.deselected_nodeids.len()),
-        )?;
+        match origin {
+            SummaryOrigin::Serial => {
+                reporter.call_method0("collect_only_summary")?;
+            }
+            SummaryOrigin::WorkerMerge { .. } => {
+                let (selected, deselected) = {
+                    let result = result.borrow(reporter.py());
+                    let record = result.record();
+                    (record.collected, record.deselected_nodeids.len())
+                };
+                reporter.call_method1("collect_only_summary", (selected, deselected))?;
+            }
+        }
         return Ok(());
     }
     let warning_count = warnings(reporter)?.len();

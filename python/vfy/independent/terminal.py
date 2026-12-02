@@ -288,12 +288,17 @@ class TerminalReporter:
         else:
             self.write_line(line)
 
-    def collect_only_summary(self, selected: int, deselected: int) -> None:
+    def collect_only_summary(self, selected: int | None = None, deselected: int = 0) -> None:
         """Write pytest's ``--collect-only`` counts through ``summary_stats``."""
-        errors = self._status_index.terminal_bucket_count(self, "error")
-        parts, color = self._status_index.terminal_collect_only_parts(
-            selected + deselected, deselected, errors
-        )
+        if selected is None:
+            if self.verbosity < -1:
+                return
+            parts, color = self._status_index.terminal_live_collect_only_parts(self)
+        else:
+            errors = self._status_index.terminal_bucket_count(self, "error")
+            parts, color = self._status_index.terminal_collect_only_parts(
+                selected + deselected, deselected, errors
+            )
         self.summary_stats(parts, color)
 
     def _build_collect_only_summary_stats_line(

@@ -151,6 +151,79 @@ def pytest_terminal_summary(terminalreporter):
     assert footer in _without_duration(native.stdout)
 
 
+def test_serial_collect_only_footer_counts_reported_deselection(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write("test_case.py", "def test_keep(): pass\ndef test_removed(): pass\n")
+    project.write(
+        "conftest.py",
+        """def pytest_collection_modifyitems(items):
+    items.pop()
+""",
+    )
+    arguments = ("--collect-only", "-q")
+    stock = project.run_pytest(*arguments, load_xdist=False).expect(0)
+    native = project.run_vfy(
+        "test",
+        "--engine=native",
+        "--no-cov",
+        "--workers=1",
+        "--native-result-json=result.json",
+        *arguments,
+    ).expect(0)
+
+    footer = "2 tests collected in <duration>"
+    assert _without_duration(stock.stdout).splitlines()[-1] == footer
+    assert _without_duration(native.stdout).splitlines()[-1] == footer
+    record = json.loads((project.root / "result.json").read_text())
+    assert record["deselected_nodeids"] == ["test_case.py::test_removed"]
+
+
+@pytest.mark.parametrize("verbosity", ["-q", "-qq"])
+def test_serial_collect_only_footer_reads_summary_hook_changes(
+    tmp_path: Path, verbosity: str
+) -> None:
+    project = VfyProject(tmp_path)
+    project.write("test_case.py", "def test_value(): pass\n")
+    project.write(
+        "conftest.py",
+        """from pathlib import Path
+from types import SimpleNamespace
+
+def pytest_terminal_summary(terminalreporter):
+    reporter = terminalreporter
+    original = reporter._get_reports_to_display
+
+    def display(category):
+        if category == 'error':
+            reporter._numcollected = 4
+            Path('formatted').touch()
+        return original(category)
+
+    reporter.stats['deselected'] = [SimpleNamespace(count_towards_summary=True)]
+    reporter._get_reports_to_display = display
+""",
+    )
+    arguments = ("--collect-only", verbosity)
+    receipt = project.root / "formatted"
+    for engine in ("stock", "native"):
+        if engine == "stock":
+            outcome = project.run_pytest(*arguments, load_xdist=False)
+        else:
+            outcome = project.run_vfy(
+                "test", "--engine=native", "--no-cov", "--workers=1", *arguments
+            )
+        outcome.expect(0)
+        if verbosity == "-q":
+            assert receipt.is_file()
+            receipt.unlink()
+            assert _without_duration(outcome.stdout).splitlines()[-1] == (
+                "3/4 tests collected (1 deselected) in <duration>"
+            )
+        else:
+            assert not receipt.exists()
+            assert "tests collected" not in outcome.stdout
+
+
 @pytest.mark.parametrize("workers", [1, 2])
 def test_reporter_collection_count_tracks_live_item_reports(tmp_path: Path, workers: int) -> None:
     project = VfyProject(tmp_path)
