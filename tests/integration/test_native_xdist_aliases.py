@@ -86,6 +86,7 @@ def test_native_xdist_accepts_entrypoint_alias_and_root_module_declaration(
 def test_stock_route_honors_explicit_xdist_load_with_warnings_as_errors(
     tmp_path: Path, source: str, alias: str
 ) -> None:
+    stock_exit: int | None = None
     for route in ("upstream", "vfy"):
         project = VfyProject(tmp_path / route)
         project.write("pytest.ini", "[pytest]\nfilterwarnings = error\n")
@@ -102,12 +103,15 @@ def test_stock_route_honors_explicit_xdist_load_with_warnings_as_errors(
             environment["PYTEST_PLUGINS"] = alias
         if route == "upstream":
             result = project.run_pytest(*arguments, env=environment, load_xdist=False)
+            stock_exit = result.returncode
         else:
             result = project.run_vfy(
                 "test", "--engine=pytest", "--no-replay", "--no-cov", *arguments, env=environment
             )
-        if source == "plugins" and alias == "xdist":
-            assert result.returncode == pytest.ExitCode.USAGE_ERROR, result.stdout + result.stderr
+        assert result.returncode == stock_exit, result.stdout + result.stderr
+        if stock_exit == pytest.ExitCode.USAGE_ERROR:
+            assert source == "plugins"
+            assert alias == "xdist"
             assert "unrecognized arguments: --numprocesses=2" in result.stdout + result.stderr
             continue
         result.expect(0)
