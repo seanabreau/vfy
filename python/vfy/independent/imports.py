@@ -729,6 +729,32 @@ def _read_cached_code(cache: Path, key: tuple[bytes, str, int, int]) -> CodeType
     return None
 
 
+def _read_pyc(
+    source: Path, pyc: Path, trace: Callable[[str], None] | None = None
+) -> CodeType | None:
+    """Read independent assertion bytecode through pytest's cache reader interface."""
+    try:
+        stat = source.stat()
+    except OSError as error:
+        if trace is not None:
+            trace(f"_read_pyc({source}): OSError {error}")
+        return None
+    key = (importlib.util.MAGIC_NUMBER, str(source), stat.st_mtime_ns, stat.st_size)
+    return _read_cached_code(pyc, key)
+
+
+def _read_configured_cache(cache: Path, key: tuple[bytes, str, int, int]) -> CodeType | None:
+    rewrite = sys.modules.get("_pytest.assertion.rewrite")
+    if (
+        rewrite is not None
+        and getattr(rewrite, "AssertionRewritingHook", None) is AssertionRewritingHook
+    ):
+        reader = getattr(rewrite, "_read_pyc", _read_pyc)
+        if reader is not _read_pyc:
+            return reader(Path(key[1]), cache)
+    return _read_cached_code(cache, key)
+
+
 def _assertion_code(source: str) -> CodeType:
     """Return rewritten code, reusing the cached entry while the source stat matches."""
     if (mutated := read_mutation_source(source)) is not None:
@@ -739,7 +765,7 @@ def _assertion_code(source: str) -> CodeType:
     stat = os.stat(source)
     cache = _cache_path(source)
     key = (importlib.util.MAGIC_NUMBER, source, stat.st_mtime_ns, stat.st_size)
-    if (code := _read_cached_code(cache, key)) is not None:
+    if (code := _read_configured_cache(cache, key)) is not None:
         return code
     from vfy import native  # noqa: PLC0415 - only a cache miss acquires population ownership
 
@@ -749,7 +775,7 @@ def _assertion_code(source: str) -> CodeType:
         else native._pytest.NativeAssertionCacheLease(source)
     )
     with lease:
-        if (code := _read_cached_code(cache, key)) is not None:
+        if (code := _read_configured_cache(cache, key)) is not None:
             return code
         code = compile_assertions(Path(source).read_bytes(), source)
         if not sys.dont_write_bytecode:
