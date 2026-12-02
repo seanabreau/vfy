@@ -939,7 +939,10 @@
    ".[tests]"
   ],
   "python": "3.13",
-  "notes": "tests extra from pyproject (tox [testenv] extras = tests)."
+  "run_env": {
+   "REQUESTS_CA_BUNDLE": ""
+  },
+  "notes": "Uses the upstream tests extra. Clears the inherited CA bundle override so requests retains its default verify=True in matcher tests."
  },
  {
   "name": "Rich",
@@ -1102,8 +1105,12 @@
    "-e",
    ".[tests]"
   ],
-  "notes": "Test extra from pyproject (pytest>=9, pytest-codspeed, pytest-cov). [tool.pytest] sets minversion 9.0 and testpaths=tests.",
-  "python": "3.13"
+  "notes": "Uses the upstream tests extra. Sets a color-capable terminal and clears inherited NO_COLOR for tests that emulate a TTY.",
+  "python": "3.13",
+  "run_env": {
+   "TERM": "xterm",
+   "NO_COLOR": ""
+  }
  },
  {
   "name": "tomli",
