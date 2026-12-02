@@ -93,6 +93,7 @@ from .run_retention import (
 )
 from .terminal_capture import (
     _capture_summary_chars,
+    _install_native_summary_stats,
     _native_subtest_summary,
     _publish_terminal_capture_reports,
     _render_native_terminal_summary,
@@ -361,6 +362,18 @@ def pytest_sessionfinish_cleanup(session: Session) -> None:
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_sessionfinish(session: Session) -> Generator[None, None, None]:
+    config = session.config
+    if (
+        getattr(config.option, "no_summary", False)
+        and not parallel.is_worker()
+        and not is_native_xdist(config)
+    ):
+        result = config.stash.get(_result_key, None)
+        if result is None:
+            result = config.stash.get(_interrupted_result_key, None)
+        terminal = config.pluginmanager.get_plugin("terminalreporter")
+        if result is not None and isinstance(terminal, TerminalReporter):
+            _install_native_summary_stats(terminal, config, result)
     if parallel.is_worker() and parallel.worker_collection_enabled(session.config):
         _publish_worker_collection(session)
     if (
@@ -785,13 +798,10 @@ def pytest_terminal_summary(
     terminalreporter: TerminalReporter, config: Config
 ) -> Generator[None, None, None]:
     """Render the native summary while keeping pytest's transient report stats compatible."""
-    if is_native_xdist(config):
-        yield
-        return
     result = config.stash.get(_result_key, None)
     if result is None:
         result = config.stash.get(_interrupted_result_key, None)
-    if result is None:
+    if result is None or is_native_xdist(config):
         yield
         return
     if parallel.is_parallel() and not parallel.is_worker():

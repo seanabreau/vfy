@@ -3,7 +3,7 @@
 use crate::runner::compile::case_item;
 use crate::runner::fixture_lookup::fixture_lookup_error;
 use crate::runner::model::{
-    CompiledFixtureDefinition, FixtureStack, asyncio_mode, optional_mapping_item,
+    CompiledFixtureDefinition, FixtureParameter, FixtureStack, asyncio_mode, optional_mapping_item,
     parse_fixture_scope,
 };
 use crate::runner::runtime::SharedRuntime;
@@ -11,8 +11,8 @@ use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::{Bound, PyAnyMethods, PyResult, Python};
 use pyo3::types::PyAny;
 use std::collections::HashMap;
-use vfy_core::FixtureId;
 use vfy_core::test_plan::{DynamicFixturePlanEntry, TestId};
+use vfy_core::{FixtureId, FixtureScope};
 
 fn prepare_dynamic_fixture_definitions(
     py: Python<'_>,
@@ -35,6 +35,33 @@ fn prepare_dynamic_fixture_definitions(
         )?);
     }
     Ok(prepared)
+}
+
+fn dynamic_callspec_fields(
+    callspec: Option<&Bound<'_, PyAny>>,
+    name: &str,
+    compact: bool,
+) -> PyResult<(Option<FixtureParameter>, Option<FixtureScope>)> {
+    let Some(callspec) = callspec else {
+        return Ok((None, None));
+    };
+    let params = callspec.getattr("params")?;
+    let scopes = callspec.getattr("_arg2scope")?;
+    let param = optional_mapping_item(&params, name)?;
+    let scope = optional_mapping_item(&scopes, name)?
+        .map(|scope| scope.getattr("value")?.extract::<String>())
+        .transpose()?
+        .map(|scope| parse_fixture_scope(&scope))
+        .transpose()?;
+    let parameter = if let (true, Some(value)) = (compact, param) {
+        Some(FixtureParameter {
+            value: value.unbind(),
+            index: callspec.getattr("indices")?.get_item(name)?.unbind(),
+        })
+    } else {
+        None
+    };
+    Ok((parameter, scope))
 }
 
 pub(super) fn compile_dynamic_fixture(
@@ -76,29 +103,10 @@ pub(super) fn compile_dynamic_fixture(
     }
 
     let callspec = item.getattr("callspec").ok();
-    let params = callspec
-        .as_ref()
-        .map(|value| value.getattr("params"))
-        .transpose()?;
-    let scopes = callspec
-        .as_ref()
-        .map(|value| value.getattr("_arg2scope"))
-        .transpose()?;
-    let param = params
-        .as_ref()
-        .map(|params| optional_mapping_item(params, name))
-        .transpose()?
-        .flatten()
-        .map(Bound::unbind);
-    let dynamic_scope = scopes
-        .as_ref()
-        .map(|scopes| optional_mapping_item(scopes, name))
-        .transpose()?
-        .flatten()
-        .map(|scope| scope.getattr("value")?.extract::<String>())
-        .transpose()?
-        .map(|scope| parse_fixture_scope(&scope))
-        .transpose()?;
+    let compact = runtime.lock().suite.test_bindings[test_index]
+        .compact
+        .is_some();
+    let (captured, dynamic_scope) = dynamic_callspec_fields(callspec.as_ref(), name, compact)?;
 
     let mut state = runtime.lock();
     let mut entries = Vec::with_capacity(prepared.len());
@@ -130,10 +138,7 @@ pub(super) fn compile_dynamic_fixture(
             });
             new_bindings.push(binding);
         }
-        let captured = param
-            .as_ref()
-            .filter(|_| state.suite.test_bindings[test_index].compact.is_some());
-        dynamic_params.push(captured.map(|value| value.clone_ref(py)));
+        dynamic_params.push(captured.as_ref().map(|parameter| parameter.clone_ref(py)));
     }
     let fixture_ids = state
         .suite
