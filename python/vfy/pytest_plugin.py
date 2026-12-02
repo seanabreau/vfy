@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from ._pytest.xdist_support import is_native_xdist, is_xdist_controller
+from ._pytest.xdist_support import is_native_xdist, is_xdist_controller, is_xdist_worker
 from .errors import VfyError
 from .native import (
     TestReportAccumulator,
@@ -624,6 +624,11 @@ class VfyCovPlugin:
             or (self._is_distributed and not is_native_xdist(self.config)),
             config_file=self._config_file,
         )
+        # pytest-cov silences these warnings where the measured modules are expected
+        # to be absent: a worker sees part of the suite and the controller runs none.
+        controller = is_xdist_controller(self.config)
+        self.coverage._warn_unimported_source = not (controller or is_xdist_worker(self.config))
+        self.coverage._warn_no_data = not controller
         if self._native_bridge:
             data_path = Path(self.coverage.get_data().data_filename())
             if not data_path.parent.is_dir():
