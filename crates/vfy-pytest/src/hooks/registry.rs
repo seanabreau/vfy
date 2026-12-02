@@ -2,8 +2,8 @@
 
 use super::monitoring::{Monitor, NativeHookUndo, NativeTagTracerSub};
 use super::multicall::{
-    CallbackSignature, Extension, Multicall, NativeHookDefault, insert_default, multicall,
-    prepare_call, subset,
+    CallbackSignature, DefaultCallback, DefaultPlacement, Extension, Multicall, NativeHookDefault,
+    insert_default, multicall, prepare_call, subset,
 };
 use super::plugins::PluginStore;
 use super::record::Implementation;
@@ -158,6 +158,27 @@ impl NativeHookRegistry {
         admission::install(registry, namespace, supported)
     }
 
+    pub(crate) fn call_first_result_with_trylast_default(
+        slf: &Bound<'_, Self>,
+        name: &str,
+        kwargs: &Bound<'_, PyDict>,
+        remove_plugins: &Bound<'_, PyAny>,
+        callback: Py<PyAny>,
+        plugin_name: &str,
+    ) -> PyResult<Py<PyAny>> {
+        let call = Multicall {
+            remove_plugins: Some(remove_plugins),
+            extension: Extension::Default(DefaultCallback {
+                callback,
+                plugin_name,
+                signature: CallbackSignature::NoParameters,
+                placement: DefaultPlacement::TryLast,
+            }),
+            ..Multicall::new(name, kwargs, true)
+        };
+        multicall(slf, slf.py(), call)
+    }
+
     /// Dispatch an internal parameterless default directly when no Python
     /// observer or hookspec warning can see its temporary `HookImpl`.
     pub(crate) fn call_subset_with_lazy_default<'py, F, G>(
@@ -260,9 +281,12 @@ impl NativeHookRegistry {
             py,
             name,
             &mut implementations,
-            callback()?,
-            plugin_name,
-            CallbackSignature::NoParameters,
+            DefaultCallback {
+                callback: callback()?,
+                plugin_name,
+                signature: CallbackSignature::NoParameters,
+                placement: DefaultPlacement::Normal,
+            },
         )?;
         monitoring::execute(
             registry,
@@ -742,11 +766,12 @@ impl NativeHookRegistry {
         plugin_name: &str,
     ) -> PyResult<Py<PyAny>> {
         let call = Multicall {
-            extension: Extension::Default {
+            extension: Extension::Default(DefaultCallback {
                 callback,
                 plugin_name,
                 signature: CallbackSignature::Inspect,
-            },
+                placement: DefaultPlacement::Normal,
+            }),
             ..Multicall::new(name, kwargs, firstresult)
         };
         multicall(slf, py, call)
@@ -779,11 +804,12 @@ impl NativeHookRegistry {
     ) -> PyResult<Py<PyAny>> {
         let call = Multicall {
             remove_plugins: Some(remove_plugins),
-            extension: Extension::Default {
+            extension: Extension::Default(DefaultCallback {
                 callback,
                 plugin_name,
                 signature: CallbackSignature::Inspect,
-            },
+                placement: DefaultPlacement::Normal,
+            }),
             ..Multicall::new(name, kwargs, firstresult)
         };
         multicall(slf, slf.py(), call)
