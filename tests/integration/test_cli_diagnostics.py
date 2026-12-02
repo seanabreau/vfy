@@ -1015,9 +1015,22 @@ def test_diagnostics_collect_reports_exact_parametrized_count_without_running_te
     )
     project.write("test_not_selected.py", "def test_not_selected():\n    pass\n")
 
-    result = project.run_vfy("diagnostics", "--collect", "--json", "--", "test_collection.py")
+    result = project.run_vfy(
+        "diagnostics",
+        "--collect",
+        "--json",
+        "--",
+        "test_collection.py",
+        "--verbosity=3",
+        "--pythonwarnings=error",
+        env={
+            "PYTHONWARNDEFAULTENCODING": "1",
+            "PYTHONWARNINGS": "error::EncodingWarning",
+        },
+    )
 
     result.expect(0)
+    assert result.stderr == ""
     payload = json.loads(result.stdout)
     collection = payload["test_readiness"]["collection"]
     assert collection["status"] == "collected", collection

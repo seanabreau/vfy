@@ -1,6 +1,6 @@
 //! Runs fixture setup callables and registers dependency finalizers.
 
-use super::{FixtureResolution, FixtureSetupPlan, resolve_named_fixture};
+use super::{FixtureResolution, FixtureSetupPlan, fixture_request, resolve_named_fixture};
 use crate::runner::compile::case_item;
 use crate::runner::fixture_lookup::{
     bound_fixture_callable, unhandled_async_fixture_error_for_item,
@@ -196,11 +196,57 @@ fn handle_unhandled_async_fixture(
     }
 }
 
+fn live_fixture_arguments<'py>(
+    py: Python<'py>,
+    runtime: &SharedRuntime,
+    test_index: usize,
+    plan: &mut FixtureSetupPlan,
+    names: &[String],
+) -> PyResult<Bound<'py, PyDict>> {
+    let kwargs = PyDict::new(py);
+    plan.retained_request_test_index = None;
+    for name in names {
+        let value = if name == "request" {
+            let request = match &plan.request {
+                Some(request) => request.clone_ref(py),
+                None => fixture_request(py, runtime, test_index, plan)?,
+            };
+            if plan.request_scope != FixtureScope::Function {
+                plan.retained_request_test_index = Some(test_index);
+            }
+            request
+        } else {
+            resolve_named_fixture(
+                py,
+                runtime,
+                test_index,
+                name,
+                Some(plan.request_scope),
+                Some(plan.fixture_stack.clone()),
+                FixtureResolution::DYNAMIC,
+            )?
+        };
+        kwargs.set_item(name, value.bind(py))?;
+    }
+    Ok(kwargs)
+}
+
+fn direct_parameter(
+    py: Python<'_>,
+    plan: &FixtureSetupPlan,
+) -> PyResult<(Py<PyAny>, Option<FixtureFinalizer>)> {
+    plan.fixture_use
+        .param
+        .as_ref()
+        .map(|value| (value.clone_ref(py), None))
+        .ok_or_else(|| PyAttributeError::new_err("param"))
+}
+
 pub(super) fn execute_fixture_setup(
     py: Python<'_>,
     runtime: &SharedRuntime,
     test_index: usize,
-    plan: &FixtureSetupPlan,
+    plan: &mut FixtureSetupPlan,
 ) -> PyResult<(Py<PyAny>, Option<FixtureFinalizer>)> {
     let cached = runtime.cached_fixture_result(py, &plan.key);
     if cached.is_none() && !runtime.lock().compatibility.legacy_fixture_order {
@@ -213,6 +259,24 @@ pub(super) fn execute_fixture_setup(
     if let Some(outcome) = cached {
         return outcome.map(|value| (value, None));
     }
+    // pytest_fixture_setup reads argnames again after FixtureDef.execute has
+    // resolved dependencies and checked its cache. Dependencies may have
+    // changed that tuple; these lookups do not create dependency finalizers.
+    let names = plan
+        .definition
+        .bind(py)
+        .getattr(intern!(py, "argnames"))?
+        .extract::<Vec<String>>()?;
+    if plan.name != "event_loop_policy"
+        && plan.callable.execution == FixtureExecution::DirectParameter
+        && names == ["request"]
+        && plan
+            .callable
+            .is_current(&plan.definition.bind(py).getattr(intern!(py, "func"))?)?
+    {
+        return direct_parameter(py, plan);
+    }
+    let kwargs = live_fixture_arguments(py, runtime, test_index, plan, &names)?;
     let refreshed;
     let live = plan.definition.bind(py).getattr(intern!(py, "func"))?;
     let current = if plan.callable.is_current(&live)? {
@@ -236,20 +300,11 @@ pub(super) fn execute_fixture_setup(
             .call1((plan.name.as_str(), current.callable.bind(py)))?;
     }
 
-    if current.execution == FixtureExecution::DirectParameter {
-        return plan
-            .fixture_use
-            .param
-            .as_ref()
-            .map(|value| (value.clone_ref(py), None))
-            .ok_or_else(|| PyAttributeError::new_err("param"));
+    if current.execution == FixtureExecution::DirectParameter && names == ["request"] {
+        return direct_parameter(py, plan);
     }
 
     let async_runner = fixture_runner_for_setup(py, runtime, test_index, plan, current)?;
-    let kwargs = PyDict::new(py);
-    for (dependency, value) in &plan.arguments {
-        kwargs.set_item(dependency, value.bind(py))?;
-    }
     if matches!(
         current.execution,
         FixtureExecution::AsyncCoroutine | FixtureExecution::AsyncGenerator
