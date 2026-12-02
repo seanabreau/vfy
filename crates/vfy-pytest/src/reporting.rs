@@ -15,11 +15,14 @@ use vfy_core::test_execution::{
     PythonText, RunRecord, SubtestResult,
 };
 
+pub(crate) type SummaryParts = Vec<(String, String, bool)>;
+pub(crate) type SummaryStats = (SummaryParts, String);
+
 pub(crate) struct TerminalSummary {
     pub(crate) short_lines: Vec<Py<PyAny>>,
     pub(crate) duration_heading: Option<String>,
     pub(crate) duration_lines: Vec<String>,
-    pub(crate) summary_parts: Vec<(String, String, bool)>,
+    pub(crate) summary_parts: SummaryParts,
     pub(crate) main_color: String,
 }
 

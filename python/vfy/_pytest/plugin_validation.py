@@ -41,9 +41,12 @@ from .platformdirs_support import (
     trusted_platformdirs_plugin,
 )
 from .plugin_support import (
+    PYTEST_ENV_PLUGIN_NAMES,
     PYTEST_RANDOMLY_PHASE_HOOKS,
     PYTEST_RANDOMLY_PLUGIN_NAMES,
     PYTESTER_PLUGIN_NAMES,
+    installed_plugin_distribution,
+    trusted_native_env_plugin,
     trusted_native_randomly_plugin,
     trusted_native_seed_xdist_plugin,
 )
@@ -62,6 +65,7 @@ from .xdist_support import (
     XDIST_VERSION_RANGE,
     is_native_xdist,
     is_serial_xdist,
+    register_xdist_distinfo,
     trusted_xdist_plugin,
     xdist_supported_version,
 )
@@ -363,6 +367,15 @@ def _validate_plugin_before_registration(
     plugin: object, plugin_name: str, manager: PytestPluginManager
 ) -> None:
     """Check every external hook before Pluggy can install or replay one."""
+    module_name = plugin.__name__ if isinstance(plugin, ModuleType) else type(plugin).__module__
+    env_provider = module_name == "pytest_env.plugin" or (
+        plugin_name in PYTEST_ENV_PLUGIN_NAMES
+        and installed_plugin_distribution("pytest-env") is not None
+    )
+    if env_provider and not trusted_native_env_plugin(plugin, plugin_name):
+        raise UnsupportedExtensionError(
+            "native pytest requires the installed upstream pytest-env==1.8.8 plugin"
+        )
     if _trusted_native_adapter(plugin, plugin_name, manager):
         return
     if isinstance(plugin, ModuleType) and (getattr(plugin, "__file__", "") or "").endswith(
@@ -515,7 +528,10 @@ def _guard_plugin_registration(manager: PytestPluginManager) -> None:
         previous = state.get("_native_guarded_registration")
         state["_native_guarded_registration"] = plugin
         try:
-            return original_register(current_manager, plugin, name)
+            registered = original_register(current_manager, plugin, name)
+            if registered == "xdist.plugin" and current_manager.get_plugin(registered) is plugin:
+                register_xdist_distinfo(current_manager, plugin)
+            return registered
         finally:
             if previous is None:
                 state.pop("_native_guarded_registration", None)

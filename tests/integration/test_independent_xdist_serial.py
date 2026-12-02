@@ -570,6 +570,23 @@ def test_cli_later_xdist_execution_request_is_rejected(tmp_path: Path) -> None:
     )
     result.expect(4)
     assert "unsupported xdist execution" in result.stderr
+    assert "--engine=pytest-native" in result.stderr
+    assert "--workers" not in result.stderr
+
+
+@requires_native_pytest
+@pytest.mark.parametrize("mode", ["loadgroup", "each"])
+def test_cli_xdist_scheduler_diagnostic_preserves_mode(tmp_path: Path, mode: str) -> None:
+    project = VfyProject(tmp_path)
+    project.write("pytest.ini", f"[pytest]\naddopts = --dist={mode}\n")
+    project.write("test_body.py", "raise AssertionError('collection should not start')\n")
+    result = project.run_vfy("test", "--engine=native", "--no-cov", "-p", "xdist.plugin", env=_ENV)
+
+    result.expect(4)
+    assert f"To run --dist={mode}, use `vfy test --engine=pytest-native`" in result.stderr
+    assert "-p no:pytest_cov -p vfy.pytest_plugin --cov" in result.stderr
+    assert "--workers" not in result.stderr
+    assert "collection should not start" not in result.stdout + result.stderr
 
 
 @requires_native_pytest
