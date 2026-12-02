@@ -34,6 +34,15 @@ def matching_receipts(recorded_pair: Path, tmp_path: Path) -> tuple[Path, Path, 
         path = directory / benchmark.corpus.INVENTORY
         record = json.loads(path.read_text())
         record["artifact"] = wheel
+        record["schema"] = 1
+        path.write_text(json.dumps(record))
+    for directory, routes in ((full, ("pytest", "vfy")), (bare, ("vfy",))):
+        path = directory / "example.json"
+        record = json.loads(path.read_text())
+        for route in routes:
+            record[route]["provenance"]["environment"]["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = None
+            if route == "vfy":
+                record[route]["command"][4:4] = ["-p", "no:randomly", "-p", "no:cacheprovider"]
         path.write_text(json.dumps(record))
     path = bare / "example.json"
     record = json.loads(path.read_text())
@@ -58,6 +67,27 @@ def _example_entry() -> dict[str, object]:
         "name": "example",
         "env": {"PYTHONPATH": os.pathsep.join((str(source), sysconfig.get_path("purelib")))},
     }
+
+
+def test_benchmark_accepts_current_corpus_inventories_and_rejects_stale_policy(
+    matching_receipts: tuple[Path, Path, dict[str, object]],
+) -> None:
+    full, bare, wheel = matching_receipts
+    assert len(benchmark._inventories(full, bare, ["example"], wheel)) == 2
+    outcomes = benchmark._route_gate("example", _example_entry(), full, bare, wheel)
+    assert benchmark._vfy_extra(outcomes) == ["-p", "no:randomly", "-p", "no:cacheprovider"]
+    path = bare / "example.json"
+    record = json.loads(path.read_text())
+    del record["vfy"]["provenance"]["environment"]["PYTEST_DISABLE_PLUGIN_AUTOLOAD"]
+    path.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="autoload was not attested"):
+        benchmark._route_gate("example", _example_entry(), full, bare, wheel)
+    inventory = bare / benchmark.corpus.INVENTORY
+    data = json.loads(inventory.read_text())
+    data["names"] = []
+    inventory.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="does not attest"):
+        benchmark._inventories(full, bare, ["example"], wheel)
 
 
 def test_gate_requires_matching_current_ordered_outcomes_and_bare_environment(
