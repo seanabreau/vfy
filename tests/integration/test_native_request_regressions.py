@@ -486,7 +486,7 @@ def test_compact_indirect_parameters_survive_saved_request_lookup(tmp_path: Path
 @pytest.fixture(scope='module')
 def resource(request):
     value = request.param
-    record(f'setup {value!r}')
+    record(f'setup {request.param_index} {value!r}')
     yield value
     record(f'teardown {value!r}')
 
@@ -512,12 +512,54 @@ def test_parameter(resource, other, request):
         observed["pytest-native"]
         == observed["pytest"]
         == [
-            "setup None",
+            "setup 0 None",
             "case None first",
             "teardown None",
-            "setup 'second'",
+            "setup 1 'second'",
             "case 'second' last",
             "saved lookup",
             "teardown 'second'",
         ]
     )
+
+
+def test_fixture_request_retains_index_before_dependencies_change_callspec(
+    tmp_path: Path,
+) -> None:
+    source = """from conftest import first, second
+
+@pytest.fixture
+def rewrite_indices(request):
+    request.node.callspec.indices["resource"] = 999
+
+@pytest.fixture
+def resource(request, rewrite_indices):
+    assert request.param_index is (first if request.param == "one" else second)
+    return request.param_index
+
+@pytest.fixture
+def plain(request):
+    assert not hasattr(request, "param")
+    return request.param_index
+
+@pytest.mark.parametrize("resource", ["one", "two"], indirect=True)
+def test_index(request, resource, plain):
+    assert not hasattr(request, "param_index")
+    assert request.node.callspec.indices["resource"] == 999
+    record(f"{resource}:{plain}")
+"""
+    conftest = """class Index(int):
+    pass
+
+first, second = Index(31), Index(47)
+
+def pytest_collection_modifyitems(items):
+    for item in items:
+        item.callspec.indices["resource"] = (
+            first if item.callspec.params["resource"] == "one" else second
+        )
+"""
+    for engine in ("pytest", "pytest-native"):
+        project, result = _run_case(tmp_path, engine, source, conftest_source=conftest)
+        result.expect(0)
+        assert _events(project) == ["31:0", "47:0"]

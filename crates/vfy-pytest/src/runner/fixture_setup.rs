@@ -17,8 +17,8 @@ use self::selection::{active_fixture_outcome, select_requested_fixture};
 use super::compile::case_item;
 use super::fixture_lookup::{FixtureScopeMismatch, fixture_scope_mismatch};
 use super::model::{
-    CacheKey, DynamicFixtureTeardown, FixtureCallable, FixtureScopeOverrideLookup, FixtureStack,
-    FixtureUse, package_scope_node, parse_fixture_scope,
+    CacheKey, DynamicFixtureTeardown, FixtureCallable, FixtureParameter,
+    FixtureScopeOverrideLookup, FixtureStack, FixtureUse, package_scope_node, parse_fixture_scope,
 };
 use super::report::is_skip_error;
 use super::request::NativeRequest;
@@ -105,6 +105,7 @@ pub(super) fn fixture_request(
                 .param
                 .as_ref()
                 .map(|value| value.clone_ref(py)),
+            param_index: Some(plan.fixture_use.param_index.to_object(py)?),
             fixture_stack: plan.fixture_stack.clone(),
         },
     )
@@ -118,7 +119,7 @@ struct SelectedFixture {
 }
 
 pub(super) struct LiveFixtureParameter {
-    pub(super) value: Py<PyAny>,
+    pub(super) parameter: FixtureParameter,
     cache_scope: Option<FixtureScope>,
 }
 
@@ -138,14 +139,14 @@ pub(super) fn live_callspec_parameter(
         .map(|reader| reader.parameter_fields(&callspec, name))
         .transpose()?
         .flatten();
-    let value = if let Some(fields) = dense_fields {
+    let parameter = if let Some(fields) = dense_fields {
         let Some(value) = fields.value else {
             return Ok(None);
         };
-        if !fields.index_present {
-            return Err(PyKeyError::new_err(name.to_owned()));
-        }
-        value
+        let index = fields
+            .index
+            .ok_or_else(|| PyKeyError::new_err(name.to_owned()))?;
+        FixtureParameter { value, index }
     } else {
         let params = callspec.getattr(intern!(item.py(), "params"))?;
         let value = if params.is_exact_instance_of::<PyDict>() {
@@ -161,10 +162,11 @@ pub(super) fn live_callspec_parameter(
         let Some(value) = value else {
             return Ok(None);
         };
-        callspec
+        let index = callspec
             .getattr(intern!(item.py(), "indices"))?
-            .get_item(name)?;
-        value
+            .get_item(name)?
+            .unbind();
+        FixtureParameter { value, index }
     };
     let scope = match callspec
         .getattr(intern!(item.py(), "_arg2scope"))?
@@ -180,7 +182,7 @@ pub(super) fn live_callspec_parameter(
         Err(error) => return Err(error),
     };
     Ok(Some(LiveFixtureParameter {
-        value,
+        parameter,
         cache_scope: scope
             .map(|scope| {
                 parse_fixture_scope(
