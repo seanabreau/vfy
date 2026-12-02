@@ -198,26 +198,34 @@ def _require_stock_match(
 
 
 def _check_recorded_benchmarks(
-    name: str, full: Path, stock: dict[str, Any], bare: dict[str, Any]
+    name: str, full: Path, stock: dict[str, Any], bare_distributions: dict[str, str]
 ) -> None:
     stock_distributions = stock["provenance"]["distributions"]
-    bare_distributions = bare["provenance"]["distributions"]
     if "pytest-benchmark" in stock_distributions and "pytest-benchmark" not in bare_distributions:
         for report_route in ("pytest", "vfy"):
             if _benchmark_table((full / f"{name}.{report_route}.log").read_text(encoding="utf-8")):
                 raise ValueError(
-                    f"{name}: {report_route} measured benchmarks but the bare replacement runs once"
+                    f"{name}: {report_route} measured benchmarks; "
+                    "timing requires non-measuring runs"
                 )
 
 
+def _check_native_receipt(name: str, route: str, directory: Path, outcome: dict[str, Any]) -> None:
+    if route != "pytest":
+        native = json.loads((directory / f"{name}.native.json").read_text(encoding="utf-8"))
+        if native.get("engine") != outcome["engine"]:
+            raise ValueError(f"{name} {route}: native result engine differs from receipt")
+
+
 def _route_gate(
-    name: str, entry: dict[str, Any], full: Path, bare: Path, wheel: dict[str, Any]
+    name: str, entry: dict[str, Any], full: Path, bare: Path | None, wheel: dict[str, Any]
 ) -> dict[str, dict[str, Any]]:
     outcomes = {
         "pytest": corpus._route(full, name, "pytest"),
         "vfy-full": corpus._route(full, name, "vfy"),
-        "vfy-bare": corpus._route(bare, name, "vfy"),
     }
+    if bare is not None:
+        outcomes["vfy-bare"] = corpus._route(bare, name, "vfy")
     for route, outcome in outcomes.items():
         if outcome is None or not corpus._completed(outcome) or outcome["exit"] != 0:
             raise ValueError(
@@ -226,9 +234,7 @@ def _route_gate(
         if not corpus._verified(outcome, "pytest" if route == "pytest" else "vfy"):
             raise ValueError(f"{name} {route}: corpus evidence is unverified")
         environment = outcome["provenance"].get("environment", {})
-        if "PYTEST_DISABLE_PLUGIN_AUTOLOAD" not in environment or (
-            environment["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] not in (None, "")
-        ):
+        if environment.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD", False) not in (None, ""):
             raise ValueError(f"{name} {route}: plug-in autoload was not attested as enabled")
         if outcome["provenance"].get("recipe") != corpus._recipe(entry):
             raise ValueError(f"{name} {route}: manifest recipe changed")
@@ -238,7 +244,7 @@ def _route_gate(
             outcome["artifact"].get(key) != wheel.get(key) for key in ("sha256", "files")
         ):
             raise ValueError(f"{name} {route}: corpus artifact differs from requested wheel")
-        directory = bare if route == "vfy-bare" else full
+        directory = (bare or full) if route == "vfy-bare" else full
         report_route = "pytest" if route == "pytest" else "vfy"
         expected_suffix = [f"--junitxml={(directory / f'{name}.{report_route}.xml').resolve()}"]
         if route != "pytest":
@@ -253,25 +259,27 @@ def _route_gate(
             raise ValueError(f"{name} {route}: invalid JUnit report") from error
         if cases != outcome["cases"]:
             raise ValueError(f"{name} {route}: JUnit report differs from recorded cases")
-        if route != "pytest":
-            native = json.loads((directory / f"{name}.native.json").read_text(encoding="utf-8"))
-            if native.get("engine") != outcome["engine"]:
-                raise ValueError(f"{name} {route}: native result engine differs from receipt")
+        _check_native_receipt(name, route, directory, outcome)
     stock = outcomes["pytest"]
     assert stock is not None
-    for route in ("vfy-full", "vfy-bare"):
+    for route in list(outcomes)[1:]:
         outcome = outcomes[route]
         assert outcome is not None
         _require_stock_match(name, route, stock, outcome)
-    bare_outcome = outcomes["vfy-bare"]
-    assert bare_outcome is not None
-    _check_recorded_benchmarks(name, full, stock, bare_outcome)
+    bare_outcome = outcomes.get("vfy-bare")
+    bare_distributions = bare_outcome["provenance"]["distributions"] if bare_outcome else {}
+    _check_recorded_benchmarks(name, full, stock, bare_distributions)
     return {route: outcome for route, outcome in outcomes.items() if outcome is not None}
 
 
-def _inventories(full: Path, bare: Path, names: list[str], wheel: dict[str, Any]) -> dict[str, str]:
+def _inventories(
+    full: Path, bare: Path | None, names: list[str], wheel: dict[str, Any]
+) -> dict[str, str]:
     hashes = {}
-    for directory, required in ((full, {"pytest", "vfy"}), (bare, {"vfy"})):
+    directories = [(full, {"pytest", "vfy"})]
+    if bare is not None:
+        directories.append((bare, {"vfy"}))
+    for directory, required in directories:
         path = directory / corpus.INVENTORY
         inventory = json.loads(path.read_text(encoding="utf-8"))
         if (
@@ -292,7 +300,7 @@ def _inventories(full: Path, bare: Path, names: list[str], wheel: dict[str, Any]
 
 def _vfy_extra(outcomes: dict[str, dict[str, Any]]) -> list[str]:
     extras: list[list[str]] = []
-    for route in ("vfy-full", "vfy-bare"):
+    for route in (route for route in ("vfy-full", "vfy-bare") if route in outcomes):
         raw = outcomes[route]["command"]
         if not isinstance(raw, list) or any(not isinstance(value, str) for value in raw):
             raise ValueError(f"{route}: invalid corpus command")
@@ -304,7 +312,7 @@ def _vfy_extra(outcomes: dict[str, dict[str, Any]]) -> list[str]:
         if command[1:4] != ["-m", "vfy", "test"]:
             raise ValueError(f"{route}: receipt does not use the corpus vfy command")
         extras.append(command[4:end])
-    if extras[0] != extras[1]:
+    if len(extras) > 1 and extras[0] != extras[1]:
         raise ValueError("vfy corpus routes use different extra arguments")
     blocked = {name for flag, name in pairwise(extras[0]) if flag == "-p"}
     if not {"no:randomly", "no:cacheprovider"} <= blocked:
@@ -374,8 +382,8 @@ def _tooling_identity() -> dict[str, Any]:
     }
 
 
-def _receipt_hashes(name: str, full: Path, bare: Path) -> dict[str, str]:
-    files = (
+def _receipt_hashes(name: str, full: Path, bare: Path | None) -> dict[str, str]:
+    files = [
         full / corpus.INVENTORY,
         full / f"{name}.json",
         full / f"{name}.pytest.log",
@@ -383,12 +391,17 @@ def _receipt_hashes(name: str, full: Path, bare: Path) -> dict[str, str]:
         full / f"{name}.pytest.xml",
         full / f"{name}.vfy.xml",
         full / f"{name}.native.json",
-        bare / corpus.INVENTORY,
-        bare / f"{name}.json",
-        bare / f"{name}.vfy.log",
-        bare / f"{name}.vfy.xml",
-        bare / f"{name}.native.json",
-    )
+    ]
+    if bare is not None:
+        files.extend(
+            [
+                bare / corpus.INVENTORY,
+                bare / f"{name}.json",
+                bare / f"{name}.vfy.log",
+                bare / f"{name}.vfy.xml",
+                bare / f"{name}.native.json",
+            ]
+        )
     return {str(path.resolve()): _digest(path) for path in files}
 
 
@@ -534,8 +547,11 @@ def _run_package(
     receipt_hashes = _receipt_hashes(name, args.full_results, args.bare_results)
     identity = _identity(project, entry)
     routes: dict[str, dict[str, Any]] = {}
-    bare_distributions = outcomes["vfy-bare"]["provenance"]["distributions"]
-    for route in ROUTES:
+    bare_distributions = (
+        outcomes["vfy-bare"]["provenance"]["distributions"] if "vfy-bare" in outcomes else {}
+    )
+    selected_routes = tuple(route for route in ROUTES if route in outcomes)
+    for route in selected_routes:
         venv = project / (".venv-bare" if route == "vfy-bare" else ".venv")
         python = venv / "bin/python"
         env = _environment(entry, venv)
@@ -565,7 +581,7 @@ def _run_package(
     records: list[dict[str, Any]] = []
     try:
         for phase, count in (("warmup", args.warmups), ("sample", args.runs)):
-            for index, order in enumerate(rotated_orders(ROUTES, count)):
+            for index, order in enumerate(rotated_orders(selected_routes, count)):
                 records.extend(
                     _sample(
                         name,
@@ -591,7 +607,7 @@ def _run_package(
             raise ValueError("wheel changed during samples")
         if _receipt_hashes(name, args.full_results, args.bare_results) != receipt_hashes:
             raise ValueError(f"{name}: corpus evidence changed during samples")
-        for route in ROUTES:
+        for route in selected_routes:
             _probe(routes[route]["python"], cwd, routes[route]["env"], outcomes[route], entry)
     return {
         "recipe": corpus._recipe(entry),
@@ -603,7 +619,7 @@ def _run_package(
             route: summarize(
                 [r["elapsed_ms"] for r in records if r["route"] == route and r["phase"] == "sample"]
             )
-            for route in ROUTES
+            for route in selected_routes
         },
     }
 
@@ -639,6 +655,7 @@ def run(args: argparse.Namespace) -> bool:
         "warmups": args.warmups,
         "runs": args.runs,
         "requested_names": names,
+        "routes": list(ROUTES if args.bare_results is not None else ROUTES[:2]),
         "packages": {},
     }
     inventory_hashes = _inventories(args.full_results, args.bare_results, names, wheel)
@@ -679,7 +696,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--full-results", type=Path, required=True)
-    parser.add_argument("--bare-results", type=Path, required=True)
+    parser.add_argument(
+        "--bare-results", type=Path, help="also time the pytest-free vfy route using these receipts"
+    )
     parser.add_argument("--wheel", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--warmups", type=int, default=1)
