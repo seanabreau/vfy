@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from textwrap import dedent
 
 import pytest
 
@@ -12,6 +13,59 @@ from tests.support.platforms import requires_native_pytest
 from tests.support.vfy_project import VfyProject
 
 pytestmark = requires_native_pytest
+
+
+def test_undecodable_parametrize_keyword_matches_pytest(tmp_path: Path) -> None:
+    receipts = []
+    for engine in ("pytest", "pytest-native"):
+        project = VfyProject(tmp_path / engine)
+        project.write(
+            "test_keywords.py",
+            dedent("""\
+                import json
+                from pathlib import Path
+
+                import pytest
+
+
+                def pytest_generate_tests(metafunc):
+                    if metafunc.function.__name__ != "test_value":
+                        return
+                    invalid = chr(0xD800)
+                    messages = []
+                    keyword_orders = (
+                        {invalid: None, "indirect": True},
+                        {"indirect": True, invalid: None},
+                    )
+                    for kwargs in keyword_orders:
+                        with pytest.raises(TypeError) as error:
+                            metafunc.parametrize("value", [1], **kwargs)
+                        messages.append(str(error.value))
+                    Path("messages.json").write_text(json.dumps(messages))
+                    metafunc.parametrize(
+                        "value", [1, 2], indirect=True, ids=lambda value: f"value-{value}"
+                    )
+
+
+                @pytest.fixture
+                def value(request):
+                    return request.param
+
+
+                def test_value(value):
+                    Path(f"ran-{value}").touch()
+                """),
+        )
+        if engine == "pytest":
+            result = project.run_pytest("-q", load_xdist=False)
+        else:
+            result = project.run_vfy("test", "--engine=pytest-native", "--no-cov", "-q")
+        result.expect(0)
+        assert (project.root / "ran-1").is_file()
+        assert (project.root / "ran-2").is_file()
+        receipts.append(json.loads((project.root / "messages.json").read_text()))
+    assert receipts[0] == receipts[1]
+
 
 SOURCE = """\
 import json

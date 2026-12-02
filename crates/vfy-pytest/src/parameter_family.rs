@@ -1,4 +1,5 @@
 //! Batch ordinary first parametrizations into public callspecs.
+use pyo3::exceptions::PyUnicodeEncodeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyComplex, PyDict, PyFloat, PyInt, PyList, PyString, PyTuple};
 
@@ -144,7 +145,13 @@ fn try_parametrize_family(
         let Ok(key) = key.cast_exact::<PyString>() else {
             return Ok(false);
         };
-        match key.to_str()? {
+        let key = match key.to_str() {
+            Ok(key) => key,
+            // Python can report an unexpected keyword containing a surrogate.
+            Err(error) if error.is_instance_of::<PyUnicodeEncodeError>(py) => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        match key {
             "indirect" if value.is(false.into_pyobject(py)?) => {}
             "scope" | "ids" if value.is_none() => {}
             "_param_mark" => {
