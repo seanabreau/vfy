@@ -35,13 +35,16 @@ def _vfy_bridge_plugin(plugin: object, plugin_name: str, manager: PytestPluginMa
             plugin_name in {"vfy.pytest_plugin", "vfy.pytest_reporting"}
             and plugin.__name__ == plugin_name
         )
+    if plugin_name == "_cov":
+        from vfy._pytest_cov import VfyCovPlugin  # noqa: PLC0415 - validate only a live collector
+
+        return type(plugin) is VfyCovPlugin
     module = type(plugin).__module__
     if plugin_name == "_vfy_html_reporter":
         return module == "vfy.pytest_reporting" and type(plugin).__name__ == "_VfyHtmlReporter"
     if plugin_name == "_vfy_html_extras":
         return module == "vfy.pytest_reporting" and type(plugin).__name__ == "_VfyHtmlExtras"
     expected = {
-        "_cov": "VfyCovPlugin",
         "_vfy_run_observer": "_VfyRunObserver",
         "_vfy_test_selection": "_VfyTestSelection",
         "_vfy_ci_collection": "_VfyCiCollection",
