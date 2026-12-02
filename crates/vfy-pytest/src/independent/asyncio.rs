@@ -127,22 +127,8 @@ pub(super) fn test_scope(
         return Ok(None);
     }
     let explicit = if let Some(marker) = marker {
-        if marker.getattr("args")?.len()? != 0 {
-            return Err(PyValueError::new_err(
-                "asyncio markers accept keyword arguments only",
-            ));
-        }
         let kwargs = marker.getattr("kwargs")?.cast_into::<PyDict>()?;
-        for (name, _) in kwargs.iter() {
-            let name = name.extract::<String>()?;
-            if name != "loop_scope" && name != "loop_factories" {
-                return Err(PyValueError::new_err(format!(
-                    "unsupported asyncio marker option: {name}"
-                )));
-            }
-        }
-        kwargs
-            .get_item("loop_scope")?
+        marker_scope_value(&kwargs)?
             .map(|value| optional(&value))
             .transpose()?
             .flatten()
@@ -156,6 +142,15 @@ pub(super) fn test_scope(
     vfy_core::plan_asyncio_loop_scope(explicit.as_deref(), configured.as_deref(), "function")
         .map(Some)
         .map_err(PyValueError::new_err)
+}
+
+fn marker_scope_value<'py>(options: &Bound<'py, PyDict>) -> PyResult<Option<Bound<'py, PyAny>>> {
+    if let Some(scope) = options.get_item("loop_scope")?
+        && scope.is_truthy()?
+    {
+        return Ok(Some(scope));
+    }
+    options.get_item("scope")
 }
 
 pub(super) fn runner_name(scope: AsyncioLoopScope) -> String {
