@@ -73,8 +73,10 @@ impl NativeSessionReports {
     fn terminal_live_normal_parts(
         _slf: &Bound<'_, Self>,
         reporter: &Bound<'_, PyAny>,
-    ) -> PyResult<(Py<PyList>, Py<PyAny>)> {
-        terminal_stats::live_normal_parts(reporter)
+        main_color: &Bound<'_, PyAny>,
+        categories: &Bound<'_, PyAny>,
+    ) -> PyResult<Py<PyList>> {
+        terminal_stats::live_normal_parts(reporter, main_color, categories)
     }
 
     /// Retain the item children through the terminal's public count update.

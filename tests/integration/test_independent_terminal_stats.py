@@ -158,7 +158,13 @@ def pytest_terminal_summary(terminalreporter, config):
         reporter.stats['failed'] = []
         reporter.stats[extra] = [object()]
         events['modified'] = reporter.build_summary_stats_line()
-        reporter._get_main_color = lambda: ('yellow', [extra, 'warnings', 'error', 'passed'])
+
+        class ColorResult(tuple):
+            def __iter__(self):
+                yield 'yellow'
+                yield [extra, 'warnings', 'error', 'passed']
+
+        reporter._get_main_color = lambda: ColorResult(('red', ['failed']))
         keys = []
         def display(key):
             keys.append(key is extra)

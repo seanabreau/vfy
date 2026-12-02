@@ -6,11 +6,12 @@ use pyo3::exceptions::PyAssertionError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyString, PyTuple};
 
-pub(super) fn live_normal_parts(reporter: &Bound<'_, PyAny>) -> PyResult<(Py<PyList>, Py<PyAny>)> {
+pub(super) fn live_normal_parts(
+    reporter: &Bound<'_, PyAny>,
+    main_color: &Bound<'_, PyAny>,
+    categories: &Bound<'_, PyAny>,
+) -> PyResult<Py<PyList>> {
     let py = reporter.py();
-    let (main_color, categories) = reporter
-        .call_method0("_get_main_color")?
-        .extract::<(Bound<'_, PyAny>, Bound<'_, PyAny>)>()?;
     let colors = PyDict::new(py);
     for (category, color) in SUMMARY_TYPE_COLORS {
         colors.set_item(*category, *color)?;
@@ -31,7 +32,7 @@ pub(super) fn live_normal_parts(reporter: &Bound<'_, PyAny>) -> PyResult<(Py<PyL
             .unwrap_or_else(|| default.clone().into_any());
         let markup = PyDict::new(py);
         markup.set_item(&color, true)?;
-        markup.set_item("bold", color.rich_compare(&main_color, CompareOp::Eq)?)?;
+        markup.set_item("bold", color.rich_compare(main_color, CompareOp::Eq)?)?;
         let label = if inflected.contains(&category)? {
             let singular = category.call_method1("replace", ("warnings", "warning"))?;
             if count == 1 {
@@ -49,7 +50,7 @@ pub(super) fn live_normal_parts(reporter: &Bound<'_, PyAny>) -> PyResult<(Py<PyL
         markup.set_item(default, true)?;
         parts.append(("no tests ran", markup))?;
     }
-    Ok((parts.unbind(), main_color.unbind()))
+    Ok(parts.unbind())
 }
 
 pub(super) fn live_collect_only_parts(
