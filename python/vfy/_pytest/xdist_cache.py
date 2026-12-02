@@ -10,7 +10,7 @@ from _pytest.reports import TestReport
 
 from vfy.native import _pytest
 
-from .xdist_support import is_xdist_controller, is_xdist_worker
+from .xdist_support import is_xdist_controller, is_xdist_worker, lists_fixtures
 
 if TYPE_CHECKING:
     from _pytest.main import Session
@@ -50,9 +50,9 @@ class XdistCacheReporter:
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_sessionstart(self, session: Session) -> None:
-        if is_xdist_controller(session.config):
+        if is_xdist_controller(session.config) and not lists_fixtures(session.config):
             # Upstream snapshots its session cache before workers can write.
-            # Its controller retains prior IDs because workers own collection.
+            # Fixture listings collect on the controller, which takes its own snapshot.
             self.cache._session.select_items([], [], [])
 
     @pytest.hookimpl(trylast=True)
@@ -60,7 +60,7 @@ class XdistCacheReporter:
         if not is_xdist_controller(session.config):
             return
         try:
-            if session.config.option.collectonly:
+            if session.config.option.collectonly or lists_fixtures(session.config):
                 self.cache.finish_collection()
                 return
             self.cache.initialize()
