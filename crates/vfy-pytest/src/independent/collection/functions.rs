@@ -31,7 +31,7 @@ fn scope_owners(
             Arc::from(format!(
                 "{}::{}",
                 file.nodeid,
-                name.split("::").next().unwrap_or(name)
+                name.rsplit_once("::").map_or(name, |(class, _)| class)
             ))
         }),
     }
@@ -180,7 +180,7 @@ impl<'py> Collector<'py> {
             return Ok(Vec::new());
         }
         self.validate_test_callable(callable, file, name)?;
-        let marks = self.test_marks(callable, class)?;
+        let marks = self.test_marks(name, callable, class)?;
         let binding = self.test_argument_binding(class, name)?;
         let (arguments, argument_keys) = arguments_with_keys(callable, binding)?;
         let eager = self.eager_fixtures(chains, &marks)?;
@@ -287,7 +287,7 @@ impl<'py> Collector<'py> {
         class: &Bound<'py, PyAny>,
         chains: &Arc<FixtureChains>,
     ) -> PyResult<arena::CollectionNodeId> {
-        let marks = self.test_marks(callable, Some(class))?;
+        let marks = self.test_marks(name, callable, Some(class))?;
         let own_mark_count = function_marks(callable)?.len();
         let test = TestPlan {
             id: TestId::from_index(self.tests.len()),
