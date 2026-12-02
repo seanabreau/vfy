@@ -920,7 +920,10 @@
    "test"
   ],
   "python": "3.13",
-  "notes": "test group (pytest<=9.1.1 is satisfied by the harness pin). Matches."
+  "pytest_args": [
+   "--no-cov"
+  ],
+  "notes": "Uses the upstream test group with the harness pytest pin. Disable coverage on both timing routes. The 499 ordered JUnit cases match."
  },
  {
   "name": "PyYAML",
@@ -1211,11 +1214,13 @@
   "install": [
    "-e",
    ".",
+   "-c",
+   "test-requirements.txt",
    "-r",
-   "test-requirements.in"
+   "test-requirements.txt"
   ],
   "python": "3.13",
-  "notes": "Uses the upstream test requirements; project configuration loads its pytest plugin. Stock and vfy parity has not yet been verified for this recipe."
+  "notes": "Uses the compiled requirements and constraints from upstream CI, including its pytest pin. Unpinned pyOpenSSL and cryptography timed out in the DTLS smoke test on both routes."
  },
  {
   "name": "typeguard",
