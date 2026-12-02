@@ -2,10 +2,6 @@
 
 ``manifest.json`` lists each package's repository, commit, ``uv pip install``
 arguments, and optional pytest arguments, environment, and setup commands.
-``env`` applies to preparation and execution; ``run_env`` overrides values
-only during test execution and diagnostic timing.
-Unless explicitly configured, test commands use a short, private temporary
-directory specific to the project checkout, shared by all execution routes.
 Each package runs in its own virtual environment under ``CORPUS_WORK``
 (by default, a user-specific directory in the system temporary directory).
 The work root and its ancestors must not contain pytest configuration files;
@@ -27,10 +23,8 @@ the pytest dependencies nothing else needs (see ``prune.py``).
 ``--pytest-results`` compares with pytest runs recorded in another directory.
 
 ``run`` executes ``python -m pytest -q -p no:randomly -p no:cacheprovider``
-and ``python -m vfy test --no-cov -q`` and compares their exit statuses and
-final outcome counts and JUnit identities and outcomes. Serial comparisons retain
-order; explicitly declared parallel recipes compare case multiplicities after
-verifying the worker topology. A matching
+and ``python -m vfy test`` with the same plug-ins disabled and coverage off. It
+compares exit statuses, outcome counts, and ordered JUnit identities and outcomes. A matching
 failing test run is labeled ``baseline_not_green``; incomplete runs do not count
 as clean matches. JUnit does not establish full phase or diagnostic parity.
 Warning counts, output text, coverage, and timing are not compared. Runs record
@@ -61,7 +55,6 @@ import time
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
-from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -83,8 +76,6 @@ PYTEST = "pytest==9.1.1"
 TIMEOUT = int(os.environ.get("CORPUS_TIMEOUT", "2400"))
 _COUNT = re.compile(r"(\d[\d,]*) (subtests \w+|\w+)")
 _ANSI_STYLE = re.compile(r"\x1b\[[\d;]*m")
-_PRETTY_HEADER = re.compile(r"Results \(\d+(?:\.\d+)?s\):")
-_PRETTY_ROW = re.compile(r"\s+(\d{1,3}(?:,\d{3})+|\d+) (subtests \w+|\w+)")
 _SUMMARY = re.compile(
     r"(?:no tests ran|\d[\d,]* (?:subtests \w+|\w+)"
     r"(?:, \d[\d,]* (?:subtests \w+|\w+))*)"
@@ -249,23 +240,18 @@ def prepare(entry: Entry, *, bare: bool = False) -> str:
     _clear_caches(directory)
     python = directory / _venv(bare=bare) / "bin/python"
     version = entry.get("python", "3.13")
-    environment = {**os.environ, **_requested_environment(entry, runtime=False)}
-    venv = _run(
-        ["uv", "venv", "-q", "--clear", "--python", version, _venv(bare=bare)],
-        directory,
-        environment,
-    )
+    venv = _run(["uv", "venv", "-q", "--clear", "--python", version, _venv(bare=bare)], directory)
     if venv.returncode:
         return _failure(venv)
     for command in entry.get("pre", []):
-        setup = _run(command, directory, environment)
+        setup = _run(command, directory)
         if setup.returncode:
             return _failure(setup)
     pins = [] if entry.get("pytest_pinned_by_project") else [PYTEST]
     install = _run(
         ["uv", "pip", "install", "-q", "--python", str(python), *entry["install"], *pins],
         directory,
-        environment,
+        {**os.environ, **entry.get("env", {})},
         1800,
     )
     return _failure(install) if install.returncode else ""
@@ -277,20 +263,11 @@ def _prepare_bare(entry: Entry) -> str:
         return error
     directory = SOURCES / str(entry["name"])
     python = directory / _venv(bare=True) / "bin/python"
-    environment = {**os.environ, **_requested_environment(entry, runtime=False)}
-    freeze = _run(
-        ["uv", "pip", "freeze", "--python", str(directory / ".venv/bin/python")],
-        directory,
-        environment,
-    )
+    freeze = _run(["uv", "pip", "freeze", "--python", str(directory / ".venv/bin/python")])
     if freeze.returncode:
         return _failure(freeze)
     version = entry.get("python", "3.13")
-    venv = _run(
-        ["uv", "venv", "-q", "--clear", "--python", version, _venv(bare=True)],
-        directory,
-        environment,
-    )
+    venv = _run(["uv", "venv", "-q", "--clear", "--python", version, _venv(bare=True)], directory)
     if venv.returncode:
         return _failure(venv)
     # vfy comes from --wheel or --vfy-source, never from the full environment.
@@ -307,70 +284,32 @@ def _prepare_bare(entry: Entry) -> str:
     install = _run(
         ["uv", "pip", "install", *options, "-r", str(requirements)],
         directory,
-        environment,
+        {**os.environ, **entry.get("env", {})},
         1800,
     )
     if install.returncode:
         return _failure(install)
-    pruned = _run(
-        [str(python), "-I", str(HERE / "prune.py"), str(directory)], directory, environment
-    )
+    pruned = _run([str(python), "-I", str(HERE / "prune.py"), str(directory)])
     if pruned.returncode:
         return _failure(pruned)
     removed = pruned.stdout.split()
     (directory / _venv(bare=True) / "pruned.txt").write_text(pruned.stdout, encoding="utf-8")
     if removed:
-        uninstall = _run(
-            ["uv", "pip", "uninstall", "-q", "--python", str(python), *removed],
-            directory,
-            environment,
-        )
+        uninstall = _run(["uv", "pip", "uninstall", "-q", "--python", str(python), *removed])
         if uninstall.returncode:
             return _failure(uninstall)
     return ""
 
 
-def _pretty_summary(lines: list[str], start: int) -> dict[str, int]:
-    counts: dict[str, int] = {}
-    for raw in lines[start + 1 :]:
-        line = _ANSI_STYLE.sub("", raw.rstrip("\r\n"))
-        if not line or not line[0].isspace():
-            break
-        row = _PRETTY_ROW.fullmatch(line)
-        if row is None or not raw.endswith("\n"):
-            return {}
-        number, word = row.groups()
-        outcome = {"error": "errors", "warning": "warnings"}.get(word, word)
-        if outcome not in _OUTCOMES | {"warnings"} or outcome in counts:
-            return {}
-        counts[outcome] = int(number.replace(",", ""))
-    counts.pop("warnings", None)
-    return counts
-
-
 def summary(text: str) -> dict[str, int]:
     """Read final pytest-style outcome counts, rejecting a truncated final summary."""
-    lines = text.splitlines(keepends=True)
-    for index in range(len(lines) - 1, -1, -1):
-        raw_line = lines[index]
+    for raw_line in reversed(text.splitlines()):
         line = _ANSI_STYLE.sub("", raw_line).strip().strip("=").strip()
-        if _PRETTY_HEADER.fullmatch(line):
-            if not raw_line.endswith("\n"):
-                return {}
-            return _pretty_summary(lines, index)
         if _SUMMARY.fullmatch(line) is None:
             first = _COUNT.match(line)
             if line.startswith("no tests ran") or (
                 first is not None and first[2] in _OUTCOMES | {"warning", "warnings"}
             ):
-                # Pretty's rows precede their header when scanning backwards.
-                preceding = index
-                while preceding >= 0 and _ANSI_STYLE.sub("", lines[preceding]).startswith(" "):
-                    preceding -= 1
-                if preceding >= 0 and _PRETTY_HEADER.fullmatch(
-                    _ANSI_STYLE.sub("", lines[preceding]).strip()
-                ):
-                    continue
                 return {}
             continue
         counts: dict[str, int] = {}
@@ -441,25 +380,12 @@ def _configure_collection_clock(entry: Entry, environment: dict[str, str]) -> No
     environment["VFY_CORPUS_COLLECTION_CLOCK"] = value
 
 
-def _requested_environment(entry: Entry, *, runtime: bool) -> dict[str, str]:
-    requested: dict[str, str] = {}
-    for key in ("env", "run_env") if runtime else ("env",):
-        values = entry.get(key, {})
-        if not isinstance(values, dict) or any(
-            not isinstance(name, str) or not name or not isinstance(value, str)
-            for name, value in values.items()
-        ):
-            raise ValueError(f"manifest {key} must contain nonempty string keys and string values")
-        requested.update(values)
-    return requested
-
-
 def _configure_path_environment(entry: Entry, checkout: Path, environment: dict[str, str]) -> None:
     paths = entry.get("env_paths", {})
     if not isinstance(paths, dict):
         raise ValueError("manifest env_paths must be a mapping")
     root = checkout.resolve()
-    requested = _requested_environment(entry, runtime=True)
+    requested = entry.get("env", {})
     for name, value in paths.items():
         if not isinstance(name, str) or not name or not isinstance(value, str) or not value:
             raise ValueError("manifest env_paths must contain nonempty string keys and values")
@@ -472,29 +398,6 @@ def _configure_path_environment(entry: Entry, checkout: Path, environment: dict[
         environment[name] = str(resolved)
 
 
-def _configure_project_temp(entry: Entry, checkout: Path, environment: dict[str, str]) -> None:
-    """Use one short private temporary directory per checkout and project."""
-    if "TMPDIR" in _requested_environment(entry, runtime=True) or "TMPDIR" in entry.get(
-        "env_paths", {}
-    ):
-        return
-    base = (
-        Path("/tmp")
-        if os.name == "posix" and Path("/tmp").is_dir()
-        else Path(tempfile.gettempdir())
-    )
-    root = base / f"vf-{_USER}"
-    digest = hashlib.sha256(str(checkout.resolve()).encode()).hexdigest()[:12]
-    for directory in (root, root / digest):
-        directory.mkdir(mode=0o700, exist_ok=True)
-        info = directory.lstat()
-        if not stat.S_ISDIR(info.st_mode) or (
-            hasattr(os, "getuid") and (info.st_uid != os.getuid() or info.st_mode & 0o077)
-        ):
-            raise ValueError(f"corpus temporary directory is not private: {directory}")
-    environment["TMPDIR"] = str(root / digest)
-
-
 def _recorded_environment(entry: Entry, environment: dict[str, str]) -> dict[str, str | None]:
     names = [
         "PYTEST_ADDOPTS",
@@ -504,11 +407,9 @@ def _recorded_environment(entry: Entry, environment: dict[str, str]) -> dict[str
         "LANG",
         "LC_ALL",
         "TZ",
-        "TMPDIR",
     ]
     if _collection_time(entry) is not None:
         names.extend(["PYTHONPATH", "VFY_CORPUS_COLLECTION_CLOCK"])
-    names.extend(_requested_environment(entry, runtime=True))
     names.extend(entry.get("env_paths", {}))
     return {name: environment.get(name) for name in names}
 
@@ -578,52 +479,6 @@ def _cases(path: Path) -> list[list[object]]:
     ]
 
 
-def _parallel_workers(entry: Entry) -> int | None:
-    workers = entry.get("parallel_workers")
-    if workers is None:
-        return None
-    if not isinstance(workers, int) or isinstance(workers, bool) or workers < 2:
-        raise ValueError("parallel_workers must be an integer of at least two")
-    if entry.get("pytest_args", [])[-1:] != [f"--numprocesses={workers}"]:
-        raise ValueError("parallel recipe must end pytest_args with its explicit worker count")
-    return workers
-
-
-def _same_cases(stock: list[Any], vfy: list[Any], *, parallel: bool) -> bool:
-    if not parallel:
-        return stock == vfy
-    return Counter(json.dumps(case, sort_keys=True) for case in stock) == Counter(
-        json.dumps(case, sort_keys=True) for case in vfy
-    )
-
-
-def _parallel_evidence(entry: Entry, stock: dict[str, Any], vfy: dict[str, Any]) -> bool:
-    workers = _parallel_workers(entry)
-    if workers is None:
-        return False
-    stock_command = stock.get("command", [])
-    vfy_command = vfy.get("command", [])
-    if (
-        stock.get("provenance", {}).get("recipe") != _recipe(entry)
-        or len(stock_command) < 2
-        or stock_command[-2] != f"--numprocesses={workers}"
-        or not stock.get("parallel_started")
-        or [arg for arg in vfy_command if arg.startswith("--workers=")][-1:]
-        != [f"--workers={workers}"]
-        or vfy.get("vfy_workers") != workers
-        or not _verified(vfy, "vfy")
-    ):
-        raise ValueError("parallel recipe lacks verified matching worker evidence")
-    return True
-
-
-def _effective_workers(entry: Entry, override: int | None) -> int | None:
-    declared = _parallel_workers(entry)
-    if declared is not None and override not in (None, declared):
-        raise ValueError("worker override differs from parallel recipe")
-    return declared if declared is not None else override
-
-
 def _execute(
     entry: Entry,
     route: str,
@@ -634,7 +489,6 @@ def _execute(
     vfy_workers: int | None = None,
     vfy_scheduling: str | None = None,
 ) -> dict[str, object]:
-    vfy_workers = _effective_workers(entry, vfy_workers)
     _validate_work_root()
     directory = _checkout_path(entry)
     execution_directory = (directory / entry.get("cwd", ".")).resolve()
@@ -643,17 +497,15 @@ def _execute(
             f"corpus working directory resolves outside the checkout: {execution_directory}"
         )
     venv = directory / _venv(bare=bare and route == "vfy")
-    requested = _requested_environment(entry, runtime=True)
-    environment = {**os.environ, **requested}
+    environment = {**os.environ, **entry.get("env", {})}
     environment.pop("VIRTUAL_ENV", None)
     for variable in ("PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTHONPATH"):
-        if variable not in requested:
+        if variable not in entry.get("env", {}):
             environment.pop(variable, None)
     environment["PATH"] = f"{venv / 'bin'}:{environment['PATH']}"
     if route == "vfy" and vfy_source is not None:
         environment["PYTHONPATH"] = str(vfy_source)
     _configure_path_environment(entry, directory, environment)
-    _configure_project_temp(entry, directory, environment)
     _configure_collection_clock(entry, environment)
     python = str(venv / "bin/python")
     subprocess_umask = _subprocess_umask(entry)
@@ -682,8 +534,8 @@ def _execute(
     xml = (output / f"{entry['name']}.{route}.xml").resolve()
     native = (output / f"{entry['name']}.native.json").resolve()
     xml.unlink(missing_ok=True)
+    options = ["-q", "-p", "no:randomly", "-p", "no:cacheprovider"]
     if route == "pytest":
-        options = ["-q", "-p", "no:randomly", "-p", "no:cacheprovider"]
         command = [
             python,
             "-m",
@@ -701,9 +553,9 @@ def _execute(
             "-m",
             "vfy",
             "test",
+            *options,
             *extra,
             "--no-cov",
-            "-q",
             *arguments,
             *([f"--workers={vfy_workers}"] if vfy_workers is not None else []),
             *([f"--native-scheduling={vfy_scheduling}"] if vfy_scheduling is not None else []),
@@ -738,8 +590,6 @@ def _execute(
         "command": command,
         "provenance": provenance,
     }
-    if route == "vfy" and vfy_workers is not None:
-        result["vfy_workers"] = vfy_workers
     try:
         result["cases"] = _cases(xml)
         if route == "vfy":
@@ -806,14 +656,13 @@ def _route(directory: Path, name: str, route: str) -> dict[str, Any] | None:
         return None
     if route not in result:
         return None
-    text = log.read_text(encoding="utf-8")
     return {
         **result[route],
-        "counts": summary(text),
-        "parallel_started": "bringing up nodes..." in text if route == "pytest" else False,
+        "counts": summary(log.read_text(encoding="utf-8")),
         "inventory_verified": inventory.exists(),
-        "vfy_workers": result[route].get("vfy_workers")
-        or (json.loads(inventory.read_text()).get("vfy_workers") if inventory.exists() else None),
+        "vfy_workers": json.loads(inventory.read_text()).get("vfy_workers")
+        if inventory.exists()
+        else None,
         "artifact": (
             json.loads(inventory.read_text()).get("artifact") if inventory.exists() else None
         ),
@@ -933,14 +782,7 @@ def report(output: Path, pytest_results: Path | None = None) -> bool:
                 for name, version in vfy["provenance"]["distributions"].items()
                 if name not in excluded
             }
-            try:
-                parallel = _parallel_evidence(manifest().get(name, {}), stock, vfy)
-            except ValueError:
-                parallel = False
-                compatible = False
-            same = all(stock[key] == vfy[key] for key in ("exit", "counts")) and _same_cases(
-                stock["cases"], vfy["cases"], parallel=parallel
-            )
+            same = all(stock[key] == vfy[key] for key in ("exit", "counts", "cases"))
             if not compatible:
                 verdict = "incompatible provenance"
             elif stock["exit"] != 0:

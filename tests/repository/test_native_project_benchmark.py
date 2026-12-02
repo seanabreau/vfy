@@ -608,6 +608,8 @@ def test_coverage_samples_restore_controlled_tmp_path_and_match_public_reports(
 ) -> None:
     snapshot = tmp_path / "snapshot"
     project = VfyProject(snapshot)
+    project.write(".coveragerc", "[run]\nplugins = unavailable_coverage_plugin\n")
+    project.write("benchmark.coveragerc", "[run]\nbranch = true\n")
     project.write("app.py", "def value(flag):\n    if flag:\n        return 1\n    return 0\n")
     project.write(
         "test_first.py",
@@ -631,7 +633,7 @@ def test_coverage_samples_restore_controlled_tmp_path_and_match_public_reports(
         "",
         ".",
         ("test_first.py", "test_second.py"),
-        ("--cov=app", "--cov-branch"),
+        ("--cov=app", "--cov-config=benchmark.coveragerc"),
         environment=(("CONTROLLED_TEMP", str(basetemp)),),
     )
     restore_project(root, snapshot)

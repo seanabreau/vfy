@@ -1,10 +1,10 @@
 """Run sequential diagnostic timings only after matching corpus evidence.
 
-By default, samples omit corpus-added result files and check exit status and
-terminal counts. With --verify-cases, both routes write a JUnit report during
-the timed command and each sample checks cases against preflight. On Linux and
-macOS, samples also record CPU time accounted to the reaped child process. Only
-the harness-owned .vfy and .pytest_cache directories are reset between commands.
+Samples omit the corpus-added JUnit and native-result files. Each sample checks
+exit status and terminal counts, not individual outcomes or phases. Only the
+harness-owned .vfy and .pytest_cache directories are reset between commands.
+On Linux and macOS, samples also record CPU time accounted to the reaped child
+process.
 """
 
 from __future__ import annotations
@@ -186,13 +186,10 @@ def _timed_command(route: str, outcome: dict[str, Any], python: Path) -> list[st
 
 
 def _require_stock_match(
-    name: str, route: str, stock: dict[str, Any], outcome: dict[str, Any], entry: dict[str, Any]
+    name: str, route: str, stock: dict[str, Any], outcome: dict[str, Any]
 ) -> None:
-    parallel = corpus._parallel_evidence(entry, stock, outcome)
-    if any(outcome[key] != stock[key] for key in ("exit", "counts")) or not corpus._same_cases(
-        stock["cases"], outcome["cases"], parallel=parallel
-    ):
-        raise ValueError(f"{name} {route}: JUnit outcomes or counts differ from pytest")
+    if any(outcome[key] != stock[key] for key in ("exit", "counts", "cases")):
+        raise ValueError(f"{name} {route}: ordered JUnit outcomes or counts differ from pytest")
     provenance = outcome["provenance"]
     reference = stock["provenance"]
     if any(
@@ -223,10 +220,8 @@ def _check_recorded_benchmarks(
 def _check_native_receipt(name: str, route: str, directory: Path, outcome: dict[str, Any]) -> None:
     if route != "pytest":
         native = json.loads((directory / f"{name}.native.json").read_text(encoding="utf-8"))
-        if native.get("engine") != outcome["engine"] or native.get(
-            "execution_topology"
-        ) != outcome.get("execution_topology"):
-            raise ValueError(f"{name} {route}: native result differs from receipt")
+        if native.get("engine") != outcome["engine"]:
+            raise ValueError(f"{name} {route}: native result engine differs from receipt")
 
 
 def _route_gate(
@@ -280,7 +275,7 @@ def _route_gate(
     for route in list(outcomes)[1:]:
         outcome = outcomes[route]
         assert outcome is not None
-        _require_stock_match(name, route, stock, outcome, entry)
+        _require_stock_match(name, route, stock, outcome)
     bare_outcome = outcomes.get("vfy-bare")
     bare_distributions = bare_outcome["provenance"]["distributions"] if bare_outcome else {}
     _check_recorded_benchmarks(name, full, stock, bare_distributions)
@@ -335,10 +330,13 @@ def _vfy_extra(outcomes: dict[str, dict[str, Any]]) -> list[str]:
     return extras[0]
 
 
-def _environment(
-    entry: dict[str, Any], venv: Path, receipt_environment: dict[str, Any] | None = None
-) -> dict[str, str]:
-    requested = corpus._requested_environment(entry, runtime=True)
+def _environment(entry: dict[str, Any], venv: Path) -> dict[str, str]:
+    raw = entry.get("env", {})
+    if not isinstance(raw, dict):
+        raise ValueError("manifest environment must be a mapping")
+    requested = {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, str)}
+    if len(requested) != len(raw):
+        raise ValueError("manifest environment must contain string keys and values")
     if requested.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD"):
         raise ValueError("manifest disables plug-in autoload; diagnostic requires it unset")
     environment = {**os.environ, **requested}
@@ -349,8 +347,6 @@ def _environment(
             environment.pop(name, None)
     environment["PATH"] = f"{venv / 'bin'}:{environment['PATH']}"
     corpus._configure_path_environment(entry, venv.parent, environment)
-    if receipt_environment is None or "TMPDIR" in receipt_environment:
-        corpus._configure_project_temp(entry, venv.parent, environment)
     corpus._configure_collection_clock(entry, environment)
     return environment
 
@@ -451,8 +447,6 @@ def _probe(
             raise ValueError(f"installed environment changed: {python} ({key})")
     recorded_env = corpus._recorded_environment(entry, env)
     expected_env = dict(expected.get("environment", {}))
-    if "TMPDIR" not in expected_env:
-        recorded_env.pop("TMPDIR", None)
     if expected_env.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD") == "":
         expected_env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = None
     if recorded_env != expected_env:
@@ -488,10 +482,6 @@ def _sample(
     destination = output / name / f"{phase}-{index:02d}-{route}"
     destination.mkdir(parents=True, exist_ok=False)
     command = settings["command"]
-    expected_cases = settings.get("expected_cases")
-    report = destination / "cases.xml"
-    if expected_cases is not None:
-        command = [*command, f"--junitxml={report}"]
     names = {
         "PATH",
         "PYTEST_DISABLE_PLUGIN_AUTOLOAD",
@@ -502,10 +492,8 @@ def _sample(
         "LANG",
         "LC_ALL",
         "TZ",
-        "TMPDIR",
         "VFY_CORPUS_COLLECTION_CLOCK",
         *entry.get("env", {}),
-        *entry.get("run_env", {}),
         *entry.get("env_paths", {}),
     }
     (destination / "command.json").write_text(
@@ -555,16 +543,6 @@ def _sample(
     }
     if cpu_started is not None and cpu_finished is not None:
         row["cpu_ms"] = cpu_finished - cpu_started
-    if expected_cases is not None:
-        try:
-            cases = corpus._cases(report)
-        except (OSError, ET.ParseError, KeyError):
-            row["case_parity"] = False
-        else:
-            row["case_report_sha256"] = _digest(report)
-            row["case_parity"] = corpus._same_cases(
-                expected_cases, cases, parallel=settings["parallel_cases"]
-            )
     (destination / "result.json").write_text(json.dumps(row, indent=2) + "\n")
     if _coverage_report(transcript):
         raise ValueError(f"{name} {route}: sample measured coverage; see {destination}")
@@ -573,10 +551,6 @@ def _sample(
     if completed.returncode != 0 or counts != expected_counts:
         raise ValueError(
             f"{name} {route}: sample status or outcome counts changed; see {destination}"
-        )
-    if row.get("case_parity") is False:
-        raise ValueError(
-            f"{name} {route}: sample JUnit outcomes differ or are missing; see {destination}"
         )
     return row
 
@@ -601,11 +575,10 @@ def _run_package(
         outcomes["vfy-bare"]["provenance"]["distributions"] if "vfy-bare" in outcomes else {}
     )
     selected_routes = tuple(route for route in ROUTES if route in outcomes)
-    parallel_cases = corpus._parallel_evidence(entry, outcomes["pytest"], outcomes["vfy-full"])
     for route in selected_routes:
         venv = project / (".venv-bare" if route == "vfy-bare" else ".venv")
         python = venv / "bin/python"
-        env = _environment(entry, venv, outcomes[route]["provenance"]["environment"])
+        env = _environment(entry, venv)
         command = _timed_command(route, outcomes[route], python)
         if route != "pytest" and command[4 : 4 + len(vfy_extra)] != vfy_extra:
             raise ValueError(f"{name} {route}: receipt command differs from attested vfy arguments")
@@ -625,8 +598,6 @@ def _run_package(
             "command": command,
             "env": env,
             "python": python,
-            "expected_cases": outcomes[route]["cases"] if args.verify_cases else None,
-            "parallel_cases": parallel_cases,
             "benchmark_table_guard": (
                 "pytest-benchmark" in distributions and "pytest-benchmark" not in bare_distributions
             ),
@@ -707,17 +678,15 @@ def run(args: argparse.Namespace) -> bool:
     assert wheel is not None
     results: dict[str, Any] = {
         "diagnostic_only": True,
-        "per_sample_case_parity": args.verify_cases,
-        "sample_observer": "JUnit reports included in timing" if args.verify_cases else None,
+        "per_sample_case_parity": False,
         "preflight_scope": (
-            "JUnit identities/outcomes and terminal counts, in order for serial suites"
+            "ordered JUnit identities/outcomes and terminal counts; not phases or warnings"
         ),
         "source_identity_scope": "pinned HEAD and tracked diff before and after timing",
         "sample_state": "remove .vfy and .pytest_cache before each command",
         "benchmark_gate": (
             "rejects visible pytest-benchmark measurements and configured summary suppression "
-            "or profiling; enabled CodSpeed and visible coverage reports are rejected. "
-            "Arbitrary custom hooks can hide work."
+            "or profiling; enabled CodSpeed is rejected. Arbitrary custom hooks can hide work."
         ),
         "warmups": args.warmups,
         "runs": args.runs,
@@ -770,11 +739,6 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--warmups", type=int, default=1)
     parser.add_argument("--runs", type=int, default=3)
-    parser.add_argument(
-        "--verify-cases",
-        action="store_true",
-        help="include JUnit and verify case identities and outcomes in every sample",
-    )
     parser.add_argument("names", nargs="*")
     raise SystemExit(0 if run(parser.parse_args()) else 1)
 

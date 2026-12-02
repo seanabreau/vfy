@@ -9,7 +9,6 @@ import select
 import subprocess
 import sys
 import sysconfig
-import uuid
 from pathlib import Path
 from types import ModuleType
 
@@ -83,22 +82,6 @@ def test_summary_preserves_pytest_outcome_counts(
 )
 def test_summary_rejects_invalid_final_outcomes(corpus: ModuleType, last_summary: str) -> None:
     assert corpus.summary(f"2 passed in 0.10s\n{last_summary}\n") == {}
-
-
-def test_pretty_summary_reads_real_multiline_result_and_rejects_damaged_rows(
-    corpus: ModuleType,
-) -> None:
-    result = ".........                                                                [100%]\n"
-    result += "Results (18.73s):\n      1444 passed\n         5 skipped\n"
-    assert corpus.summary(result) == {"passed": 1444, "skipped": 5}
-    for suffix in (
-        "         5 skipped",
-        "         5 skipped\n         1 skipped\n",
-        "         5 skipped\n         1 mysterious\n",
-        "         5 skipp\n",
-    ):
-        assert corpus.summary("Results (18.73s):\n      1444 passed\n" + suffix) == {}
-    assert corpus.summary("Results (18.73s):\n") == {}
 
 
 @pytest.fixture
@@ -192,41 +175,6 @@ def test_distributed_report_requires_observed_workers(
         result_path.write_text(json.dumps(result))
         assert not corpus.report(recorded_pair)
         assert "unverified (requested workers=2, observed topology=" in capsys.readouterr().out
-
-
-@pytest.mark.skipif(os.name == "nt", reason="corpus environments use POSIX bin/python paths")
-def test_parallel_recipe_requires_workers_and_compares_case_multiplicity(
-    recorded_pair: Path, corpus: ModuleType, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    path = recorded_pair / "example.json"
-    result = json.loads(path.read_text())
-    entry = {"name": "example", "parallel_workers": 2, "pytest_args": ["--numprocesses=2"]}
-    monkeypatch.setattr(corpus, "manifest", lambda: {"example": entry})
-    for route in ("pytest", "vfy"):
-        result[route]["provenance"]["recipe"] = corpus._recipe(entry)
-    result["pytest"]["command"].insert(-1, "--numprocesses=2")
-    result["vfy"]["command"].insert(-2, "--workers=2")
-    result["vfy"]["vfy_workers"] = 2
-    result["vfy"]["execution_topology"] = {
-        "requested_workers": 2,
-        "active_workers": 2,
-        "worker_pids": [101, 102],
-    }
-    result["vfy"]["cases"].reverse()
-    log = recorded_pair / "example.pytest.log"
-    log.write_text("bringing up nodes...\n" + log.read_text())
-    path.write_text(json.dumps(result))
-    assert corpus.report(recorded_pair)
-    monkeypatch.setattr(corpus, "manifest", dict)
-    assert not corpus.report(recorded_pair)
-    monkeypatch.setattr(corpus, "manifest", lambda: {"example": entry})
-    result["vfy"]["cases"][0] = result["vfy"]["cases"][1]
-    path.write_text(json.dumps(result))
-    assert not corpus.report(recorded_pair)
-    result["vfy"]["cases"] = list(reversed(result["pytest"]["cases"]))
-    result["pytest"]["command"][-2] = "--numprocesses=1"
-    path.write_text(json.dumps(result))
-    assert not corpus.report(recorded_pair)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="corpus environments use POSIX bin/python paths")
@@ -458,7 +406,6 @@ def test_report_rejects_historical_counts_without_execution_evidence(
 def test_relative_source_is_anchored_to_invocation_directory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
     source = tmp_path / "python/vfy"
     source.parent.mkdir()
     vfy_spec = importlib.util.find_spec("vfy")
@@ -537,134 +484,6 @@ def test_preparation_rebuilds_existing_and_failed_environments(
     installs = [command for command in commands if command[1:3] == ["pip", "install"]]
     assert "example==1" in installs[0]
     assert "example==2" in installs[1]
-
-
-def test_preparation_applies_recipe_environment_to_full_and_bare_commands(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, corpus: ModuleType
-) -> None:
-    project = tmp_path / "example"
-    project.mkdir()
-    monkeypatch.setattr(corpus, "SOURCES", tmp_path)
-    monkeypatch.setattr(corpus, "_checkout", lambda _entry: project)
-    calls: list[tuple[object, object, object]] = []
-
-    def run(
-        command: list[str] | str,
-        cwd: Path | None = None,
-        env: dict[str, str] | None = None,
-        timeout: float | None = None,
-        *,
-        subprocess_umask: int | None = None,
-    ) -> subprocess.CompletedProcess[str]:
-        calls.append((command, cwd, env))
-        if isinstance(command, list) and command[:2] == ["uv", "venv"]:
-            (project / command[-1]).mkdir(exist_ok=True)
-        return subprocess.CompletedProcess(command, 0, "")
-
-    monkeypatch.setattr(corpus, "_run", run)
-    entry = {
-        "name": "example",
-        "install": ["."],
-        "pre": ["prepare-project"],
-        "env": {"UV_NO_CONFIG": "1"},
-    }
-    assert corpus.prepare(entry, bare=True) == ""
-    assert len(calls) == 7
-    assert all(
-        cwd == project and isinstance(env, dict) and env.get("UV_NO_CONFIG") == "1"
-        for _, cwd, env in calls
-    )
-
-
-def test_execution_only_environment_is_recorded_and_not_used_in_preparation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, corpus: ModuleType
-) -> None:
-    project = tmp_path / "example"
-    project.mkdir()
-    (project / ".venv").symlink_to(sys.prefix, target_is_directory=True)
-    (project / "test_env.py").write_text(
-        "import os\ndef test_value(): assert os.environ['CORPUS_TEST_RUN_ENV'] == 'during-run'\n"
-    )
-    output = tmp_path / "out"
-    output.mkdir()
-    monkeypatch.setattr(corpus, "SOURCES", tmp_path)
-    monkeypatch.setattr(corpus, "_checkout", lambda _entry: project)
-    monkeypatch.setenv("CORPUS_TEST_RUN_ENV", "during-setup")
-    entry = {"name": "example", "install": ["."], "run_env": {"CORPUS_TEST_RUN_ENV": "during-run"}}
-    with monkeypatch.context() as setup:
-        calls = []
-
-        def run(
-            command: list[str], cwd: Path, env: dict[str, str], *_args: object
-        ) -> subprocess.CompletedProcess[str]:
-            calls.append(env["CORPUS_TEST_RUN_ENV"])
-            return subprocess.CompletedProcess(command, 0, "")
-
-        setup.setattr(corpus, "_run", run)
-        assert corpus.prepare(entry) == ""
-        assert calls == ["during-setup", "during-setup"]
-    result = corpus._execute(entry, "pytest", output, bare=False, vfy_source=None)
-    assert result["exit"] == 0
-    assert result["counts"] == {"passed": 1}
-    assert result["provenance"]["environment"]["CORPUS_TEST_RUN_ENV"] == "during-run"
-    assert Path(result["provenance"]["environment"]["TMPDIR"]).is_dir()
-
-
-@pytest.mark.skipif(os.name != "posix", reason="short POSIX temporary paths and permissions")
-def test_project_temporary_directories_are_short_private_and_distinct(
-    tmp_path: Path, corpus: ModuleType
-) -> None:
-    first = {"TMPDIR": "/inherited"}
-    second = {"TMPDIR": "/inherited"}
-    corpus._configure_project_temp({"name": "first"}, tmp_path / "first", first)
-    corpus._configure_project_temp({"name": "second"}, tmp_path / "second", second)
-    assert first["TMPDIR"] != second["TMPDIR"]
-    assert len(first["TMPDIR"].encode()) < 60
-    assert Path(first["TMPDIR"]).stat().st_mode & 0o777 == 0o700
-    again: dict[str, str] = {}
-    corpus._configure_project_temp({"name": "first"}, tmp_path / "first", again)
-    assert again == first
-
-
-def test_project_temp_files_do_not_leak_between_child_processes(
-    tmp_path: Path, corpus: ModuleType
-) -> None:
-    common = tmp_path / "inherited"
-    common.mkdir()
-    marker = f"corpus-marker-{uuid.uuid4().hex}"
-    program = (
-        "from pathlib import Path; import tempfile; "
-        f"p = Path(tempfile.gettempdir()) / {marker!r}; "
-        "assert not p.exists(); p.write_text('marker'); print(p)"
-    )
-    markers = []
-    for name in ("first", "second"):
-        environment = {**os.environ, "TMPDIR": str(common)}
-        corpus._configure_project_temp({"name": name}, tmp_path / name, environment)
-        completed = subprocess.run(
-            [sys.executable, "-c", program],
-            env=environment,
-            text=True,
-            capture_output=True,
-            check=True,
-        )
-        markers.append(Path(completed.stdout.strip()))
-    assert markers[0] != markers[1]
-    assert all(path.read_text() == "marker" for path in markers)
-    for path in markers:
-        path.unlink()
-
-
-@pytest.mark.parametrize("key", ["env", "run_env", "env_paths"])
-def test_explicit_project_temporary_directory_is_preserved(
-    tmp_path: Path, corpus: ModuleType, key: str
-) -> None:
-    entry = {"name": "example", key: {"TMPDIR": "custom"}}
-    environment = {"TMPDIR": "custom"}
-    corpus._configure_path_environment(entry, tmp_path, environment)
-    before = dict(environment)
-    corpus._configure_project_temp(entry, tmp_path, environment)
-    assert environment == before
 
 
 def test_preparation_removes_prior_run_state_before_git_versioning(
@@ -893,3 +712,27 @@ def test_checkout_symlink_cannot_escape_managed_sources(
     with pytest.raises(ValueError, match="checkout resolves outside"):
         corpus._execute({"name": "example"}, "pytest", tmp_path, bare=False, vfy_source=None)
     assert marker.read_text() == "keep"
+
+
+def test_both_execution_routes_disable_the_same_plugins(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, corpus: ModuleType
+) -> None:
+    project = tmp_path / "example"
+    project.mkdir()
+    (project / ".venv").symlink_to(sys.prefix, target_is_directory=True)
+    (project / "test_plugins.py").write_text(
+        """def test_disabled(pytestconfig):
+    assert pytestconfig.pluginmanager.is_blocked("randomly")
+    assert pytestconfig.pluginmanager.is_blocked("cacheprovider")
+"""
+    )
+    output = tmp_path / "out"
+    output.mkdir()
+    monkeypatch.setattr(corpus, "SOURCES", tmp_path)
+    monkeypatch.setattr(corpus, "_checkout", lambda _entry: project)
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+    monkeypatch.delenv("CORPUS_VFY_ARGS", raising=False)
+    for route in ("pytest", "vfy"):
+        result = corpus._execute({"name": "example"}, route, output, bare=False, vfy_source=None)
+        assert result["exit"] == 0, (output / f"example.{route}.log").read_text()
+        assert result["counts"] == {"passed": 1}
