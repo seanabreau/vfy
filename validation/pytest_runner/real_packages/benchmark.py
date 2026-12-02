@@ -2,9 +2,9 @@
 
 By default, samples omit corpus-added result files and check exit status and
 terminal counts. With --verify-cases, both routes write a JUnit report during
-the timed command and each sample checks cases against preflight. POSIX samples
-also record CPU time accounted to the reaped child process. Only the
-harness-owned .vfy and .pytest_cache directories are reset between commands.
+the timed command and each sample checks cases against preflight. On Linux and
+macOS, samples also record CPU time accounted to the reaped child process. Only
+the harness-owned .vfy and .pytest_cache directories are reset between commands.
 """
 
 from __future__ import annotations
