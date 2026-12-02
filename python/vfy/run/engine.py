@@ -182,7 +182,9 @@ def _unsupported_explicit_pytest_plugins(configured_plugins: Sequence[str]) -> t
     unknown = {name for name in unknown if not _pytest_builtin_plugin(name)}
     if not unknown:
         return ()
-    admitted = native_compatible_plugin_names(native_compatible_entry_points())
+    admitted = native_compatible_plugin_names(
+        native_compatible_entry_points(requested_names=unknown)
+    )
     return tuple(sorted(unknown - admitted))
 
 

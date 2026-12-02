@@ -154,8 +154,7 @@ def test_env_admission_requires_exact_reviewed_distribution() -> None:
         distribution = cast(
             "Distribution",
             SimpleNamespace(
-                metadata={"Name": distribution_name},
-                version=version,
+                metadata={"Name": distribution_name, "Version": version},
                 entry_points=[entry],
                 files=None,
             ),

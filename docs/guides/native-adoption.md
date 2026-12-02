@@ -168,6 +168,15 @@ its environment settings before conftests load. Use `-p no:env` or disable
 plugin autoload to opt out. The reviewed plugin must come from the active
 installation; other versions and project-local copies are not supported.
 
+### Use pytest-examples
+
+`--engine=pytest-native` loads the installed pytest-examples entry point.
+Use `-p examples` for explicit loading or `-p no:examples` to disable it.
+When Platformdirs is also enabled, load it first with `-p platformdirs -p examples`.
+The `eval_example` fixture, `--update-examples`, and its summary options come
+from the plug-in. Use a serial run when several tests update examples in the
+same file.
+
 ### Use pytest-randomly
 
 The independent engine loads the installed pytest-randomly entry point.

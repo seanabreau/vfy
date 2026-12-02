@@ -666,7 +666,17 @@ def package_version() -> str: ...
 _PYTEST_TRIO_VERSION: Final[str]
 
 def pytest_plugin_version_supported(
-    plugin: Literal["benchmark", "mock", "random-order", "randomly", "timeout", "trio", "xdist"],
+    plugin: Literal[
+        "benchmark",
+        "env",
+        "examples",
+        "mock",
+        "random-order",
+        "randomly",
+        "timeout",
+        "trio",
+        "xdist",
+    ],
     version: str,
 ) -> bool: ...
 def pytest_coverage_failure_message(total: float, threshold: float, precision: int) -> str: ...

@@ -80,6 +80,7 @@ pub(super) struct FixtureDefinitionAttributes {
 struct BindingObjects {
     callable: Py<PyAny>,
     argnames: Py<PyTuple>,
+    argnames_override: Option<Py<PyAny>>,
     params: Py<PyAny>,
     ids: Py<PyAny>,
     finalizers: Py<PyList>,
@@ -121,6 +122,7 @@ impl NativeFixtureBinding {
                 objects: Mutex::new(Some(BindingObjects {
                     callable,
                     argnames,
+                    argnames_override: None,
                     params,
                     ids,
                     finalizers: PyList::empty(py).unbind(),
@@ -141,6 +143,24 @@ impl NativeFixtureBinding {
 
     pub(super) fn callable(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
         self.object(|objects| objects.callable.clone_ref(py))
+    }
+
+    pub(super) fn dependency_override(&self, py: Python<'_>) -> PyResult<Option<Vec<String>>> {
+        let value = self.object(|objects| {
+            objects
+                .argnames_override
+                .as_ref()
+                .map(|value| value.clone_ref(py))
+        })?;
+        value
+            .map(|value| {
+                value
+                    .bind(py)
+                    .try_iter()?
+                    .map(|name| name?.extract())
+                    .collect()
+            })
+            .transpose()
     }
 
     /// The explicit parameter IDs, or `None` when the definition declares none.
@@ -293,8 +313,34 @@ impl NativeFixtureBinding {
     }
 
     #[getter]
-    fn argnames(&self, py: Python<'_>) -> PyResult<Py<PyTuple>> {
-        self.object(|objects| objects.argnames.clone_ref(py))
+    fn argnames(&self, py: Python<'_>) -> PyResult<Py<PyAny>> {
+        self.object(|objects| {
+            objects.argnames_override.as_ref().map_or_else(
+                || objects.argnames.clone_ref(py).into_any(),
+                |value| value.clone_ref(py),
+            )
+        })
+    }
+
+    #[setter(argnames)]
+    fn set_argnames(&self, argnames: Py<PyAny>) -> PyResult<()> {
+        let (previous, redundant) = {
+            let mut guard = self.objects.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(objects) = guard.as_mut() else {
+                drop(guard);
+                return Err(PyAssertionError::new_err(
+                    "fixture binding has been cleared",
+                ));
+            };
+            if objects.argnames.as_ptr() == argnames.as_ptr() {
+                (objects.argnames_override.take(), Some(argnames))
+            } else {
+                (objects.argnames_override.replace(argnames), None)
+            }
+        };
+        drop(previous);
+        drop(redundant);
+        Ok(())
     }
 
     #[getter]
@@ -357,6 +403,9 @@ impl NativeFixtureBinding {
         {
             visit.call(&objects.callable)?;
             visit.call(&objects.argnames)?;
+            if let Some(argnames) = &objects.argnames_override {
+                visit.call(argnames)?;
+            }
             visit.call(&objects.params)?;
             visit.call(&objects.ids)?;
             visit.call(&objects.finalizers)?;

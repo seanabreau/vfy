@@ -62,6 +62,8 @@ class Module(_NativeNode, File, PyCollector):
 
     @property
     def obj(self) -> object:
+        if (obj := getattr(self, "_obj", None)) is not None:
+            return obj
         return self._vfy_arena.module_object(self)
 
     @obj.setter

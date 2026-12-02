@@ -53,6 +53,32 @@ _OPTIONS = (
 )
 
 
+@requires_native_pytest
+@pytest.mark.parametrize("coverage_file", [None, "custom.coverage"])
+def test_no_cov_preserves_child_coverage_file(tmp_path: Path, coverage_file: str | None) -> None:
+    for engine in ("stock", "native"):
+        project = VfyProject(tmp_path / engine)
+        project.write(
+            "test_child.py",
+            """import os
+import subprocess
+import sys
+
+def test_child(tmp_path):
+    (tmp_path / 'sample.py').write_text('answer = 42\\n')
+    subprocess.run([sys.executable, '-m', 'coverage', 'run', 'sample.py'],
+                   cwd=tmp_path, check=True)
+    assert (tmp_path / os.environ['EXPECTED_FILE']).is_file()
+""",
+        )
+        project.run_engine(
+            engine,
+            "-q",
+            env={"COVERAGE_FILE": coverage_file, "EXPECTED_FILE": coverage_file or ".coverage"},
+        ).expect(0)
+        assert not (project.root / (coverage_file or ".coverage")).exists()
+
+
 @pytest.mark.parametrize("data_file_source", ["config", "environment"])
 @pytest.mark.parametrize("configured", [True, False])
 def test_get_option_matches_coverage_py(

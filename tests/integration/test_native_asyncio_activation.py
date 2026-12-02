@@ -54,6 +54,7 @@ def test_blocked_asyncio_adapter_leaves_marked_coroutines_unhandled(
         project.write(
             "test_sync.py",
             dedent("""\
+                import sys
                 from pathlib import Path
                 import pytest
 
@@ -62,6 +63,7 @@ def test_blocked_asyncio_adapter_leaves_marked_coroutines_unhandled(
                     return 'project value'
 
                 def test_sync(request):
+                    assert 'vfy.asyncio_plugin' not in sys.modules
                     assert request.getfixturevalue('event_loop_policy') == 'project value'
                     Path('ran-sync').touch()
                 """),

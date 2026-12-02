@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, Literal, cast
 
 import pytest
@@ -21,20 +21,11 @@ if TYPE_CHECKING:
 class _AsyncioHooks:
     @pytest.hookspec(firstresult=True)
     def pytest_asyncio_loop_factories(self, config: Config, item: Item) -> None:
-        """Declare the pytest-asyncio hook so its use gets a diagnostic from the engine."""
+        """Declare the pytest-asyncio loop factory hook."""
 
 
 def pytest_addhooks(pluginmanager: PluginManager) -> None:
     pluginmanager.add_hookspecs(_AsyncioHooks)
-
-
-def pytest_collection_modifyitems(config: Config) -> None:
-    """Reject the loop-factory hook; the marker argument is rejected during collection."""
-    if config.hook.pytest_asyncio_loop_factories.get_hookimpls():
-        raise native._pytest.IndependentUsageError(
-            "pytest_asyncio_loop_factories is not supported by the independent engine; "
-            "use --engine=pytest-native"
-        )
 
 
 def pytest_addoption(parser: Parser) -> None:
@@ -80,15 +71,23 @@ unused_tcp_port_factory = pytest.fixture(scope="session")(asyncio_runtime.unused
 unused_udp_port_factory = pytest.fixture(scope="session")(asyncio_runtime.unused_udp_port_factory)
 
 
+@pytest.fixture(scope="session")
+def _asyncio_loop_factory(
+    request: NativeIndependentRequest,
+) -> Callable[[], asyncio.AbstractEventLoop] | None:
+    return cast("Callable[[], asyncio.AbstractEventLoop] | None", getattr(request, "param", None))
+
+
 def _runner_fixture(scope: Literal["function", "class", "module", "package", "session"]) -> object:
     def acquire(
         request: NativeIndependentRequest,
         event_loop_policy: asyncio.AbstractEventLoopPolicy,
+        _asyncio_loop_factory: Callable[[], asyncio.AbstractEventLoop] | None,
     ) -> Iterator[asyncio.Runner]:
         config = cast("Config", request.config)
         option = config.getoption("asyncio_debug")
         debug = cast("bool", config.getini("asyncio_debug") if option is None else option)
-        with _runner_lifetime(event_loop_policy, None, debug) as runner:
+        with _runner_lifetime(event_loop_policy, _asyncio_loop_factory, debug) as runner:
             yield runner
 
     return pytest.fixture(scope=scope, name=f"_{scope}_scoped_runner")(acquire)
