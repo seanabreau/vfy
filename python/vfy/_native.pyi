@@ -4,7 +4,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from os import PathLike
 from types import CodeType
-from typing import Literal, Self, TypedDict
+from typing import Final, Literal, Self, TypedDict
 
 from . import _pytest_native as _pytest
 from .config_types import ResolvedCommand
@@ -662,9 +662,20 @@ def green_git_head(ignored: Sequence[str]) -> str | None: ...
 def load_config_json(path: str | None = None, start: str | None = None) -> str: ...
 def load_vfy_config_json(path: str | None = None, start: str | None = None) -> str: ...
 def package_version() -> str: ...
+
+_PYTEST_TRIO_VERSION: Final[str]
+
 def pytest_plugin_version_supported(
     plugin: Literal[
-        "benchmark", "env", "examples", "mock", "random-order", "randomly", "timeout", "xdist"
+        "benchmark",
+        "env",
+        "examples",
+        "mock",
+        "random-order",
+        "randomly",
+        "timeout",
+        "trio",
+        "xdist",
     ],
     version: str,
 ) -> bool: ...

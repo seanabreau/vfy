@@ -54,6 +54,7 @@ from .timeout_support import (
     pytest_timeout_supported_version as _pytest_timeout_supported_version,
     trusted_pytest_timeout_plugin,
 )
+from .trio_support import trusted_pytest_trio_plugin
 from .vfy_bridge import _vfy_bridge_plugin
 from .worker_completion import _NativeWorkerCompletionRecorder
 from .xdist_cache import XdistCacheReporter
@@ -325,6 +326,7 @@ def _trusted_native_adapter(plugin: object, plugin_name: str, manager: PytestPlu
         or _validated_platformdirs_plugin(plugin, plugin_name, manager)
         or _validated_pytest_timeout_plugin(plugin, plugin_name)
         or trusted_pytest_benchmark_plugin(plugin, plugin_name)
+        or trusted_pytest_trio_plugin(plugin, plugin_name)
     )
 
 

@@ -157,6 +157,7 @@ _NATIVE_POLICY_ENTRY_POINTS = frozenset(
         "pytest_mock",
         "slipcover",
         "timeout",
+        "trio",
         "xdist",
         "xdist.looponfail",
     }

@@ -42,6 +42,10 @@ from vfy._pytest.timeout_support import (
     pytest_timeout_installed,
     pytest_timeout_supported_version,
 )
+from vfy._pytest.trio_support import (
+    PYTEST_TRIO_PLUGIN_NAMES,
+    pytest_trio_entrypoint_installed,
+)
 from vfy._pytest.xdist_support import (
     XDIST_PLUGIN_NAMES,
     XDIST_VERSION_RANGE,
@@ -55,7 +59,12 @@ from vfy.independent.configuration import (
     unavailability_reason,
     validate,
 )
-from vfy.native import NativeTestInvocation, pytest_version_less_than, resolve_pytest_configuration
+from vfy.native import (
+    PYTEST_TRIO_VERSION,
+    NativeTestInvocation,
+    pytest_version_less_than,
+    resolve_pytest_configuration,
+)
 
 if TYPE_CHECKING:
     from vfy.native_types import (
@@ -124,7 +133,9 @@ def _native_runner_unavailability_reason(
     return None
 
 
-def _native_packaged_pytest_plugins(admitted: frozenset[tuple[str, str]]) -> set[str]:
+def _native_packaged_pytest_plugins(
+    admitted: frozenset[tuple[str, str]], *, inspect_trio_requests: Sequence[str] = ()
+) -> set[str]:
     """Return plug-ins accepted by the native engine in this process."""
     packaged = {
         "vfy.pytest_plugin",
@@ -135,6 +146,7 @@ def _native_packaged_pytest_plugins(admitted: frozenset[tuple[str, str]]) -> set
         *PLATFORMDIRS_PLUGIN_NAMES,
         *PYTEST_MOCK_PLUGIN_NAMES,
         *PYTEST_TIMEOUT_PLUGIN_NAMES,
+        *PYTEST_TRIO_PLUGIN_NAMES,
         *PYTEST_BENCHMARK_PLUGIN_NAMES,
         *XDIST_PLUGIN_NAMES,
         *native_compatible_plugin_names(admitted),
@@ -143,6 +155,10 @@ def _native_packaged_pytest_plugins(admitted: frozenset[tuple[str, str]]) -> set
         packaged.add("vfy.mutation")
     if os.environ.get("VFY_MUTATION_TEST_ISOLATION") == "file":
         packaged.add("vfy.mutation_parallel")
+    if PYTEST_TRIO_PLUGIN_NAMES.intersection(inspect_trio_requests) and not (
+        pytest_trio_entrypoint_installed()
+    ):
+        packaged.difference_update(PYTEST_TRIO_PLUGIN_NAMES)
     return packaged
 
 
@@ -262,6 +278,11 @@ def _native_engine_ineligibility(
             f"the native pytest engine requires pytest-timeout{PYTEST_TIMEOUT_VERSION_RANGE}; "
             "pass -p no:timeout to run without it"
         )
+    if (
+        PYTEST_TRIO_PLUGIN_NAMES.intersection(configuration.plugins)
+        and not pytest_trio_entrypoint_installed()
+    ):
+        return f"the native pytest engine requires an installed pytest-trio=={PYTEST_TRIO_VERSION}"
     if (
         PLATFORMDIRS_PLUGIN_NAMES.intersection(configuration.plugins)
         or _native_platformdirs_plugin_args(configuration, ())
@@ -435,7 +456,9 @@ def native_plugin_plan(
     if inventory == "none" or (inventory == "omissions" and not autoload):
         return adapter_args, []
     requested = set(configuration.plugins)
-    packaged = _native_packaged_pytest_plugins(admitted)
+    packaged = _native_packaged_pytest_plugins(
+        admitted, inspect_trio_requests=configuration.plugins if inventory == "all" else ()
+    )
     compatible = native_compatible_plugin_names(admitted)
     adapters = requested | set(plugin_names) | set(_pytest_plugin_names(adapter_args))
     statuses: dict[tuple[str, str], NativePluginStatus] = {}
@@ -446,6 +469,13 @@ def native_plugin_plan(
         if name == "timeout" and name in adapters:
             # A module-name block does not block the upstream entry point.
             disabled = "no:timeout" in requested
+        elif aliases == PYTEST_TRIO_PLUGIN_NAMES:
+            choices = {
+                option.removeprefix("no:"): not option.startswith("no:")
+                for option in configuration.plugins
+                if option.removeprefix("no:") in aliases
+            }
+            disabled = bool(choices) and not any(choices.values())
         status: Literal["loaded", "replaced", "omitted"] = "omitted"
         reason = "native execution does not autoload this installed plug-in"
         if disabled:

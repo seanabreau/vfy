@@ -369,7 +369,9 @@ def _diagnostics_pytest_conflicts(
             }
         )
         xdist_conflicts.append(action)
-    packaged = _native_packaged_pytest_plugins(native_compatible_entry_points())
+    packaged = _native_packaged_pytest_plugins(
+        native_compatible_entry_points(), inspect_trio_requests=(*plugin_names, *env_plugins)
+    )
     if not pytest_mock_supported_version():
         packaged.difference_update(PYTEST_MOCK_PLUGIN_NAMES)
     if not pytest_timeout_supported_version():
