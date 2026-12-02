@@ -76,13 +76,18 @@ def run_async_fixture(
     context = _FixtureContext()
     if inspect.isasyncgenfunction(function):
         generator = cast(AsyncIterator[object], function(*args, **kwargs))
-        pending = anext(generator)
+        pending = None
     elif inspect.iscoroutinefunction(function):
         pending = cast(Awaitable[object], function(*args, **kwargs))
     else:
         raise TypeError("Expected an async fixture callable")
 
     async def acquire() -> object:
+        if generator is not None:
+            # The asyncio runner must own the generator's first-iteration hook,
+            # even when a foreign event loop calls into this runner.
+            return await anext(generator)
+        assert pending is not None
         return await pending
 
     value = runner.run(acquire(), context=context.task)

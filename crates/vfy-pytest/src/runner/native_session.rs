@@ -704,6 +704,10 @@ fn prepare_native_execution(
     let compile_ms = compile_started.elapsed().as_secs_f64() * 1_000.0;
     let report_locations = suite.report_locations.take();
     let lifecycle_service = LifecycleService::new(items)?;
+    suite.trio_fixture_hook = lifecycle_service
+        .trio_fixture_hook
+        .as_ref()
+        .map(|hook| hook.clone_ref(py));
     let compatibility = PytestCompatibilityPolicy::from_items(py, items)?;
     let runtime = SharedRuntime::new(Runtime {
         suite,

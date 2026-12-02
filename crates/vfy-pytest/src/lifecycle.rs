@@ -5,7 +5,7 @@ use crate::warnings::WarningService;
 use pyo3::exceptions::{PyNameError, PyRuntimeError, PyStopIteration, PyTypeError};
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::{PyAny, PyDict, PyFunction, PyString, PyTuple};
+use pyo3::types::{PyAny, PyDict, PyFunction, PyList, PyModule, PyString, PyTuple};
 use vfy_core::test_execution::ExecutionPhase;
 
 #[derive(Clone, Copy)]
@@ -314,6 +314,25 @@ pub(crate) struct LifecycleService {
     xfail_globals: [Option<HookGlobals>; 2],
     // pytest-timeout's `--session-timeout` sets `session.shouldfail`.
     session_stops: bool,
+    pub(crate) trio_fixture_hook: Option<Py<PyAny>>,
+    trio_benchmark_wrapper: Option<PhaseHook>,
+}
+
+fn registered_trio<'py>(manager: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyAny>>> {
+    let py = manager.py();
+    for name in ["trio", "pytest_trio.plugin"] {
+        let plugin = manager.call_method1(intern!(py, "getplugin"), (name,))?;
+        if plugin.is_exact_instance_of::<PyModule>()
+            && plugin
+                .getattr(intern!(py, "__name__"))?
+                .extract::<String>()?
+                == "pytest_trio.plugin"
+        {
+            // Python's native registration policy verifies these plug-in aliases.
+            return Ok(Some(plugin));
+        }
+    }
+    Ok(None)
 }
 
 impl LifecycleService {
@@ -326,12 +345,19 @@ impl LifecycleService {
             current_test_globals: std::array::from_fn(|_| None),
             xfail_globals: std::array::from_fn(|_| None),
             session_stops: false,
+            trio_fixture_hook: None,
+            trio_benchmark_wrapper: None,
         };
         let Some(first) = items.try_iter()?.next() else {
             return Ok(service);
         };
         let config = first?.getattr(intern!(py, "config"))?;
         let manager = config.getattr(intern!(py, "pluginmanager"))?;
+        let trio = registered_trio(&manager)?;
+        service.trio_fixture_hook = trio
+            .as_ref()
+            .map(|module| module.getattr("pytest_fixture_setup").map(Bound::unbind))
+            .transpose()?;
         service.protocols = ProtocolHooks::new(&config)?;
         let timeout = TIMEOUT_PLUGIN_NAMES
             .iter()
@@ -351,24 +377,7 @@ impl LifecycleService {
                 arguments: PhaseHookArguments::Item,
             });
         }
-        if BENCHMARK_PLUGIN_NAMES
-            .iter()
-            .map(|name| manager.call_method1(intern!(py, "getplugin"), (name,)))
-            .collect::<PyResult<Vec<_>>>()?
-            .iter()
-            .any(|plugin| !plugin.is_none())
-        {
-            // Upstream marks its fixture skipped from `pytest_runtest_makereport`,
-            // which native execution does not call; vfy's wrapper sets the flag.
-            service.phases[1].push(PhaseHook {
-                function: py
-                    .import(intern!(py, "vfy._pytest.benchmark_support"))?
-                    .getattr(intern!(py, "pytest_runtest_call"))?
-                    .unbind(),
-                style: HookStyle::Wrapper,
-                arguments: PhaseHookArguments::Item,
-            });
-        }
+        service.configure_benchmark_wrapper(&manager)?;
         for (index, name) in ["setup", "call", "teardown"].iter().enumerate() {
             let implementations = config
                 .getattr(intern!(py, "hook"))?
@@ -393,6 +402,17 @@ impl LifecycleService {
                 {
                     service.project_phases[index] = true;
                 }
+                if index == 1
+                    && let Some(trio) = &trio
+                    && implementation.getattr(intern!(py, "plugin"))?.is(trio)
+                {
+                    service.project_phases[index] = true;
+                    service.phases[index].push(PhaseHook {
+                        function: implementation.getattr(intern!(py, "function"))?.unbind(),
+                        style: HookStyle::of(&implementation)?,
+                        arguments: PhaseHookArguments::Item,
+                    });
+                }
                 if matches!(plugin.as_str(), "threadexception" | "unraisableexception") {
                     let names: Vec<String> =
                         implementation.getattr(intern!(py, "argnames"))?.extract()?;
@@ -414,6 +434,34 @@ impl LifecycleService {
             }
         }
         Ok(service)
+    }
+
+    fn configure_benchmark_wrapper(&mut self, manager: &Bound<'_, PyAny>) -> PyResult<()> {
+        let py = manager.py();
+        if BENCHMARK_PLUGIN_NAMES
+            .iter()
+            .map(|name| manager.call_method1(intern!(py, "getplugin"), (name,)))
+            .collect::<PyResult<Vec<_>>>()?
+            .iter()
+            .any(|plugin| !plugin.is_none())
+        {
+            // Native execution does not call `pytest_runtest_makereport`,
+            // so this reporting adapter marks skipped fixtures.
+            let hook = PhaseHook {
+                function: py
+                    .import(intern!(py, "vfy._pytest.benchmark_support"))?
+                    .getattr(intern!(py, "pytest_runtest_call"))?
+                    .unbind(),
+                style: HookStyle::Wrapper,
+                arguments: PhaseHookArguments::Item,
+            };
+            if self.trio_fixture_hook.is_some() {
+                self.trio_benchmark_wrapper = Some(hook);
+            } else {
+                self.phases[1].push(hook);
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn evaluate_xfail_marks<'py>(
@@ -555,7 +603,6 @@ impl LifecycleService {
         item: &Bound<'_, PyAny>,
         phase: ExecutionPhase,
     ) -> PyResult<PhaseContext<'_>> {
-        let py = item.py();
         let index = match phase {
             ExecutionPhase::Setup => 0,
             ExecutionPhase::Call => 1,
@@ -572,16 +619,57 @@ impl LifecycleService {
             cursor: 0,
             nextitem: None,
         };
+        if phase == ExecutionPhase::Call && self.trio_fixture_hook.is_some() {
+            if let Err(error) = self.enter_trio_call_wrappers(item, &mut context) {
+                context.finish(item, Some(&error))?;
+                return Err(error);
+            }
+            return Ok(context);
+        }
         // Pluggy invokes implementations in reverse registration order. Older
         // pytest versions use wrappers; newer versions drain configured queues.
         for hook in self.phases[index].iter().rev() {
             if hook.style.wraps() {
-                let protocol = hook.call(item, None)?;
-                protocol.call_method0(intern!(py, "__next__"))?;
-                context.wrappers.push(protocol.unbind(), hook.style);
+                context.enter_wrapper(item, hook)?;
             }
         }
         Ok(context)
+    }
+
+    fn enter_trio_call_wrappers(
+        &self,
+        item: &Bound<'_, PyAny>,
+        context: &mut PhaseContext<'_>,
+    ) -> PyResult<()> {
+        let py = item.py();
+        let get_marker = intern!(py, "get_closest_marker");
+        if !item.call_method1(get_marker, ("trio",))?.is_none()
+            && !item.call_method1(get_marker, ("asyncio",))?.is_none()
+        {
+            return Err(PyRuntimeError::new_err(
+                "native pytest cannot combine Trio and asyncio marks on one test. \
+                 Use one async mark per test or run with --engine=pytest",
+            ));
+        }
+        if let Some(hook) = &self.trio_benchmark_wrapper {
+            // This reporting adapter acts after the upstream call wrappers unwind.
+            context.enter_wrapper(item, hook)?;
+        }
+        let implementations = item
+            .getattr(intern!(py, "ihook"))?
+            .getattr(intern!(py, "pytest_runtest_call"))?
+            .call_method0(intern!(py, "get_hookimpls"))?
+            .cast_into::<PyList>()?;
+        for implementation in implementations.iter().rev() {
+            let function = implementation.getattr(intern!(py, "function"))?;
+            let hook = self.phases[1]
+                .iter()
+                .find(|hook| hook.style.wraps() && hook.function.bind(py).is(&function));
+            if let Some(hook) = hook {
+                context.enter_wrapper(item, hook)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -813,6 +901,13 @@ pub(crate) struct PhaseContext<'a> {
 }
 
 impl PhaseContext<'_> {
+    fn enter_wrapper(&mut self, item: &Bound<'_, PyAny>, hook: &PhaseHook) -> PyResult<()> {
+        let protocol = hook.call(item, None)?;
+        protocol.call_method0(intern!(item.py(), "__next__"))?;
+        self.wrappers.push(protocol.unbind(), hook.style);
+        Ok(())
+    }
+
     pub(crate) fn builtin_cleanup(&mut self) {
         self.ordered = None;
     }

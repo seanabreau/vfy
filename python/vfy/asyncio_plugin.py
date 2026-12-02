@@ -507,6 +507,42 @@ def _warn_event_loop_policy_override(fixture_name: str, fixture_function: object
         )
 
 
+def _synchronize_fixture(
+    fixturedef: pytest.FixtureDef[Any], request: SubRequest, runner: asyncio.Runner
+) -> Callable[..., object]:
+    function = fixturedef.func
+    kind = _callable_kind(request.config, function)
+    bound = resolve_fixture_function(fixturedef, request)
+    if kind == "sync":
+        if inspect.isgeneratorfunction(function):
+            return _wrap_syncgen_fixture(bound, runner)
+        return _wrap_sync_fixture(bound, runner)
+
+    def setup(*args: object, **kwargs: object) -> object:
+        value, cleanup = run_async_fixture(
+            runner,
+            cast(Callable[..., AsyncIterator[object]] | Callable[..., Awaitable[object]], bound),
+            args,
+            kwargs,
+        )
+        if cleanup is not None:
+            request.addfinalizer(cleanup)
+        return value
+
+    return _sync_metadata(setup, bound)
+
+
+def _call_fixture_hook_with_asyncio(
+    hook: Callable[[pytest.FixtureDef[Any], SubRequest], object],
+    fixturedef: pytest.FixtureDef[Any],
+    request: SubRequest,
+    runner: asyncio.Runner,
+) -> object:
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(fixturedef, "func", _synchronize_fixture(fixturedef, request, runner))
+        return hook(fixturedef, request)
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_fixture_setup(
     fixturedef: pytest.FixtureDef[Any], request: SubRequest
@@ -546,31 +582,7 @@ def pytest_fixture_setup(
         functools.partial(fixturedef.finish, request=request)
     )
     # Runner dependencies can replace the callable or mutate its code in place.
-    function = fixturedef.func
-    kind = _callable_kind(request.config, function)
-    bound = resolve_fixture_function(fixturedef, request)
-    if kind == "sync":
-        synchronized = (
-            _wrap_syncgen_fixture(bound, runner)
-            if inspect.isgeneratorfunction(function)
-            else _wrap_sync_fixture(bound, runner)
-        )
-    else:
-
-        def setup(*args: object, **kwargs: object) -> object:
-            value, cleanup = run_async_fixture(
-                runner,
-                cast(
-                    Callable[..., AsyncIterator[object]] | Callable[..., Awaitable[object]], bound
-                ),
-                args,
-                kwargs,
-            )
-            if cleanup is not None:
-                request.addfinalizer(cleanup)
-            return value
-
-        synchronized = _sync_metadata(setup, bound)
+    synchronized = _synchronize_fixture(fixturedef, request, runner)
     vars(synchronized).update(_force_asyncio_fixture=True, _loop_scope=scope)
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(fixturedef, "func", synchronized)

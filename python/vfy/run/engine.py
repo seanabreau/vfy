@@ -42,6 +42,11 @@ from vfy._pytest.timeout_support import (
     pytest_timeout_installed,
     pytest_timeout_supported_version,
 )
+from vfy._pytest.trio_support import (
+    PYTEST_TRIO_PLUGIN_NAMES,
+    PYTEST_TRIO_VERSION,
+    pytest_trio_entrypoint_installed,
+)
 from vfy._pytest.xdist_support import (
     XDIST_PLUGIN_NAMES,
     XDIST_VERSION_RANGE,
@@ -135,6 +140,7 @@ def _native_packaged_pytest_plugins(admitted: frozenset[tuple[str, str]]) -> set
         *PLATFORMDIRS_PLUGIN_NAMES,
         *PYTEST_MOCK_PLUGIN_NAMES,
         *PYTEST_TIMEOUT_PLUGIN_NAMES,
+        *PYTEST_TRIO_PLUGIN_NAMES,
         *PYTEST_BENCHMARK_PLUGIN_NAMES,
         *XDIST_PLUGIN_NAMES,
         *native_compatible_plugin_names(admitted),
@@ -260,6 +266,11 @@ def _native_engine_ineligibility(
             f"the native pytest engine requires pytest-timeout{PYTEST_TIMEOUT_VERSION_RANGE}; "
             "pass -p no:timeout to run without it"
         )
+    if (
+        PYTEST_TRIO_PLUGIN_NAMES.intersection(configuration.plugins)
+        and not pytest_trio_entrypoint_installed()
+    ):
+        return f"the native pytest engine requires an installed pytest-trio=={PYTEST_TRIO_VERSION}"
     if (
         PLATFORMDIRS_PLUGIN_NAMES.intersection(configuration.plugins)
         or _native_platformdirs_plugin_args(configuration, ())
@@ -444,6 +455,13 @@ def native_plugin_plan(
         if name == "timeout" and name in adapters:
             # A module-name block does not block the upstream entry point.
             disabled = "no:timeout" in requested
+        elif aliases == PYTEST_TRIO_PLUGIN_NAMES:
+            choices = {
+                option.removeprefix("no:"): not option.startswith("no:")
+                for option in configuration.plugins
+                if option.removeprefix("no:") in aliases
+            }
+            disabled = bool(choices) and not any(choices.values())
         status: Literal["loaded", "replaced", "omitted"] = "omitted"
         reason = "native execution does not autoload this installed plug-in"
         if disabled:

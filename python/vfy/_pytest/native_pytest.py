@@ -101,6 +101,7 @@ from .terminal_capture import (
     _terminal_reports_success_capture,
 )
 from .timeout_support import TimeoutSettings, trusted_pytest_timeout_plugin
+from .trio_support import PYTEST_TRIO_PLUGIN_NAMES, trusted_pytest_trio_plugin
 from .unittest_support import (
     normalize_unittest_skip as normalize_unittest_skip,
     subtest_xfail_matcher as subtest_xfail_matcher,
@@ -259,9 +260,24 @@ def pytest_configure_node(node: WorkerController) -> None:
         node.workerinput.setdefault(name, seed)
 
 
+def _validate_trio_configuration(config: Config) -> None:
+    if config.option.help:
+        return
+    for name in PYTEST_TRIO_PLUGIN_NAMES:
+        if trusted_pytest_trio_plugin(config.pluginmanager.get_plugin(name), name):
+            mode = config.getoption("asyncio_mode", default=None)
+            if (mode if mode is not None else config.getini("asyncio_mode")) == "auto":
+                raise UnsupportedExtensionError(
+                    "native pytest cannot combine pytest-trio with asyncio_mode=auto. "
+                    "Use asyncio_mode=strict or run with --engine=pytest"
+                )
+            return
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_configure(config: Config) -> None:
     compatibility_policy(config)
+    _validate_trio_configuration(config)
     xdist = is_native_xdist(config)
     if xdist:
         _validate_xdist_protocol_hooks(config)
@@ -449,6 +465,7 @@ _DISTRIBUTION_ADAPTERS: dict[str, Callable[[ModuleType, str], bool]] = {
     "pytest-mock": trusted_pytest_mock_plugin,
     "pytest-benchmark": trusted_pytest_benchmark_plugin,
     "pytest-timeout": trusted_pytest_timeout_plugin,
+    "pytest-trio": trusted_pytest_trio_plugin,
     "platformdirs": trusted_platformdirs_plugin,
     "pytest-xdist": trusted_xdist_plugin,
 }

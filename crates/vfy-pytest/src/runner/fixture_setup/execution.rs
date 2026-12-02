@@ -291,8 +291,9 @@ pub(super) fn execute_fixture_setup(
         )?;
         &refreshed
     };
-    handle_unhandled_async_fixture(py, runtime, test_index, plan, current.execution)?;
-
+    if plan.trio_hook.is_none() {
+        handle_unhandled_async_fixture(py, runtime, test_index, plan, current.execution)?;
+    }
     if plan.name == "event_loop_policy" {
         // Share pytest's asyncio warning while this item's warning filters are active.
         py.import("vfy.asyncio_plugin")?
@@ -305,12 +306,45 @@ pub(super) fn execute_fixture_setup(
     }
 
     let async_runner = fixture_runner_for_setup(py, runtime, test_index, plan, current)?;
+    if let Some(trio_hook) = &plan.trio_hook {
+        let value = execute_trio_fixture_hook(
+            py,
+            runtime,
+            test_index,
+            plan,
+            trio_hook,
+            async_runner.as_ref(),
+        )?;
+        if !value.is_none() {
+            return Ok((value.unbind(), None));
+        }
+        handle_unhandled_async_fixture(py, runtime, test_index, plan, current.execution)?;
+    }
+    invoke_fixture_callable(
+        py,
+        runtime,
+        test_index,
+        plan,
+        current,
+        &kwargs,
+        async_runner.as_ref(),
+    )
+}
+
+fn invoke_fixture_callable(
+    py: Python<'_>,
+    runtime: &SharedRuntime,
+    test_index: usize,
+    plan: &FixtureSetupPlan,
+    current: &FixtureCallable,
+    kwargs: &Bound<'_, PyDict>,
+    async_runner: Option<&Py<PyAny>>,
+) -> PyResult<(Py<PyAny>, Option<FixtureFinalizer>)> {
     if matches!(
         current.execution,
         FixtureExecution::AsyncCoroutine | FixtureExecution::AsyncGenerator
     ) {
         let runner = async_runner
-            .as_ref()
             .ok_or_else(|| PyRuntimeError::new_err("async fixture plan has no scoped runner"))?;
         return execute_async_fixture(
             py,
@@ -318,13 +352,13 @@ pub(super) fn execute_fixture_setup(
             test_index,
             plan,
             &current.callable,
-            &kwargs,
+            kwargs,
             runner,
         );
     }
     let mut callable =
-        bound_fixture_callable(py, runtime, test_index, plan, &current.callable, &kwargs)?;
-    if let Some(runner) = &async_runner {
+        bound_fixture_callable(py, runtime, test_index, plan, &current.callable, kwargs)?;
+    if let Some(runner) = async_runner {
         let wrapper = if current.execution == FixtureExecution::Generator {
             "_wrap_syncgen_fixture"
         } else {
@@ -336,7 +370,7 @@ pub(super) fn execute_fixture_setup(
             .call1((callable.bind(py), runner.bind(py)))?
             .unbind();
     }
-    let result = callable.bind(py).call((), Some(&kwargs))?;
+    let result = callable.bind(py).call((), Some(kwargs))?;
     if current.execution == FixtureExecution::Generator {
         match result.call_method0(intern!(py, "__next__")) {
             Ok(value) => Ok((
@@ -354,6 +388,36 @@ pub(super) fn execute_fixture_setup(
     } else {
         Ok((result.unbind(), None))
     }
+}
+
+fn execute_trio_fixture_hook<'py>(
+    py: Python<'py>,
+    runtime: &SharedRuntime,
+    test_index: usize,
+    plan: &FixtureSetupPlan,
+    hook: &Py<PyAny>,
+    async_runner: Option<&Py<PyAny>>,
+) -> PyResult<Bound<'py, PyAny>> {
+    let request = match &plan.request {
+        Some(request) => request.clone_ref(py),
+        None => fixture_request(py, runtime, test_index, plan)?,
+    };
+    let definition = plan.definition.bind(py);
+    let previous = definition.getattr(intern!(py, "cached_result"))?;
+    let result = if let Some(runner) = async_runner {
+        // pytest-asyncio wraps its fixtures before pytest-trio sees their function.
+        py.import(intern!(py, "vfy.asyncio_plugin"))?
+            .getattr(intern!(py, "_call_fixture_hook_with_asyncio"))?
+            .call1((hook.bind(py), definition, request, runner.bind(py)))
+    } else {
+        hook.bind(py).call1((definition, request))
+    };
+    // The upstream hook writes its placeholder into the stock FixtureDef.
+    // Native fixture lookup and cleanup still own the cached generation.
+    let restored = definition.setattr(intern!(py, "cached_result"), previous);
+    let result = result?;
+    restored?;
+    Ok(result)
 }
 
 fn register_async_fixture_dependency_finalizer(

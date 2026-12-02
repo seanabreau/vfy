@@ -970,6 +970,7 @@ pub(super) fn scope_node(
 }
 
 pub(super) struct SuiteBindings {
+    pub(super) trio_fixture_hook: Option<Py<PyAny>>,
     pub(super) callspec_reader: Option<Arc<DenseCallSpecReader>>,
     pub(super) core: CoreSuitePlan,
     pub(super) test_bindings: Vec<TestBindings>,
@@ -1031,6 +1032,7 @@ impl SuiteBindings {
             }
         }
         let plan = Self {
+            trio_fixture_hook: None,
             callspec_reader: None,
             core,
             test_bindings,
