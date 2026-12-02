@@ -469,6 +469,24 @@ class Config:
             raise ValueError(f"configuration value {name!r} is not a list")
         value.append(line)
 
+    def issue_config_time_warning(self, warning: Warning, stacklevel: int) -> None:
+        if self.pluginmanager.is_blocked("warnings"):
+            return
+        with warnings.catch_warnings(record=True) as records:
+            warnings.simplefilter("always", type(warning))
+            native._pytest.independent_apply_warning_filters(self)
+            warnings.warn(warning, stacklevel=stacklevel)
+        if records:
+            frame = sys._getframe(stacklevel - 1)
+            self.hook.pytest_warning_recorded.call_historic(
+                kwargs={
+                    "warning_message": records[0],
+                    "when": "config",
+                    "nodeid": "",
+                    "location": (frame.f_code.co_filename, frame.f_lineno, frame.f_code.co_name),
+                }
+            )
+
     def getini(self, name: str) -> object:
         canonical = name
         if name not in self._ini:
