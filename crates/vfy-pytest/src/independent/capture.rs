@@ -738,6 +738,31 @@ impl WarningSettings {
             command_filters,
         })
     }
+
+    fn apply(&self, py: Python<'_>, warnings: &Bound<'_, PyModule>) -> PyResult<()> {
+        for (filters, source) in [
+            (&self.config_filters, WarningFilterSource::Config),
+            (&self.command_filters, WarningFilterSource::CommandLine),
+        ] {
+            for filter in filters.bind(py).try_iter()? {
+                let filter = filter?;
+                match apply_warning_filter(py, &filter, source) {
+                    Err(error) if error.is_instance_of::<pyo3::exceptions::PyImportError>(py) => {
+                        let name = error.value(py).getattr("name")?;
+                        let message = format!(
+                            "Failed to import filter module '{}': {}",
+                            name.str()?.to_string_lossy(),
+                            filter.str()?.to_string_lossy()
+                        );
+                        let category = py.import("pytest")?.getattr("PytestConfigWarning")?;
+                        warnings.call_method1("warn", (message, category))?;
+                    }
+                    result => result?,
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -809,27 +834,7 @@ impl WarningScope {
                 warnings.call_method("filterwarnings", ("always",), Some(&kwargs))?;
             }
         }
-        for (filters, source) in [
-            (&settings.config_filters, WarningFilterSource::Config),
-            (&settings.command_filters, WarningFilterSource::CommandLine),
-        ] {
-            for filter in filters.bind(py).try_iter()? {
-                let filter = filter?;
-                match apply_warning_filter(py, &filter, source) {
-                    Err(error) if error.is_instance_of::<pyo3::exceptions::PyImportError>(py) => {
-                        let name = error.value(py).getattr("name")?;
-                        let message = format!(
-                            "Failed to import filter module '{}': {}",
-                            name.str()?.to_string_lossy(),
-                            filter.str()?.to_string_lossy()
-                        );
-                        let category = py.import("pytest")?.getattr("PytestConfigWarning")?;
-                        warnings.call_method1("warn", (message, category))?;
-                    }
-                    result => result?,
-                }
-            }
-        }
+        settings.apply(py, &warnings)?;
         if let Some(item) = item {
             for marker in item
                 .call_method1("iter_markers", ("filterwarnings",))?
@@ -1056,7 +1061,14 @@ fn independent_parse_warning_filter<'py>(
     (action, message, category, module, lineno).into_pyobject(py)
 }
 
+#[pyfunction]
+fn independent_apply_warning_filters(config: &Bound<'_, PyAny>) -> PyResult<()> {
+    let py = config.py();
+    WarningSettings::from_config(config)?.apply(py, &Module::Warnings.get(py)?)
+}
+
 pub(crate) fn register_warning_filter(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_function(wrap_pyfunction!(independent_apply_warning_filters, module)?)?;
     module.add_function(wrap_pyfunction!(independent_parse_warning_filter, module)?)
 }
 

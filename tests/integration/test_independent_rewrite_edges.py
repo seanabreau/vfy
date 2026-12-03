@@ -11,6 +11,35 @@ from tests.support import VfyProject
 from tests.support.platforms import requires_native_pytest
 
 
+@requires_native_pytest
+@pytest.mark.parametrize("assert_mode", ["rewrite", "plain"])
+def test_assertion_rewrite_bytecode_is_detectable(tmp_path: Path, assert_mode: str) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_rewrite.py",
+        """import dis
+from pathlib import Path
+
+def test_comparison():
+    left, right = 1, 2
+    assert left < right
+    rewritten = any(
+        instruction.opname != "LOAD_CONST"
+        and isinstance(instruction.argval, str)
+        and instruction.argval.startswith("@py")
+        for instruction in dis.get_instructions(test_comparison)
+    )
+    Path("rewritten.txt").write_text(str(rewritten))
+""",
+    )
+    for engine in ("stock", "native"):
+        result = project.run_engine(engine, "-q", f"--assert={assert_mode}")
+        result.expect(0)
+        output = tmp_path / "rewritten.txt"
+        assert output.read_text() == str(assert_mode == "rewrite")
+        output.unlink()
+
+
 def _assert_adapter_matches_pytest(tmp_path: Path, source: str) -> dict[str, object]:
     project = VfyProject(tmp_path)
     project.write("test_observe.py", source)

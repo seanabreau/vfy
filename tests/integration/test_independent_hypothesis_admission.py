@@ -159,9 +159,13 @@ def _assert_owned(project: VfyProject) -> None:
         "_pytest.faulthandler",
         "_pytest.warning_types",
         "_pytest._io",
+        "_pytest._io.pprint",
         "_pytest.assertion",
         "_pytest.assertion.rewrite",
         "_pytest.logging",
+        "_pytest.mark",
+        "_pytest.mark.structures",
+        "_pytest.tmpdir",
     }
     assert set(private) == expected
     assert imports["private_identities"] == {

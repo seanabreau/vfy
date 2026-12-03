@@ -13,6 +13,32 @@ from tests.support.platforms import requires_native_pytest
 pytestmark = requires_native_pytest
 
 
+def test_mark_module_aliases_use_live_marks_and_parameter_sets(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_mark_types.py",
+        """import pytest
+from _pytest.mark import Mark, MarkDecorator
+from _pytest.mark.structures import ParameterSet
+
+marker = pytest.mark.skip(reason='selected by parameter')
+assert isinstance(marker, MarkDecorator)
+assert isinstance(marker.mark, Mark)
+value = pytest.param(42, marks=marker, id='value')
+assert isinstance(value, ParameterSet)
+
+@pytest.mark.parametrize('answer', [value, 24])
+def test_marked(answer):
+    assert answer == 24
+""",
+    )
+    for engine in ("stock", "native"):
+        result = project.run_engine(engine, "-q", "-rs")
+        result.expect(0)
+        assert "1 passed, 1 skipped" in result.stdout
+        assert "selected by parameter" in result.stdout
+
+
 def _in_worker_order[T](rows: list[T], workers: int) -> list[T]:
     """Workers interleave their appends, so only one worker preserves serial order."""
     return rows if workers == 1 else sorted(rows, key=json.dumps)

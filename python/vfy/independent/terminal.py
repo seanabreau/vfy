@@ -222,7 +222,7 @@ class TerminalReporter:
         self._session = session
         self._session_start = time.perf_counter()
 
-    def pytest_keyboard_interrupt(self, excinfo: ExceptionInfo) -> None:
+    def pytest_keyboard_interrupt(self, excinfo: ExceptionInfo[BaseException]) -> None:
         if self._session is not None:
             report = cast("ExceptionRepr", self._session.repr_failure(excinfo))
             self._keyboardinterrupt_memo = report
