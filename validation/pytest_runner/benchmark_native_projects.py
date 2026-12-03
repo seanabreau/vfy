@@ -77,6 +77,7 @@ from validation.pytest_runner.check_native_adoption_matrix import (  # noqa: E40
     checkout,
     compare_outcomes,
     coverage_command,
+    coverage_config_file,
     coverage_result,
     coverage_result_errors,
     coverage_route_comparison_errors,
@@ -562,7 +563,12 @@ def sample_commands(
                 if run["exit_status"] != 0 or junit_outcomes(destination / "junit.xml") != expected:
                     raise ValueError(f"sample ordered outcomes or status changed: {destination}")
                 if reference_coverage is not None:
-                    coverage = coverage_result(root, destination, retention="raw")
+                    coverage = coverage_result(
+                        root,
+                        destination,
+                        retention="raw",
+                        config_file=coverage_config_file(root, command),
+                    )
                     errors = coverage_result_errors(coverage, role)
                     errors.extend(
                         coverage_route_comparison_errors(
