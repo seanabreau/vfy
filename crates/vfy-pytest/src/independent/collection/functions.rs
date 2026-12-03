@@ -209,11 +209,7 @@ impl<'py> Collector<'py> {
         };
         let callable = &callable;
         self.validate_test_callable(callable, file, name)?;
-<<<<<<< HEAD
         let marks = self.test_marks(name, callable, class)?;
-=======
-        let marks = self.test_marks(callable, class)?;
->>>>>>> vfy/main
         let (arguments, argument_keys) = arguments_with_keys(callable, binding)?;
         let eager = self.eager_fixtures(chains, &marks)?;
 
