@@ -144,11 +144,14 @@ impl Executor {
             })?;
             return super::super::unittest::run(py, item.bind(py));
         }
+<<<<<<< HEAD
         if test.async_loop_scope.is_none()
             && let Some(item) = item
         {
             asyncio::warn_marked_sync_test(&suite.context, item.bind(py))?;
         }
+=======
+>>>>>>> vfy/main
         if let Some(item) = item
             && plugin_pyfunc_call(py, suite.context.registry.bind(py), item.bind(py))?
         {

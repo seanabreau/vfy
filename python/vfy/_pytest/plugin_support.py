@@ -334,6 +334,7 @@ def native_compatible_entry_points(
         and distribution.metadata["Name"].lower() == review.distribution
     }
     for distribution, declared in discovered:
+<<<<<<< HEAD
         files: dict[str, PackagePath] | None = None
         for entry in declared:
             if entry.name in _NATIVE_POLICY_ENTRY_POINTS or ":" in entry.value:
@@ -347,6 +348,30 @@ def native_compatible_entry_points(
                 if (entry.name, entry.value) == (review.entry, review.module) and (
                     _reviewed_distribution(review, distribution)
                 ):
+=======
+        entries = [
+            entry
+            for entry in declared
+            if entry.name not in _NATIVE_POLICY_ENTRY_POINTS
+            and ":" not in entry.value
+            and (
+                requested_names is None
+                or entry.name in requested_names
+                or entry.value in requested_names
+            )
+        ]
+        if not entries:
+            continue
+        files = {str(path).replace("\\", "/"): path for path in distribution.files or ()}
+        for entry in entries:
+            # Reserve both aliases: structural compatibility must not bypass
+            # the reviewed early-hook provider and version.
+            if entry.value == "pytest_env.plugin" or (entry.name == "env" and has_env_distribution):
+                if (entry.name, entry.value) == (
+                    "env",
+                    "pytest_env.plugin",
+                ) and _reviewed_env_distribution(distribution):
+>>>>>>> vfy/main
                     admitted.add((entry.name, entry.value))
                 continue
             if files is None:
