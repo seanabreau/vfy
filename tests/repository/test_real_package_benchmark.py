@@ -34,6 +34,13 @@ def matching_receipts(recorded_pair: Path, tmp_path: Path) -> tuple[Path, Path, 
         path = directory / benchmark.corpus.INVENTORY
         record = json.loads(path.read_text())
         record["artifact"] = wheel
+        record["schema"] = 1
+        path.write_text(json.dumps(record))
+    for directory, routes in ((full, ("pytest", "vfy")), (bare, ("vfy",))):
+        path = directory / "example.json"
+        record = json.loads(path.read_text())
+        for route in routes:
+            record[route]["provenance"]["environment"]["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = None
         path.write_text(json.dumps(record))
     path = bare / "example.json"
     record = json.loads(path.read_text())
@@ -58,6 +65,53 @@ def _example_entry() -> dict[str, object]:
         "name": "example",
         "env": {"PYTHONPATH": os.pathsep.join((str(source), sysconfig.get_path("purelib")))},
     }
+
+
+def test_benchmark_accepts_current_corpus_inventories_and_rejects_stale_policy(
+    matching_receipts: tuple[Path, Path, dict[str, object]],
+) -> None:
+    full, bare, wheel = matching_receipts
+    assert len(benchmark._inventories(full, bare, ["example"], wheel)) == 2
+    outcomes = benchmark._route_gate("example", _example_entry(), full, bare, wheel)
+    assert benchmark._vfy_extra(outcomes) == ["-q", "-p", "no:randomly", "-p", "no:cacheprovider"]
+    path = bare / "example.json"
+    record = json.loads(path.read_text())
+    del record["vfy"]["provenance"]["environment"]["PYTEST_DISABLE_PLUGIN_AUTOLOAD"]
+    path.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="autoload was not attested"):
+        benchmark._route_gate("example", _example_entry(), full, bare, wheel)
+    inventory = bare / benchmark.corpus.INVENTORY
+    data = json.loads(inventory.read_text())
+    data["names"] = []
+    inventory.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="does not attest"):
+        benchmark._inventories(full, bare, ["example"], wheel)
+
+
+def test_full_only_still_requires_parity_and_rejects_measured_benchmarks(
+    matching_receipts: tuple[Path, Path, dict[str, object]],
+) -> None:
+    full, _, wheel = matching_receipts
+    entry = _example_entry()
+    outcomes = benchmark._route_gate("example", entry, full, None, wheel)
+    assert set(outcomes) == {"pytest", "vfy-full"}
+    assert benchmark._vfy_extra(outcomes) == ["-q", "-p", "no:randomly", "-p", "no:cacheprovider"]
+    assert len(benchmark._inventories(full, None, ["example"], wheel)) == 1
+    assert len(benchmark._receipt_hashes("example", full, None)) == 7
+    path = full / "example.json"
+    record = json.loads(path.read_text())
+    record["vfy"]["cases"][0][1] = "different_case"
+    path.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="JUnit report differs"):
+        benchmark._route_gate("example", entry, full, None, wheel)
+    record["vfy"]["cases"][0][1] = outcomes["vfy-full"]["cases"][0][1]
+    for route in ("pytest", "vfy"):
+        record[route]["provenance"]["distributions"]["pytest-benchmark"] = "5.3.1"
+    path.write_text(json.dumps(record))
+    with (full / "example.pytest.log").open("a") as log:
+        log.write("\n---- benchmark: 1 tests ----\n")
+    with pytest.raises(ValueError, match="measured benchmarks"):
+        benchmark._route_gate("example", entry, full, None, wheel)
 
 
 def test_gate_requires_matching_current_ordered_outcomes_and_bare_environment(
@@ -112,6 +166,20 @@ def test_benchmark_guard_rejects_suppressed_or_instrumented_measurements() -> No
     for options, environment in ((["--codspeed"], {}), ([], {"CODSPEED_ENV": ""})):
         with pytest.raises(ValueError, match="CodSpeed measurement is enabled"):
             benchmark._check_benchmark_options(options, environment, stock, {})
+
+
+def test_benchmark_rejects_reports_from_programmatically_enabled_coverage(
+    matching_receipts: tuple[Path, Path, dict[str, object]],
+) -> None:
+    full, bare, wheel = matching_receipts
+    stock_log = full / "example.pytest.log"
+    original = stock_log.read_text()
+    benchmark._route_gate("example", _example_entry(), full, bare, wheel)
+    stock_log.write_text(
+        original + "\x1b[33m___ coverage: platform linux, python 3.13 ___\x1b[0m\n"
+    )
+    with pytest.raises(ValueError, match="coverage was measured during corpus preflight"):
+        benchmark._route_gate("example", _example_entry(), full, bare, wheel)
 
 
 def test_tooling_identity_changes_when_the_process_helper_changes(
@@ -281,3 +349,29 @@ def test_timing_rejects_changed_counts_and_retains_diagnostic_output(
             "sample",
             0,
         )
+
+
+def test_timing_records_child_cpu_outside_parity_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cpu = iter((56.0, 59.5))
+    monkeypatch.setattr(benchmark, "_child_cpu_ms", lambda: next(cpu))
+    monkeypatch.setattr(
+        benchmark,
+        "run_captured",
+        lambda command, **_: subprocess.CompletedProcess(command, 0, "1 passed in 0.01s\n", ""),
+    )
+    result = benchmark._sample(
+        "example",
+        {},
+        tmp_path,
+        tmp_path,
+        tmp_path,
+        "pytest",
+        {"command": ["fake"], "env": {}},
+        {"passed": 1},
+        "sample",
+        0,
+    )
+    receipt = tmp_path / "example/sample-00-pytest/result.json"
+    assert result["cpu_ms"] == json.loads(receipt.read_text())["cpu_ms"] == 3.5

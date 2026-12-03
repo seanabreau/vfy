@@ -631,7 +631,8 @@
    "pytest-cov>=7,<8"
   ],
   "python": "3.13",
-  "notes": "Test deps from tox.ini [testenv] deps (pytest-mock, coverage<8, pytest-cov 7 env). No test extra declared."
+  "pre": ["mkdir -p tests/samples", "git show dd0bcd1864345d3e81e6250014a819d72499f408:tests/samples/empty.py > tests/samples/empty.py", "git show dd0bcd1864345d3e81e6250014a819d72499f408:tests/samples/no_newline_eof.py > tests/samples/no_newline_eof.py"],
+  "notes": "Test deps from tox.ini [testenv] deps (pytest-mock, coverage<8, pytest-cov 7 env). Restore the two upstream sample blobs whose Git object hashes the pinned tests assert."
  },
  {
   "name": "python-dotenv",
@@ -852,8 +853,9 @@
    "beautifulsoup4==4.7.1"
   ],
   "pytest_pinned_by_project": false,
-  "notes": "test_requirements.txt pins pytest==4.3.1, which does not run on CPython 3.13 and is not the reference (the expected result came from pytest 9.1.1). This recipe installs only its beautifulsoup4==4.7.1 pin and lets the harness pin pytest 9.1.1. setup.cfg [tool:pytest] adds --junitxml=testreport.xml --strict -r fEsxXw, so the run writes testreport.xml in the checkout. The 1 failure is part of the expected result.",
-  "python": "3.13"
+  "pytest_args": ["-o", "addopts=--strict -r fEsxXw"],
+  "notes": "Run the upstream suite on CPython 3.12. The documentation tests expect the whitespace retained in docstrings on this runtime. Use the upstream Beautiful Soup pin and the corpus pytest reference.",
+  "python": "3.12"
  },
  {
   "name": "tri.struct",
@@ -864,7 +866,9 @@
    "."
   ],
   "python": "3.13",
-  "notes": "Excluded in seed-1 (no stock baseline). Latest default-branch (master) commit on or before 2026-10-22 is 8915fc25, 2021-02-01 (Release); the repo has no later commits. test_requirements.txt pins pytest==5.0.1 (old); the harness pin pytest 9.1.1 is used instead. setup.cfg has [tool:pytest] addopts '--junitxml=testreport.xml --strict -r fEsxXw'. RESULT: NOT REPRODUCED, stock pytest segfaults (exit -11) in the built C extension: tri_struct._cstruct, in tests/test_struct.py::test_missing_method (after 37 tests). With the .so moved aside (pure-Python import), that test passes, so the crash is the C extension on CPython 3.13. Not chased further per the give-up rule."
+  "env": {"CC": "false"},
+  "pytest_args": ["-o", "addopts=--strict -r fEsxXw"],
+  "notes": "Use the upstream pure-Python build fallback on CPython 3.13. The optional C extension crashes in stock pytest, so the compiler command selects the fallback during preparation. Both routes include the upstream C-only skip. Override the built-in JUnit file with the harness-owned report."
  },
  {
   "name": "typeguard",
@@ -912,11 +916,15 @@
   "commit": "a37bc93b65d6bcf00d3dc43d966bab6bd130ecd8",
   "install": [
    ".[socks,brotli,zstd,h2]",
-   "--group",
-   "dev"
+   "-r",
+   ".venv/vfy-upstream-lock.txt"
   ],
+  "pre": [
+   "uv export --frozen --no-hashes --no-emit-project --group dev --extra socks --extra brotli --extra zstd --extra h2 --output-file .venv/vfy-upstream-lock.txt"
+  ],
+  "pytest_pinned_by_project": true,
   "python": "3.13",
-  "notes": "noxfile: uv sync --group dev --extra socks,brotli,zstd,h2. Installed non-editable: the hatch-vcs generated urllib3/_version.py is missing from an editable install. Failures match (11 failed, 1 error). Passed/skipped/xfailed do not: 2476/317/4 here vs 2181/614/2 expected. The totals match (2809 items). Not explained; the skip split depends on the environment (OpenSSL TLSv1 and TLSv1.1 tests skip 126 each here, IPv6, and the requires_network route check)."
+  "notes": "Use the upstream frozen development lock and extras from noxfile.py. Install the project non-editably so its generated version file is present. Network timeout tests still require the expected route behavior."
  },
  {
   "name": "vcrpy",
@@ -926,7 +934,10 @@
    "-e",
    ".[tests]"
   ],
-  "notes": "Test deps are the tests extra (aiohttp, httpbin, pytest-aiohttp, pytest-httpbin, requests, urllib3, and others). runtests.sh sets REQUESTS_CA_BUNDLE from pytest_httpbin.certs; this recipe does not, and the expected 49 failures come from the stock run as recorded. Network-dependent tests may vary slightly.",
+  "notes": "Use the upstream test extra and the pytest-httpbin client CA that runtests.sh supplies to Requests. Both routes trust the same local test server certificate.",
+  "env_paths": {
+   "REQUESTS_CA_BUNDLE": ".venv/lib/python3.13/site-packages/pytest_httpbin/certs/client.pem"
+  },
   "python": "3.13"
  },
  {
@@ -950,7 +961,8 @@
    ".[testing]"
   ],
   "python": "3.13",
-  "notes": "testing extra from pyproject (tox [testenv] extras = testing)."
+  "pytest_args": ["--no-cov"],
+  "notes": "testing extra from pyproject (tox [testenv] extras = testing). Both routes disable coverage from upstream addopts."
  },
  {
   "name": "wcwidth",
@@ -968,11 +980,12 @@
    ".venv/requirements-tests39-nopytest.txt"
   ],
   "python": "3.13",
+  "pytest_args": ["--no-cov"],
   "env": {
    "TERM": "",
    "TERM_PROGRAM": ""
   },
-  "notes": "tox.ini requires requirements-tests39.txt and setuptools, and builds the C extension in place before tests so imports from the checkout use it. The build needs a C compiler and CPython development headers; upstream CIBUILDWHEEL=1 makes a missing extension a preparation failure. The pytest==8.4.2 requirement is filtered into .venv/requirements-tests39-nopytest.txt so the harness uses pytest==9.1.1. TERM and TERM_PROGRAM are empty as in tox. Other test dependency pins are retained."
+  "notes": "tox.ini requires requirements-tests39.txt and setuptools, and builds the C extension in place before tests so imports from the checkout use it. The build needs a C compiler and CPython development headers; upstream CIBUILDWHEEL=1 makes a missing extension a preparation failure. The pytest==8.4.2 requirement is filtered into .venv/requirements-tests39-nopytest.txt so the harness uses pytest==9.1.1. TERM and TERM_PROGRAM are empty as in tox. Other test dependency pins are retained. Both routes disable the coverage that tox.ini adds by default."
  },
  {
   "name": "Werkzeug",
