@@ -261,6 +261,7 @@ def test_trio_outcomes_match_stock_on_each_xdist_worker(tmp_path: Path) -> None:
     ("plugin", "workers"), [("trio", 0), ("pytest_trio.plugin", 0), ("trio", 2)]
 )
 def test_trio_and_asyncio_fixture_ownership(tmp_path: Path, plugin: str, workers: int) -> None:
+    pytest.importorskip("pytest_asyncio")
     distribution = ("-p", "xdist", "--numprocesses=2", "--dist=load") if workers else ()
     arguments = ("-p", plugin, *distribution, "-q")
     for engine in ("stock", "pytest-native"):
@@ -433,6 +434,7 @@ def test_trio_rejects_overlapping_async_marks(
 
 
 def test_trio_dependent_asyncio_generator_finishes_after_trio(tmp_path: Path) -> None:
+    pytest.importorskip("pytest_asyncio")
     project = VfyProject(tmp_path)
     project.write("pytest.ini", "[pytest]\nasyncio_default_fixture_loop_scope = function\n")
     project.write(
