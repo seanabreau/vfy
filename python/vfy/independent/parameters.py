@@ -74,7 +74,7 @@ class CallSpec2:
         *,
         argnames: Iterable[str],
         valset: Iterable[object],
-        id: str,  # noqa: A002 - pytest's public keyword.
+        id: object,  # noqa: A002 - pytest's public keyword.
         marks: Iterable[MarkDecorator],
         scope: Scope,
         param_index: int,

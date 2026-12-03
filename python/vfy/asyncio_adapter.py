@@ -9,7 +9,7 @@ from __future__ import annotations
 import contextvars
 import inspect
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping
-from typing import TYPE_CHECKING, Any, cast, overload
+from typing import TYPE_CHECKING, Any, Protocol, cast, overload
 
 if TYPE_CHECKING:
     import asyncio
@@ -26,6 +26,33 @@ def run_async_test(
     """Await a test in the supplied runner without changing the caller's context."""
     task_context = contextvars.copy_context() if context is None else context
     runner.run(function(*args, **kwargs), context=task_context)
+
+
+class HypothesisHandle(Protocol):
+    inner_test: Callable[..., object]
+
+
+def run_async_hypothesis(
+    runner: asyncio.Runner,
+    function: Callable[..., object],
+    handle: HypothesisHandle,
+    kwargs: Mapping[str, object],
+) -> None:
+    """Keep Hypothesis in charge of examples while running its inner coroutine."""
+    from .asyncio_runtime import _sync_metadata  # noqa: PLC0415 - asynchronous Hypothesis only
+
+    original = handle.inner_test
+    inner = cast("Callable[..., Coroutine[Any, Any, object]]", original)
+    context = contextvars.copy_context()
+
+    def invoke(*args: object, **inner_kwargs: object) -> None:
+        run_async_test(runner, inner, args, inner_kwargs, context=context)
+
+    handle.inner_test = _sync_metadata(invoke, original)
+    try:
+        function(**kwargs)
+    finally:
+        handle.inner_test = original
 
 
 class _FixtureContext:

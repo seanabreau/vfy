@@ -167,7 +167,7 @@ class DoctestItem(Item):
 
     @override
     def repr_failure(self, excinfo: object) -> object:
-        value = cast("ExceptionInfo", excinfo).value
+        value = cast("ExceptionInfo[BaseException]", excinfo).value
         if isinstance(value, doctest.DocTestFailure | doctest.UnexpectedException):
             failures: Sequence[doctest.DocTestFailure | doctest.UnexpectedException] = [value]
         elif isinstance(value, MultipleDoctestFailures):

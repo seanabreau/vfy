@@ -312,3 +312,59 @@ def pytest_collection_modifyitems(session, items):
     candidate = project.run_engine("native", "-q")
     assert candidate.returncode == oracle.returncode, candidate.stdout + candidate.stderr
     assert json.loads(output.read_text()) == expected
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_custom_item_location_normalizes_relative_path_like_stock(
+    tmp_path: Path, override: bool
+) -> None:
+    project = VfyProject(tmp_path)
+    project.write("collected.case", "")
+    project.write(
+        "conftest.py",
+        f"""import json
+from pathlib import Path
+
+import pytest
+
+
+class DemoItem(pytest.Item):
+    def runtest(self):
+        pass
+
+    def reportinfo(self):
+        return "generated/../collected.case", 3, "custom case"
+
+
+class DemoFile(pytest.File):
+    def collect(self):
+        yield DemoItem.from_parent(self, name="custom case")
+
+
+def pytest_collect_file(file_path, parent):
+    if file_path.suffix == ".case":
+        return DemoFile.from_parent(parent, path=file_path)
+
+
+def pytest_collection_modifyitems(session, items):
+    original = session._node_location_to_relpath
+
+    def observe(path):
+        assert isinstance(path, Path)
+        assert path == Path.cwd() / "collected.case"
+        return original(path)
+
+    if {override!r}:
+        session._node_location_to_relpath = observe
+    Path("custom-location.json").write_text(json.dumps(items[0].location))
+""",
+    )
+    stock = project.run_engine("stock", "-q")
+    stock.expect(0)
+    observation = tmp_path / "custom-location.json"
+    expected = json.loads(observation.read_text())
+    assert expected == ["collected.case", 3, "custom case"]
+    observation.unlink()
+    candidate = project.run_engine("native", "-q")
+    candidate.expect(0)
+    assert json.loads(observation.read_text()) == expected

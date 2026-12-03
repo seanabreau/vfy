@@ -3,7 +3,7 @@
 use super::{IdEscaping, id_from_value, parameter_id};
 use pyo3::exceptions::{PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
-use pyo3::types::PyDict;
+use pyo3::types::{PyDict, PyString};
 use pyo3::{PyTraverseError, PyVisit};
 use std::cell::RefCell;
 
@@ -129,12 +129,15 @@ impl<'py> ParameterIds<'py> {
         index: usize,
         explicit_id: Option<&Bound<'_, PyAny>>,
         escaping: IdEscaping,
-    ) -> PyResult<String> {
+    ) -> PyResult<Option<String>> {
         if let Some(id) = explicit_id {
-            return escaping.text(&id.str()?);
+            if is_hidden(id)? {
+                return Ok(None);
+            }
+            return escaping.text(&id.str()?).map(Some);
         }
         match self {
-            Self::Automatic => parameter_id(values, names, index, escaping),
+            Self::Automatic => parameter_id(values, names, index, escaping).map(Some),
             Self::Callable(identify) => {
                 let mut parts = Vec::new();
                 for (value, name) in values.iter().zip(names) {
@@ -155,12 +158,15 @@ impl<'py> ParameterIds<'py> {
                         )?
                     });
                 }
-                Ok(parts.join("-"))
+                Ok(Some(parts.join("-")))
             }
             Self::Values { ids, nodeid } => match ids.get(index).filter(|value| !value.is_none()) {
                 Some(value) => {
+                    if is_hidden(value)? {
+                        return Ok(None);
+                    }
                     if let Some(id) = id_from_value(value, escaping, 0)? {
-                        Ok(id)
+                        Ok(Some(id))
                     } else {
                         let py = value.py();
                         let representation = crate::independent::subtests::saferepr::render(value)?;
@@ -178,8 +184,18 @@ impl<'py> ParameterIds<'py> {
                         Err(PyErr::from_value(error))
                     }
                 }
-                None => parameter_id(values, names, index, escaping),
+                None => parameter_id(values, names, index, escaping).map(Some),
             },
         }
     }
+}
+
+fn is_hidden(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+    if value.is_instance_of::<PyString>() {
+        return Ok(false);
+    }
+    Ok(value.is(&value
+        .py()
+        .import("vfy.independent.facade")?
+        .getattr("HIDDEN_PARAM")?))
 }

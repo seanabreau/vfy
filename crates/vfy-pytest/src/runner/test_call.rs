@@ -191,10 +191,13 @@ fn run_test_body(
     // after setup, and reuse asyncio's code-aware callable classification.
     let callable = item.getattr(intern!(py, "obj"))?;
     let config = item.getattr(intern!(py, "config"))?;
-    let asyncio = py.import("vfy.asyncio_plugin")?;
-    if plan.asyncio_adapter == AsyncioAdapter::Enabled {
+    let asyncio = if plan.asyncio_adapter == AsyncioAdapter::Enabled {
+        let asyncio = py.import("vfy.asyncio_plugin")?;
         asyncio.call_method1(intern!(py, "warn_asyncio_test"), (item,))?;
-    }
+        asyncio
+    } else {
+        py.import("vfy._pytest.asyncio_state")?
+    };
     let kind: String = asyncio
         .call_method1(intern!(py, "_callable_kind"), (&config, &callable))?
         .extract()?;

@@ -4,8 +4,8 @@ use super::arena;
 use crate::hooks::NativeHookRegistry;
 use crate::independent::parameters::{ParameterGeneration, expand_fixture_rows, parameter_rows};
 use crate::independent::{
-    Collector, TestBinding, arguments_with_keys, asyncio, callspec, function_marks, lifecycle,
-    metadata, parameters,
+    ArgumentBinding, Collector, TestBinding, arguments_with_keys, asyncio, callspec,
+    function_marks, lifecycle, metadata, parameters,
 };
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
@@ -138,6 +138,7 @@ impl<'py> Collector<'py> {
             .import("vfy.independent.protocol")?
             .getattr("Metafunc")?
             .call1((&item, class, &module))?;
+        asyncio::factories::generate(context, callable, marks, item.bind(self.py), &metafunc)?;
         let kwargs = PyDict::new(self.py);
         kwargs.set_item("metafunc", &metafunc)?;
         context.registry.bind(self.py).call_method1(
@@ -168,6 +169,33 @@ impl<'py> Collector<'py> {
         Ok(id)
     }
 
+    /// Return the function pytest inspects and its binding, or `None` when `__test__` is false.
+    ///
+    /// A static test is stored as a `staticmethod`, whose marks and coroutine
+    /// flag live on the wrapped function.
+    fn eligible_test_function(
+        &self,
+        callable: &Bound<'py, PyAny>,
+        class: Option<&Bound<'py, PyAny>>,
+        name: &str,
+    ) -> PyResult<Option<(Bound<'py, PyAny>, ArgumentBinding)>> {
+        let collected = |object: &Bound<'py, PyAny>| -> PyResult<bool> {
+            match object.getattr_opt("__test__")? {
+                Some(eligibility) => eligibility.is_truthy(),
+                None => Ok(true),
+            }
+        };
+        if !collected(callable)? {
+            return Ok(None);
+        }
+        let binding = self.test_argument_binding(class, name)?;
+        if class.is_none() || !matches!(binding, ArgumentBinding::Function) {
+            return Ok(Some((callable.clone(), binding)));
+        }
+        let function = callable.getattr(pyo3::intern!(self.py, "__func__"))?;
+        Ok(collected(&function)?.then_some((function, binding)))
+    }
+
     pub(super) fn add_test(
         &mut self,
         file: &CollectionFile,
@@ -176,18 +204,18 @@ impl<'py> Collector<'py> {
         class: Option<&Bound<'py, PyAny>>,
         chains: &Arc<FixtureChains>,
     ) -> PyResult<Vec<arena::CollectionNodeId>> {
-        if callable.hasattr("__test__")? && !callable.getattr("__test__")?.is_truthy()? {
+        let Some((callable, binding)) = self.eligible_test_function(callable, class, name)? else {
             return Ok(Vec::new());
-        }
+        };
+        let callable = &callable;
         self.validate_test_callable(callable, file, name)?;
         let marks = self.test_marks(callable, class)?;
-        let binding = self.test_argument_binding(class, name)?;
         let (arguments, argument_keys) = arguments_with_keys(callable, binding)?;
         let eager = self.eager_fixtures(chains, &marks)?;
 
-        let mut roots = arguments
+        let mut roots = eager
             .iter()
-            .chain(eager.iter())
+            .chain(arguments.iter())
             .cloned()
             .collect::<Vec<_>>();
         let observed_marks = PyList::new(self.py, marks.iter())?;
@@ -209,6 +237,7 @@ impl<'py> Collector<'py> {
             })),
             owners: scope_owners(file, name, class),
         };
+        // Generation hooks append Metafunc marks after the declared ones.
         let marker_count = marks.len();
         let definition = self.generate_tests(callable, class, &definition_plan, &marks)?;
         let escaping = self.test_id_escaping()?;
