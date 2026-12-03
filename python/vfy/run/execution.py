@@ -132,10 +132,15 @@ def _record_execution_evidence(
     pytest_args: list[str],
     obsolete_check: Callable[[], bool] | None,
 ) -> bool:
-    if invocation.configuration.projection["collect_only"]:
+    projection = invocation.configuration.projection
+    if projection["collect_only"]:
         return False
-    # Every frontend's successful single-version response omits test evidence.
-    if completed == 0 and _version_query(pytest_args) and not primary_result_path.exists():
+    # Successful fixture and version queries can finish before recording any tests.
+    if (
+        completed == 0
+        and (projection["fixture_listing"] or _version_query(pytest_args))
+        and not primary_result_path.exists()
+    ):
         return False
     if (
         getattr(args, "_test_engine", "pytest-native") in {"pytest-native", "native"}

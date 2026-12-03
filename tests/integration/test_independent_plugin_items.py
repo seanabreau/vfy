@@ -204,6 +204,93 @@ def pytest_pycollect_makeitem(collector, name, obj):
     assert result.returncode == 0
 
 
+def test_pycollect_makeitem_wraps_and_replaces_the_live_default(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "conftest.py",
+        r"""from pathlib import Path
+import pytest
+
+
+class Replacement(pytest.Collector):
+    def collect(self):
+        return [Probe.from_parent(self, name="replacement")]
+
+
+class Probe(pytest.Item):
+    def runtest(self):
+        assert self.name in {"replacement", "plugin_override"}
+
+
+@pytest.hookimpl(specname="pytest_pycollect_makeitem")
+def pytest_override_candidate(collector, name, obj):
+    if name == "test_plugin_first":
+        return Probe.from_parent(collector, name="plugin_override")
+
+
+@pytest.hookimpl(trylast=True, specname="pytest_pycollect_makeitem")
+def pytest_last_candidate(collector, name, obj):
+    if name == "test_kept":
+        raise AssertionError("the earlier default should handle this function")
+
+
+@pytest.hookimpl(hookwrapper=True, trylast=True)
+def pytest_pycollect_makeitem(collector, name, obj):
+    outcome = yield
+    result = outcome.get_result()
+    if name in {"test_original", "test_ignored"}:
+        assert isinstance(result[0], pytest.Function)
+        if name == "test_ignored":
+            outcome.force_result(None)
+        else:
+            outcome.force_result(Replacement.from_parent(collector, name=name))
+
+
+def pytest_configure(config):
+    def before(hook, implementations, kwargs):
+        if hook == "pytest_pycollect_makeitem" and kwargs["name"] == "test_kept":
+            priorities = [impl.trylast for impl in implementations if impl.plugin_name == "python"]
+            assert priorities == [True]
+
+    config.add_cleanup(config.pluginmanager.add_hookcall_monitoring(before, lambda *args: None))
+
+
+def pytest_collection_finish(session):
+    Path("nodeids.txt").write_text("\n".join(item.nodeid for item in session.items))
+""",
+    )
+    project.write(
+        "test_items.py",
+        """def test_original():
+    raise AssertionError("replaced")
+
+
+def test_ignored():
+    raise AssertionError("ignored")
+
+
+def test_kept():
+    pass
+
+
+def test_plugin_first():
+    raise AssertionError("plugin override was bypassed")
+""",
+    )
+    expected = [
+        "test_items.py::test_original::replacement",
+        "test_items.py::test_kept",
+        "test_items.py::plugin_override",
+    ]
+    for engine in ENGINE_NAMES:
+        result = _run(project, engine)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "3 passed" in result.stdout
+        inventory = project.root / "nodeids.txt"
+        assert inventory.read_text().splitlines() == expected
+        inventory.unlink()
+
+
 def test_conftest_import_error_is_reported_like_pytest(tmp_path: Path) -> None:
     project = VfyProject(tmp_path)
     project.write("tests/conftest.py", "import helper_that_does_not_exist\n")
@@ -256,3 +343,80 @@ def test_uses_declared_plugin(declared_fixture):
 """,
     )
     assert _differential(project).returncode == 0
+
+
+def test_nested_classes_collect_with_parent_fixtures_and_marks(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_nested.py",
+        """import pytest
+
+@pytest.mark.usefixtures("outer")
+class TestOuter:
+    @pytest.fixture
+    def outer(self, request):
+        assert isinstance(self, TestOuter)
+        assert request.cls is not None
+        return "outer fixture"
+
+    def test_outer(self, outer):
+        assert outer == "outer fixture"
+
+    class TestInner:
+        def test_inner(self, request):
+            assert request.cls is TestOuter.TestInner
+            assert request.node.nodeid == "test_nested.py::TestOuter::TestInner::test_inner"
+            assert "outer" in request.fixturenames
+            assert request.getfixturevalue("outer") == "outer fixture"
+
+    class TestHidden:
+        __test__ = False
+
+        def test_hidden(self):
+            pytest.fail("hidden test class")
+""",
+    )
+    nested = "test_nested.py::TestOuter::TestInner::test_inner"
+    for engine in ENGINE_NAMES:
+        collected = _run(project, engine, "--collect-only")
+        collected.expect(0)
+        assert nested in collected.stdout
+    assert _differential(project).returncode == 0
+    assert _differential(project, nested).returncode == 0
+
+
+def test_nested_classes_share_the_outer_class_scope(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_scope.py",
+        """from pathlib import Path
+
+import pytest
+
+@pytest.fixture(scope="class")
+def shared():
+    with Path("events.txt").open("a") as events:
+        events.write("setup\\n")
+    yield
+    with Path("events.txt").open("a") as events:
+        events.write("teardown\\n")
+
+class TestOuter:
+    def test_a(self, shared):
+        pass
+
+    class TestInner:
+        def test_b(self, shared):
+            pass
+
+    def test_d(self, shared):
+        pass
+""",
+    )
+    events = tmp_path / "events.txt"
+    observed = []
+    for run in (lambda: project.run_pytest("-q"), lambda: project.run_engine("native", "-q")):
+        events.unlink(missing_ok=True)
+        run().expect(0)
+        observed.append(events.read_text())
+    assert observed[0] == observed[1]

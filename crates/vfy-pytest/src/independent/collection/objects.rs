@@ -1,6 +1,6 @@
 //! Bind builtin collectors to the plan and fixture runtime.
 
-use super::arena;
+use super::{arena, makeitem::FunctionCandidate};
 use crate::hooks::NativeHookRegistry;
 use crate::independent::plugin_fixtures::{ConftestDirectory, FixtureOrigin};
 use crate::independent::{
@@ -9,7 +9,7 @@ use crate::independent::{
 };
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList};
+use pyo3::types::{PyDict, PyList, PyType};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -320,44 +320,6 @@ impl<'py> Collector<'py> {
         Ok(())
     }
 
-    /// Let plug-ins such as anyio mark a test candidate through
-    /// `pytest_pycollect_makeitem` before the native collector builds its items.
-    fn pycollect_makeitem(
-        &self,
-        collector: &Bound<'py, PyAny>,
-        path: &Path,
-        name: &str,
-        object: &Bound<'py, PyAny>,
-    ) -> PyResult<()> {
-        let context = self
-            .context
-            .as_ref()
-            .ok_or_else(|| PyRuntimeError::new_err("collection requires a live session"))?;
-        let registry = context.registry.bind(self.py);
-        if registry
-            .call_method1("get_hookimpls", ("pytest_pycollect_makeitem",))?
-            .is_empty()?
-        {
-            return Ok(());
-        }
-        let kwargs = PyDict::new(self.py);
-        kwargs.set_item("collector", collector)?;
-        kwargs.set_item("name", name)?;
-        kwargs.set_item("obj", object)?;
-        let removed = context.removed_plugins(self.py, path.parent().unwrap_or(path))?;
-        let result = registry.call_method1(
-            "call_subset",
-            ("pytest_pycollect_makeitem", kwargs, removed, true),
-        )?;
-        if result.is_none() {
-            return Ok(());
-        }
-        Err(crate::UnsupportedFeatureError::new_err(format!(
-            "pytest_pycollect_makeitem returned a collection result for {name:?}; \
-             the independent engine collects Python functions natively"
-        )))
-    }
-
     pub(in crate::independent) fn collect_file_hooked(&self) -> PyResult<bool> {
         let context = self
             .context
@@ -401,19 +363,43 @@ impl<'py> Collector<'py> {
             .as_ref()
             .ok_or_else(|| PyRuntimeError::new_err("class collection requires a session"))?;
         let arena = arena::for_context(self.py, context)?;
-        let (module, object, chains) = {
+        let (module, object, chains, classes) = {
             let arena = arena.borrow();
             let module = arena.scope_owner(owner, vfy_core::FixtureScope::Module, "")?;
+            let parent = arena
+                .parent(owner)?
+                .ok_or_else(|| PyRuntimeError::new_err("class collection has no parent"))?;
+            let mut classes = Vec::new();
+            let mut ancestor = parent;
+            while arena.kind(ancestor)? == arena::CollectionNodeKind::Class {
+                classes.push(arena.object(self.py, ancestor)?);
+                ancestor = arena
+                    .parent(ancestor)?
+                    .ok_or_else(|| PyRuntimeError::new_err("class ancestor has no parent"))?;
+            }
             (
                 arena.object(self.py, module)?,
                 arena.object(self.py, owner)?,
-                arena.fixtures(module)?,
+                arena.fixtures(parent)?,
+                classes,
             )
         };
         self.load_module_marks(module.bind(self.py))?;
         self.current_node = Some(owner);
-        let name = object.bind(self.py).getattr("name")?.extract::<String>()?;
-        self.collect_class(file, &name, object.bind(self.py), &chains)
+        let class = object.bind(self.py);
+        let name = class.getattr("name")?.extract::<String>()?;
+        let name = if classes.is_empty() {
+            name
+        } else {
+            let mut parts = classes
+                .iter()
+                .rev()
+                .map(|ancestor| ancestor.bind(self.py).getattr("name")?.extract::<String>())
+                .collect::<PyResult<Vec<_>>>()?;
+            parts.push(name);
+            parts.join("::")
+        };
+        self.collect_class(file, &name, class, &chains)
     }
 
     fn module_children(
@@ -447,57 +433,77 @@ impl<'py> Collector<'py> {
                 && !fixtures::is_declaration(callable)?
             {
                 let module_node = arena.borrow().object(self.py, owner)?;
-                self.pycollect_makeitem(module_node.bind(self.py), &file.path, &name, callable)?;
-                children.extend(self.add_test(file, &name, callable, None, chains)?);
+                children.extend(self.collect_function(FunctionCandidate {
+                    file,
+                    collector: module_node.bind(self.py),
+                    name: &name,
+                    qualified_name: &name,
+                    callable,
+                    class_method: false,
+                    chains,
+                })?);
             } else if self
                 .inspect
                 .call_method1("isclass", (callable,))?
                 .is_truthy()?
+                && let Some(id) = self.class_child(file, owner, &name, &name, callable)?
             {
-                let unittest = crate::independent::unittest::is_testcase(callable)?;
-                if !unittest
-                    && !self
-                        .specification
-                        .as_ref()
-                        .is_some_and(|spec| spec.matches_class(&name))
-                {
-                    continue;
-                }
-                if unittest
-                    && self
-                        .inspect
-                        .call_method1("isabstract", (callable,))?
-                        .is_truthy()?
-                {
-                    continue;
-                }
-                if callable.hasattr("__test__")? && !callable.getattr("__test__")?.is_truthy()? {
-                    continue;
-                }
-                let context = self.context.as_ref().ok_or_else(|| {
-                    PyRuntimeError::new_err("class collection requires a session")
-                })?;
-                let nodeid = format!("{}::{name}", file.nodeid);
-                let marks = self.class_marks(callable)?;
-                let id = if unittest {
-                    arena::unittest_collector(self.py, context, owner, &nodeid, &file.path, &marks)?
-                } else {
-                    arena::collector(
-                        self.py,
-                        context,
-                        arena::CollectionNodeKind::Class,
-                        owner,
-                        &nodeid,
-                        &file.path,
-                        &marks,
-                    )?
-                };
-                let object = arena.borrow().object(self.py, id)?;
-                object.bind(self.py).setattr("obj", callable)?;
                 children.push(id);
             }
         }
         Ok(children)
+    }
+
+    fn class_child(
+        &self,
+        file: &CollectionFile,
+        parent: arena::CollectionNodeId,
+        name: &str,
+        qualified_name: &str,
+        class: &Bound<'py, PyAny>,
+    ) -> PyResult<Option<arena::CollectionNodeId>> {
+        let unittest = crate::independent::unittest::is_testcase(class)?;
+        if !unittest
+            && !self
+                .specification
+                .as_ref()
+                .is_some_and(|spec| spec.matches_class(name))
+        {
+            return Ok(None);
+        }
+        if self
+            .inspect
+            .call_method1("isabstract", (class,))?
+            .is_truthy()?
+        {
+            return Ok(None);
+        }
+        if class.hasattr("__test__")? && !class.getattr("__test__")?.is_truthy()? {
+            return Ok(None);
+        }
+        let context = self
+            .context
+            .as_ref()
+            .ok_or_else(|| PyRuntimeError::new_err("class collection requires a session"))?;
+        let arena = arena::for_context(self.py, context)?;
+        let nodeid = format!("{}::{qualified_name}", file.nodeid);
+        let marks = self.class_marks(class)?;
+        let id = if unittest {
+            arena::unittest_collector(self.py, context, parent, &nodeid, &file.path, &marks)?
+        } else {
+            arena::collector(
+                self.py,
+                context,
+                arena::CollectionNodeKind::Class,
+                parent,
+                &nodeid,
+                &file.path,
+                &marks,
+            )?
+        };
+        let object = arena.borrow().object(self.py, id)?;
+        object.bind(self.py).setattr("obj", class)?;
+        Ok(Some(id))
     }
 
     pub(in crate::independent) fn collection_items(&self) -> PyResult<Bound<'py, PyList>> {
@@ -589,7 +595,7 @@ impl<'py> Collector<'py> {
         file: &CollectionFile,
         name: &str,
         class_node: &Bound<'py, PyAny>,
-        module_chains: &Arc<FixtureChains>,
+        parent_chains: &Arc<FixtureChains>,
     ) -> PyResult<Vec<arena::CollectionNodeId>> {
         {
             let class = class_node.getattr("obj")?;
@@ -605,14 +611,16 @@ impl<'py> Collector<'py> {
             .context
             .as_ref()
             .ok_or_else(|| PyRuntimeError::new_err("class collection requires a session"))?;
-        let testcase = arena::for_context(self.py, context)?
-            .borrow()
-            .is_unittest_class(owner)?;
+        let arena = arena::for_context(self.py, context)?;
+        let testcase = arena.borrow().is_unittest_class(owner)?;
         if !testcase && let Some(constructor) = blocking_constructor(&class)? {
             warn_blocked_class(class_node, &class, constructor)?;
             return Ok(Vec::new());
         }
-        let chains = self.class_fixture_chains(file, name, module_chains)?;
+        let chains = self.class_fixture_chains(file, name, parent_chains)?;
+        arena
+            .borrow_mut()
+            .set_fixtures(owner, Arc::clone(&chains))?;
         if testcase {
             let mut functions = Vec::new();
             for method in crate::independent::unittest::test_names(&class)? {
@@ -645,12 +653,13 @@ impl<'py> Collector<'py> {
                 if !seen.insert(method.clone()) {
                     continue;
                 }
-                if self
-                    .specification
-                    .as_ref()
-                    .is_some_and(|spec| spec.matches_function(&method))
-                    && value.bind(self.py).is_callable()
-                    && !fixtures::is_declaration(value.bind(self.py))?
+                if value.bind(self.py).is_instance_of::<PyType>()
+                    || (self
+                        .specification
+                        .as_ref()
+                        .is_some_and(|spec| spec.matches_function(&method))
+                        && value.bind(self.py).is_callable()
+                        && !fixtures::is_declaration(value.bind(self.py))?)
                 {
                     methods.push((method, value));
                 }
@@ -660,15 +669,28 @@ impl<'py> Collector<'py> {
         let mut functions = Vec::new();
         for methods in groups.into_iter().rev() {
             for (method, function) in methods {
-                self.pycollect_makeitem(class_node, &file.path, &method, function.bind(self.py))?;
-                let class = class_node.getattr("obj")?;
-                functions.extend(self.add_test(
+                if function.bind(self.py).is_instance_of::<PyType>() {
+                    let qualified_name = format!("{name}::{method}");
+                    if let Some(id) = self.class_child(
+                        file,
+                        owner,
+                        &method,
+                        &qualified_name,
+                        function.bind(self.py),
+                    )? {
+                        functions.push(id);
+                    }
+                    continue;
+                }
+                functions.extend(self.collect_function(FunctionCandidate {
                     file,
-                    &format!("{name}::{method}"),
-                    function.bind(self.py),
-                    Some(&class),
-                    &chains,
-                )?);
+                    collector: class_node,
+                    name: &method,
+                    qualified_name: &format!("{name}::{method}"),
+                    callable: function.bind(self.py),
+                    class_method: true,
+                    chains: &chains,
+                })?);
             }
         }
         Ok(functions)
@@ -708,7 +730,7 @@ impl<'py> Collector<'py> {
         &mut self,
         file: &CollectionFile,
         name: &str,
-        module_chains: &Arc<FixtureChains>,
+        parent_chains: &Arc<FixtureChains>,
     ) -> PyResult<Arc<FixtureChains>> {
         let context = self
             .context
@@ -718,7 +740,7 @@ impl<'py> Collector<'py> {
         let owner = self
             .current_node
             .ok_or_else(|| PyRuntimeError::new_err("class collection has no owning node"))?;
-        let mut chains = module_chains.as_ref().clone();
+        let mut chains = parent_chains.as_ref().clone();
         let object = arena.borrow().object(self.py, owner)?;
         let class = object.bind(self.py).getattr("obj")?;
         let unittest = arena.borrow().is_unittest_class(owner)?;

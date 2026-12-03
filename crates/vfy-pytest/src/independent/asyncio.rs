@@ -99,6 +99,16 @@ pub(super) fn fixture_scope(
         .map_err(PyValueError::new_err)
 }
 
+fn asyncio_marker<'py>(marks: &Bound<'py, PyList>) -> PyResult<Option<Bound<'py, PyAny>>> {
+    let name = pyo3::intern!(marks.py(), "name");
+    for mark in marks.iter() {
+        if mark.getattr(name)?.extract::<&str>()? == "asyncio" {
+            return Ok(Some(mark));
+        }
+    }
+    Ok(None)
+}
+
 pub(super) fn test_scope(
     context: Option<&Context>,
     py: Python<'_>,
@@ -110,19 +120,7 @@ pub(super) fn test_scope(
     let Some(context) = context else {
         return Ok(None);
     };
-    let marker = marks
-        .iter()
-        .find_map(|mark| {
-            match mark
-                .getattr("name")
-                .and_then(|name| name.extract::<String>())
-            {
-                Ok(name) if name == "asyncio" => Some(Ok(mark)),
-                Ok(_) => None,
-                Err(error) => Some(Err(error)),
-            }
-        })
-        .transpose()?;
+    let marker = asyncio_marker(marks)?;
     if marker.is_none() && mode(context, py)? == AsyncioMode::Strict {
         return Ok(None);
     }
@@ -176,6 +174,50 @@ pub(super) fn unhandled_test(py: Python<'_>) -> PyResult<()> {
     py.import("vfy.independent.facade")?.getattr("fail")?.call((
         "async def functions are not natively supported.\nYou need to install a suitable plugin for your async framework, for example:\n  - anyio\n  - pytest-asyncio\n  - pytest-tornasync\n  - pytest-trio\n  - pytest-twisted",
     ), Some(&kwargs))?;
+    Ok(())
+}
+
+pub(super) fn warn_marked_sync_test(context: &Context, item: &Bound<'_, PyAny>) -> PyResult<()> {
+    let py = item.py();
+    if enabled(Some(context), py)?
+        && !item
+            .call_method1(pyo3::intern!(py, "get_closest_marker"), ("asyncio",))?
+            .is_none()
+    {
+        let message = format!(
+            "The test {item} is marked with '@pytest.mark.asyncio' but it is not an async function. \
+             Please remove the asyncio mark. If the test is not marked explicitly, \
+             check for global marks applied via 'pytestmark'."
+        );
+        let warning = py
+            .import("pytest")?
+            .getattr("PytestWarning")?
+            .call1((message,))?;
+        item.call_method1("warn", (warning,))?;
+    }
+    Ok(())
+}
+
+pub(super) fn warn_event_loop_policy(
+    context: &Context,
+    definition: &Bound<'_, PyAny>,
+) -> PyResult<()> {
+    let py = definition.py();
+    if !enabled(Some(context), py)? {
+        return Ok(());
+    }
+    let function = definition.getattr(pyo3::intern!(py, "func"))?;
+    let provider = function.getattr_opt(pyo3::intern!(py, "__module__"))?;
+    if provider.is_some_and(|name| {
+        name.extract::<&str>()
+            .is_ok_and(|name| name == "vfy.independent.asyncio_support")
+    }) {
+        return Ok(());
+    }
+    let warning = py.import("pytest")?.getattr("PytestDeprecationWarning")?.call1((
+        "Overriding the \"event_loop_policy\" fixture is deprecated and will be removed in a future version of pytest-asyncio. Use the \"pytest_asyncio_loop_factories\" hook to customize event loop creation.",
+    ))?;
+    py.import("warnings")?.call_method1("warn", (warning,))?;
     Ok(())
 }
 
@@ -353,6 +395,13 @@ impl super::Collector<'_> {
         own_mark_count: usize,
     ) -> PyResult<(Option<AsyncioLoopScope>, usize)> {
         let scope = test_requirement(self.context.as_ref(), callable, marks)?;
+        let mut own_mark_count = own_mark_count;
+        if scope.is_some() && asyncio_marker(marks)?.is_none() {
+            let py = callable.py();
+            let asyncio = py.import("pytest")?.getattr("mark")?.getattr("asyncio")?;
+            marks.insert(own_mark_count, asyncio)?;
+            own_mark_count += 1;
+        }
         let added = mark_async_generator(callable, name, scope, marks, own_mark_count)?;
         Ok((scope, own_mark_count + added))
     }

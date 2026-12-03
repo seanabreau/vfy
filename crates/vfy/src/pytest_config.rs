@@ -75,6 +75,7 @@ fn projection_record(
     result.set_item("cli_args", &projection.cli_args)?;
     result.set_item("filtered_scope", projection.filtered_scope)?;
     result.set_item("collect_only", projection.collect_only)?;
+    result.set_item("fixture_listing", projection.fixture_listing)?;
     if let Some(location) = &projection.invocation_location {
         result.set_item("invocation_location", location)?;
     }

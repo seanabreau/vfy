@@ -64,6 +64,9 @@ exclude = [
 ]
 
 [dependency-groups]
+pytest-examples = [
+  "pytest-examples==0.0.18",
+]
 benchmark = [
   "tomlkit>=0.15,<0.16",
   "pytest-cov>=7.1,<8",
@@ -106,13 +109,14 @@ dev = [
   "pytest-randomly==5.0.0",
   "platformdirs==4.12.0",
   "pytest-timeout==2.4.0",
+  "pytest-trio==0.8.0",
   "pytest-datadir==1.8.0",
   "pytest-benchmark==5.3.1",
 ]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-# Plugin differentials load pytest-randomly explicitly in their temporary projects.
-addopts = ["--strict-config", "--strict-markers", "-p", "no:randomly"]
+# Plug-in differentials load pytest-randomly and pytest-trio in their temporary projects.
+addopts = ["--strict-config", "--strict-markers", "-p", "no:randomly", "-p", "no:trio"]
 filterwarnings = ["error"]
 xfail_strict = true

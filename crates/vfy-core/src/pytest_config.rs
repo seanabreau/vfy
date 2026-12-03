@@ -69,6 +69,8 @@ pub struct PytestConfigProjection {
     pub filtered_scope: bool,
     /// Collection-only invocations produce no execution observations for history.
     pub collect_only: bool,
+    /// Fixture-listing options can finish before running tests.
+    pub fixture_listing: bool,
     /// One actual invocation positional with a positive ASCII-decimal line suffix.
     /// Keep the raw spelling; this classifies scope without resolving a selection plan.
     pub invocation_location: Option<String>,
@@ -369,7 +371,8 @@ pub fn resolve_pytest_configuration_with_parser(
         effective_args: final_args,
         cli_args: arguments,
         filtered_scope,
-        collect_only: final_options.collect_only,
+        collect_only: final_options.inspection.collect_only,
+        fixture_listing: final_options.inspection.fixture_listing,
         invocation_location: invocation_options.invocation_location().map(str::to_owned),
         cache_dir,
         basetemp: basetemp.map(|path| absolute_path(invocation_dir, path)),

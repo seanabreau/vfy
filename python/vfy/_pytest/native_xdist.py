@@ -19,7 +19,7 @@ from vfy.native import _pytest
 
 from . import native_pytest
 from .plugin_support import restore_user_plugin_autoload
-from .xdist_support import is_serial_xdist, is_xdist_controller, is_xdist_worker
+from .xdist_support import is_serial_xdist, is_xdist_controller, is_xdist_worker, lists_fixtures
 
 if TYPE_CHECKING:
     from warnings import WarningMessage
@@ -250,10 +250,11 @@ def finish_session(session: pytest.Session) -> None:
     config = session.config
     execution = config.stash.get(_execution_key, None)
     if execution is None:
-        if not is_xdist_worker(config) or session.exitstatus in {
-            pytest.ExitCode.INTERNAL_ERROR,
-            pytest.ExitCode.USAGE_ERROR,
-        }:
+        if (
+            not is_xdist_worker(config)
+            or lists_fixtures(config)
+            or session.exitstatus in {pytest.ExitCode.INTERNAL_ERROR, pytest.ExitCode.USAGE_ERROR}
+        ):
             return
         # Idle workers still validate their collected suite before accepting shard output.
         execution = _execution(session)

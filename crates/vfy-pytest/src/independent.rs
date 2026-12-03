@@ -560,6 +560,7 @@ impl<'py> Collector<'py> {
 
     fn test_marks(
         &self,
+        name: &str,
         callable: &Bound<'py, PyAny>,
         class: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyList>> {
@@ -570,6 +571,27 @@ impl<'py> Collector<'py> {
         if let Some(class) = class {
             for mark in self.class_marks(class)?.iter() {
                 marks.append(mark)?;
+            }
+            if name
+                .rsplit_once("::")
+                .is_some_and(|(class, _)| class.contains("::"))
+                && let (Some(context), Some(owner)) = (&self.context, self.current_node)
+            {
+                let arena = collection::arena::for_context(self.py, context)?;
+                let mut parent = arena.borrow().parent(owner)?;
+                while let Some(id) = parent {
+                    let (ancestor, next) = {
+                        let arena = arena.borrow();
+                        if arena.kind(id)? != collection::arena::CollectionNodeKind::Class {
+                            break;
+                        }
+                        (arena.object(self.py, id)?, arena.parent(id)?)
+                    };
+                    for mark in ancestor.bind(self.py).getattr("own_markers")?.try_iter()? {
+                        marks.append(mark?)?;
+                    }
+                    parent = next;
+                }
             }
         }
         for mark in &self.module_marks {
