@@ -253,3 +253,81 @@ print(json.dumps(records))
         results[tool] = json.loads(result.stdout)
     assert results["coverage"] == [[[2], [[-1, 2], [2, -1]]]] * 2
     assert results["vfy"] == results["coverage"]
+
+
+def test_dynamic_file_tracer_skips_code_reported_without_its_own_frame(tmp_path: Path) -> None:
+    # A profiled Cython function reports sys.monitoring events while its caller's
+    # frame is current. Coverage.py's C tracer never sees such code.
+    project = VfyProject(tmp_path)
+    project.write(
+        "collect.py",
+        """import ctypes
+import importlib
+import json
+import sys
+from pathlib import Path
+
+tool = sys.argv[1]
+Coverage = importlib.import_module(tool).Coverage
+plugin = importlib.import_module(tool + ".plugin")
+
+class State(ctypes.Structure):
+    _fields_ = [("active", ctypes.c_uint8), ("opaque", ctypes.c_uint8)]
+
+api = ctypes.pythonapi
+api.PyMonitoring_EnterScope.argtypes = [
+    ctypes.POINTER(State), ctypes.POINTER(ctypes.c_uint64),
+    ctypes.POINTER(ctypes.c_uint8), ctypes.c_ssize_t,
+]
+api._PyMonitoring_FirePyStartEvent.argtypes = [
+    ctypes.POINTER(State), ctypes.py_object, ctypes.c_int32,
+]
+api._PyMonitoring_FireLineEvent.argtypes = [
+    ctypes.POINTER(State), ctypes.py_object, ctypes.c_int32, ctypes.c_int,
+]
+extension = compile("pass\\n", str(Path("ext.pyx").resolve()), "exec")
+
+def call_extension():
+    states, version = (State * 2)(), ctypes.c_uint64(0)
+    api.PyMonitoring_EnterScope(states, ctypes.byref(version), (ctypes.c_uint8 * 2)(0, 5), 2)
+    if states[0].active:
+        api._PyMonitoring_FirePyStartEvent(states[0], extension, 0)
+    if states[1].active:
+        api._PyMonitoring_FireLineEvent(states[1], extension, 0, 1)
+    return 1
+
+class Tracer(plugin.FileTracer):
+    def has_dynamic_source_filename(self):
+        return True
+
+    def dynamic_source_filename(self, filename, frame):
+        return frame.f_code.co_filename
+
+    def line_number_range(self, frame):
+        return frame.f_lineno, frame.f_lineno
+
+class Plugin(plugin.CoveragePlugin):
+    def file_tracer(self, filename):
+        return Tracer() if filename.endswith("ext.pyx") else None
+
+def initialize(registration):
+    registration.add_file_tracer(Plugin())
+
+cov = Coverage(data_file=None, config_file=False, plugins=[initialize])
+cov.start()
+assert call_extension() == 1
+cov.stop()
+data = cov.get_data()
+print(json.dumps(sorted(
+    (Path(name).name, data.file_tracer(name), sorted(data.lines(name)))
+    for name in data.measured_files()
+)))
+""",
+    )
+    results = {}
+    for tool in ("coverage", "vfy"):
+        result = project.run_python("collect.py", tool, env={"COVERAGE_CORE": "ctrace"})
+        assert result.returncode == 0, (tool, result.stderr)
+        results[tool] = json.loads(result.stdout)
+    assert [(name, tracer) for name, tracer, _ in results["coverage"]] == [("collect.py", "")]
+    assert results["vfy"] == results["coverage"]
