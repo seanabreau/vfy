@@ -134,6 +134,22 @@ fn ini_parser_resolves_defaults_multiline_values_and_namespaced_sections() {
 }
 
 #[test]
+fn ini_parser_reads_indented_brackets_as_value_continuations() {
+    initialize_python();
+    let directory = tempfile::tempdir().expect("temporary config directory");
+    let path = directory.path().join("tox.ini");
+    // tox's legacy positional-arguments placeholder; configparser keeps it in `commands`.
+    std::fs::write(
+        &path,
+        "[testenv]\ncommands = pytest \\\n    []\n\n[testenv:lint]\ncommands = ruff check []\n\n\
+         [coverage:run]\nbranch = yes\n",
+    )
+    .expect("write tox.ini");
+    let parsed = parse_ini(&path).expect("parse tox.ini");
+    assert_eq!(parsed["run"]["branch"], "yes");
+}
+
+#[test]
 fn toml_selection_keeps_coverage_and_vfy_tables_from_pyproject() {
     let directory = tempfile::tempdir().expect("temporary config directory");
     let path = directory.path().join("pyproject.toml");
