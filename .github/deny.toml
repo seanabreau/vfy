@@ -31,6 +31,12 @@ name = "inotify-sys"
 version = "=0.1.8"
 allow = ["ISC"]
 
+# serde_json 1.0.157 hashes `preserve_order` maps with foldhash.
+[[licenses.exceptions]]
+name = "foldhash"
+version = "=0.2.0"
+allow = ["Zlib"]
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"

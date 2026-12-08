@@ -253,6 +253,19 @@ fn parse_ini(path: &Path) -> PyResult<Map<String, Value>> {
         if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
             continue;
         }
+        // Like configparser, an indented line continues the previous value before it
+        // can start a section, as in tox's `commands = ...\n    []`.
+        let indent = raw_line.len() - raw_line.trim_start().len();
+        if let Some(key) = previous_key.as_ref().filter(|_| indent > previous_indent) {
+            let section = current.as_ref().expect("an option has a section");
+            let value = sections
+                .get_mut(section)
+                .and_then(|values| values.get_mut(key))
+                .expect("current INI option exists");
+            value.push('\n');
+            value.push_str(trimmed);
+            continue;
+        }
         if let Some(section) = trimmed
             .strip_prefix('[')
             .and_then(|line| line.strip_suffix(']'))
@@ -268,17 +281,6 @@ fn parse_ini(path: &Path) -> PyResult<Map<String, Value>> {
             current = Some(section);
             previous_key = None;
             previous_indent = 0;
-            continue;
-        }
-        let indent = raw_line.len() - raw_line.trim_start().len();
-        if let Some(key) = previous_key.as_ref().filter(|_| indent > previous_indent) {
-            let section = current.as_ref().expect("an option has a section");
-            let value = sections
-                .get_mut(section)
-                .and_then(|values| values.get_mut(key))
-                .expect("current INI option exists");
-            value.push('\n');
-            value.push_str(trimmed);
             continue;
         }
         let section = current.as_ref().ok_or_else(|| {

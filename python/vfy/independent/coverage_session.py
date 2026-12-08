@@ -187,8 +187,13 @@ class IndependentCoverage:
             try:
                 self.coverage.stop()
                 self.coverage._prepare_save()
+                # Like pytest-cov's combine, absorb shards beside the data file,
+                # such as those of a test's own `coverage run` subprocess.
                 self.coverage.data._publish(
-                    [str(Path(self._child_data).parent)],
+                    [
+                        str(Path(self._child_data).parent),
+                        str(Path(self.coverage.data.base_filename()).parent),
+                    ],
                     append=self.options.cov_append,
                     relative_files=self.coverage.relative_files,
                 )

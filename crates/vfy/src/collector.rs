@@ -111,6 +111,11 @@ fn current_frame(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
     frame_lookup(py)?.call0()
 }
 
+/// Extension code can report events while its caller's frame is current.
+fn owns_current_frame(code: &Bound<'_, PyAny>) -> PyResult<bool> {
+    Ok(current_frame(code.py())?.getattr("f_code")?.is(code))
+}
+
 fn is_cancelled_exception(
     exception: &Bound<'_, PyAny>,
     cancelled_error: &Py<PyAny>,
@@ -1264,6 +1269,17 @@ impl CollectorCore {
                 Ok(event) => break event,
                 Err(request) => {
                     drop(collector);
+                    if !owns_current_frame(code)? {
+                        // A plug-in reads the measured frame. Coverage.py's C
+                        // tracer never sees code without one, such as a profiled
+                        // Cython function that reports to sys.monitoring.
+                        drop(request);
+                        drop(frame_globals);
+                        return Ok(Some(ResolvedPluginEvent {
+                            path: None,
+                            line_range: None,
+                        }));
+                    }
                     let committed = Self::invoke_plugin_request(
                         slf,
                         code,

@@ -1150,11 +1150,25 @@ impl CodeRegistry {
             {
                 return None;
             }
-        } else if has_sources
-            && !matches!(source_match, SourceMatch::Package)
-            && !self.source_roots.iter().any(|root| path.starts_with(root))
-        {
-            return None;
+        } else if has_sources && !matches!(source_match, SourceMatch::Package) {
+            let third_party = |path: &Path| {
+                self.third_party_roots
+                    .iter()
+                    .any(|root| path.starts_with(root))
+            };
+            if !self.source_roots.iter().any(|root| path.starts_with(root)) {
+                return None;
+            }
+            // Like Coverage.py, a source directory admits installed packages beneath
+            // it, such as a project's `.venv`, only when it is itself third-party.
+            if third_party(&path)
+                && !self
+                    .source_roots
+                    .iter()
+                    .any(|root| path.starts_with(root) && third_party(root))
+            {
+                return None;
+            }
         }
         let rendered = glob_path(&path);
         let relative = self
