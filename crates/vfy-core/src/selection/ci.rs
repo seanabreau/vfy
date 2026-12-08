@@ -197,6 +197,16 @@ fn tracked_digest(root: &Path, path: &str, entry: &IndexEntry) -> Result<String,
     match entry {
         IndexEntry::Blob => {
             let path = root.join(path);
+            if path.is_symlink() && !path.is_file() {
+                // Git records a symlink as its target. A link to a directory or
+                // a dangling link has no bytes to read; a directory's tracked
+                // files are digested on their own.
+                let target =
+                    std::fs::read_link(&path).map_err(io_failure("read tracked symlink", &path))?;
+                let mut identity = b"symlink ".to_vec();
+                identity.extend_from_slice(target.as_os_str().as_encoded_bytes());
+                return Ok(bytes_digest(&identity));
+            }
             file_digest(&path).map_err(io_failure("read tracked input", &path))
         }
         IndexEntry::Submodule { commit } => Ok(bytes_digest(

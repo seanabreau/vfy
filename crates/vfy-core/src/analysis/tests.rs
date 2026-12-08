@@ -787,3 +787,19 @@ fn compiler_removed_body_falls_through_to_structural_exit_after_else_return() {
     assert_eq!(result.possible_arcs, vec![(2, -1), (2, 5)]);
     assert!(result.no_branch.is_empty());
 }
+
+#[test]
+fn large_sources_match_linear_patterns_beyond_the_default_budget() {
+    // One VM search counts backtracks at every start position, so a source of
+    // a few megabytes used to exhaust the default budget without a match.
+    let source = format!(
+        "{}if value:  # pragma: no branch\n",
+        "value = 1\n".repeat(200_000)
+    );
+    let partials = vec![r"#\s*(pragma|PRAGMA)[:\s]?\s*(no|NO)\s*(branch|BRANCH)".to_owned()];
+    let patterns = compile_patterns(&partials).expect("patterns compile");
+    assert_eq!(
+        partial_lines(&source, &patterns).expect("matching succeeds"),
+        [200_001]
+    );
+}

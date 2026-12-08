@@ -191,3 +191,16 @@ def test_other_distribution_private_import_identifies_owned_module(
     assert "-p no:example" in result.stderr
     assert ("command-line -p request" if explicit else "pytest plug-in autoload") in result.stderr
     assert "To use this plug-in, run the suite with pytest." in result.stderr
+
+
+def test_private_import_through_pytest_py_shim_identifies_the_plug_in(tmp_path: Path) -> None:
+    # pytest ships `py.py`, which imports `_pytest._py`; plug-ins reach it via `import py.path`.
+    project, env = _project(tmp_path, source="import py.path\n")
+    project.write("installed/py.py", "import _pytest._py.vfy_missing_error as error\n")
+    result = project.run_vfy(*_NATIVE, env=env)
+    result.expect(4)
+    assert "pytest-sugar 0.9.7 (entry point 'sugar', module 'pytest_sugar')" in result.stderr
+    assert "_pytest._py" in result.stderr
+    assert _OPT_OUT in result.stderr
+    assert "Test result evidence could not be recorded" not in result.stderr
+    assert not (tmp_path / "test-imported").exists()

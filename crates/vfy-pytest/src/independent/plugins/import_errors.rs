@@ -109,21 +109,24 @@ fn failed_in_distribution(error: &PyErr, distribution: &Bound<'_, PyAny>) -> PyR
     let Some(traceback) = error.traceback(distribution.py()) else {
         return Ok(false);
     };
-    let mut traceback = traceback.into_any();
-    loop {
-        let next = traceback.getattr("tb_next")?;
-        if next.is_none() {
-            break;
-        }
-        traceback = next;
-    }
     // The innermost frame must belong to this installation. An entry point can
     // resolve to a project-local shadow or fail inside an unrelated dependency.
-    let filename: PathBuf = traceback
-        .getattr("tb_frame")?
-        .getattr("f_code")?
-        .getattr("co_filename")?
-        .extract()?;
+    // pytest's `py` compatibility module re-exports `_pytest._py`, so a plug-in's
+    // `import py.path` fails in that module on the plug-in's behalf.
+    let mut traceback = traceback.into_any();
+    let mut innermost = None;
+    while !traceback.is_none() {
+        let frame = traceback.getattr("tb_frame")?;
+        let module = frame.getattr("f_globals")?.get_item("__name__").ok();
+        if !module.is_some_and(|name| name.eq("py").unwrap_or(false)) {
+            innermost = Some(frame);
+        }
+        traceback = traceback.getattr("tb_next")?;
+    }
+    let Some(frame) = innermost else {
+        return Ok(false);
+    };
+    let filename: PathBuf = frame.getattr("f_code")?.getattr("co_filename")?.extract()?;
     let Ok(filename) = filename.canonicalize() else {
         return Ok(false);
     };

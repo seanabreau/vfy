@@ -1466,25 +1466,56 @@ fn matching_lines(
     let locator = Locator::new(source);
     let mut matched = BTreeSet::new();
     for pattern in patterns {
-        for result in pattern.find_iter(source) {
-            let found = result.map_err(|error| {
-                let compiled = pattern.as_str();
-                let configured = compiled
-                    .strip_prefix("(?=)(?:")
-                    .and_then(|value| value.strip_suffix(')'))
-                    .unwrap_or(compiled);
-                CoreError::InvalidInput(format!(
-                    "{pattern_kind} pattern {configured:?} failed while matching source: {error}"
-                ))
-            })?;
-            let start = locator.line(found.start());
-            let end = locator.line(found.end());
-            for line in start..=end {
+        let spans = match_spans(pattern, source).map_err(|error| {
+            let compiled = pattern.as_str();
+            let configured = compiled
+                .strip_prefix("(?=)(?:")
+                .and_then(|value| value.strip_suffix(')'))
+                .unwrap_or(compiled);
+            CoreError::InvalidInput(format!(
+                "{pattern_kind} pattern {configured:?} failed while matching source: {error}"
+            ))
+        })?;
+        for (start, end) in spans {
+            for line in locator.line(start)..=locator.line(end) {
                 matched.insert(logical_lines.get(&line).copied().unwrap_or(line));
             }
         }
     }
     Ok(matched)
+}
+
+/// The default budget of the backtracking VM, which counts every start position.
+const BACKTRACK_LIMIT: usize = 1_000_000;
+/// Backtracks allowed per source byte once a search outgrows the default budget.
+const BACKTRACKS_PER_BYTE: usize = 16;
+
+/// Find match spans. One VM search counts backtracks across every start
+/// position, so a large source can exhaust the default budget with a linear
+/// pattern such as `#\s*pragma`. Retry such a search with a budget that grows
+/// with the source; catastrophic patterns on small sources still fail.
+fn match_spans(pattern: &Regex, source: &str) -> Result<Vec<(usize, usize)>, fancy_regex::Error> {
+    let spans = |pattern: &Regex| {
+        pattern
+            .find_iter(source)
+            .map(|found| found.map(|found| (found.start(), found.end())))
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let budget = source.len().saturating_mul(BACKTRACKS_PER_BYTE);
+    match spans(pattern) {
+        Err(fancy_regex::Error::RuntimeError(
+            fancy_regex::RuntimeError::BacktrackLimitExceeded,
+        )) if budget > BACKTRACK_LIMIT => {
+            // Seeking only skips positions that cannot start a match.
+            let scaled = RegexBuilder::new(pattern.as_str())
+                .multi_line(true)
+                .seek(true)
+                .backtrack_limit(budget)
+                .build()?;
+            spans(&scaled)
+        }
+        result => result,
+    }
 }
 
 /// Return source lines matching a configured partial-branch expression.
