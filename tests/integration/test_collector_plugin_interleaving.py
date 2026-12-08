@@ -318,7 +318,8 @@ cov.start()
 assert call_extension() == 1
 cov.stop()
 data = cov.get_data()
-print(json.dumps(sorted((Path(name).name, data.file_tracer(name)) for name in data.measured_files())))
+files = data.measured_files()
+print(json.dumps(sorted((Path(name).name, data.file_tracer(name)) for name in files)))
 """,
     )
     results = {}
