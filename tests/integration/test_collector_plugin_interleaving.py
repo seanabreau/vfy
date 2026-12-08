@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -255,6 +256,9 @@ print(json.dumps(records))
     assert results["vfy"] == results["coverage"]
 
 
+@pytest.mark.skipif(
+    sys.version_info < (3, 13), reason="the PyMonitoring C API is new in Python 3.13"
+)
 def test_dynamic_file_tracer_skips_code_reported_without_its_own_frame(tmp_path: Path) -> None:
     # A profiled Cython function reports sys.monitoring events while its caller's
     # frame is current. Coverage.py's C tracer never sees such code.
