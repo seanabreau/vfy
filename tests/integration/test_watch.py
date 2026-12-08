@@ -561,8 +561,7 @@ def test_ctrl_c_reaps_active_pytest_and_discards_unfinished_evidence(
     )
     command = project.start_vfy("test", "--engine=pytest", "--watch", f"-j{workers}")
     try:
-        project.wait_for_path(".vfy/child-pid")
-        child = int((tmp_path / ".vfy/child-pid").read_text())
+        child = int(project.wait_for_text(".vfy/child-pid"))
         command.send_signal(signal.SIGINT)
         result = command.wait(timeout=10)
         assert result.returncode == 2
