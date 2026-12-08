@@ -125,7 +125,7 @@ def test_sigterm_cancels_worker_groups_and_runs_no_previous_handler_before_clean
             project.wait_for_path(f"ready{index}")
         if phase == "admission":
             assert not (tmp_path / "started1").exists()
-        coordinator = int(project.wait_for_path("coordinator.pid").read_text())
+        coordinator = int(project.wait_for_text("coordinator.pid"))
         os.killpg(os.getpgid(coordinator), signal.SIGTERM)
         completed = command.wait(timeout=10)
         output = completed.stdout + completed.stderr

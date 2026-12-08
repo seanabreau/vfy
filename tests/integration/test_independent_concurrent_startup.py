@@ -42,8 +42,8 @@ def _run_with_workers(
     handles: list[int] = []
     try:
         for index in range(3):
-            path = project.wait_for_path(f"worker-{index}.pid", timeout=15)
-            handles.append(os.pidfd_open(int(path.read_text())))
+            pid = project.wait_for_text(f"worker-{index}.pid", timeout=15)
+            handles.append(os.pidfd_open(int(pid)))
         (project.root / "release-collection").touch()
         yield command, handles
     finally:

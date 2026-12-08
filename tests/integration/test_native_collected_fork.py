@@ -279,11 +279,11 @@ def test_running():
         env=_FORK_ENV,
     )
     try:
-        project.wait_for_path("pids")
+        pids = project.wait_for_text("pids")
         os.kill(command.process.pid, signal.SIGINT)
         completed = command.wait(timeout=10)
         assert completed.returncode != 0
-        worker_pid, _ = map(int, (tmp_path / "pids").read_text().split())
+        worker_pid, _ = map(int, pids.split())
         with pytest.raises(ProcessLookupError):
             os.kill(worker_pid, 0)
         import fcntl  # noqa: PLC0415 - Linux-only boundary

@@ -557,6 +557,21 @@ class VfyProject:
             time.sleep(0.02)
         return path
 
+    def wait_for_text(self, relative: str | Path, timeout: float = 10.0) -> str:
+        """Wait for a child's marker file to have content, then return it.
+
+        A child that writes with ``Path.write_text`` creates the file before it
+        writes, so the file can exist and still be empty.
+        """
+
+        path = self.wait_for_path(relative, timeout)
+        deadline = time.monotonic() + timeout
+        while not (text := path.read_text()):
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"timed out waiting for content in fixture path {path}")
+            time.sleep(0.02)
+        return text
+
     def _environment(self, env: Mapping[str, str | None] | None) -> dict[str, str]:
         process_environment = {
             key: value
