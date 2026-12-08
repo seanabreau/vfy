@@ -52,8 +52,8 @@ uv run vfy diagnostics
 Example output:
 
 ```text
-vfy 0.0.3
-vfy 0.0.3 native diagnostics
+vfy 0.0.4
+vfy 0.0.4 native diagnostics
 Python 3.12.14 (cpython, linux)
 pytest: not installed
 Independent runtime: available
