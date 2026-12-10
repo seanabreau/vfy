@@ -116,7 +116,7 @@ def test_mock_autoload_blocking_matches_stock(
         assert "1 passed" in result.stdout
 
 
-@pytest.mark.parametrize("installed", ["3.12.0", "3.16.0rc1", "4.0.0", "invalid"])
+@pytest.mark.parametrize("installed", ["3.11.1", "3.12.0rc1", "3.16.0rc1", "4.0.0", "invalid"])
 @pytest.mark.parametrize("explicit", [False, True])
 def test_unsupported_mock_release_fails_before_collection(
     tmp_path: Path, installed: str, explicit: bool
@@ -141,6 +141,6 @@ def test_unsupported_mock_release_fails_before_collection(
     )
     result = project.run_python("run_mock.py", env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": None})
     result.expect(1)
-    assert "native pytest engine requires pytest-mock>=3.13,<4" in result.stderr
+    assert "native pytest engine requires pytest-mock>=3.12,<4" in result.stderr
     assert "fixture 'mocker' not found" not in result.stdout + result.stderr
     assert not (project.root / "collected").exists()

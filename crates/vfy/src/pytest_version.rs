@@ -30,7 +30,7 @@ impl SupportedPlugin {
         let (minimum, maximum) = match self {
             Self::Benchmark => (Version::new([5, 3]), Version::new([5, 4])),
             Self::Examples => (Version::new([0, 0, 18]), Version::new([0, 1])),
-            Self::Mock => (Version::new([3, 13]), Version::new([4])),
+            Self::Mock => (Version::new([3, 12]), Version::new([4])),
             Self::RandomOrder => (Version::new([1, 1]), Version::new([2])),
             Self::Randomly => (Version::new([5]), Version::new([6])),
             Self::Timeout => (Version::new([2, 4]), Version::new([2, 5])),

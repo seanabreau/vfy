@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import os
 import sys
-from importlib.metadata import entry_points
+from importlib.metadata import entry_points, version
 from pathlib import Path
 
 import pytest
+from packaging.version import Version
 
 from tests.support.vfy_project import CommandResult, VfyProject
 
@@ -44,13 +45,15 @@ def test_spy_and_stub(mocker):
     spy = mocker.spy(app, 'multiply')
     assert app.multiply(4, 5) == 20
     spy.assert_called_once_with(4, 5)
-    assert spy.spy_return == 20 and spy.spy_return_list == [20]
+    assert spy.spy_return == 20
+    spy_returns = getattr(spy, 'spy_return_list', None)
     stub = mocker.stub(name='callback')
     stub(42)
     stub.assert_called_once_with(42)
     mocker.stopall()
     assert app.multiply(3, 4) == 12
-    Path('trace.json').write_text(json.dumps([app.VALUE, app.values, app.multiply(3, 4)]))
+    trace = [app.VALUE, app.values, app.multiply(3, 4), spy_returns]
+    Path('trace.json').write_text(json.dumps(trace))
 """
     traces = []
     for engine in ("upstream", "pytest-native"):
@@ -81,7 +84,8 @@ def test_spy_and_stub(mocker):
         assert completed.returncode == 0, completed.stdout + completed.stderr
         assert "2 passed" in completed.stdout
         traces.append(json.loads((project.root / "trace.json").read_text()))
-    assert traces[0] == traces[1] == [1, {"original": 1}, 12]
+    expected_returns = [20] if Version(version("pytest-mock")) >= Version("3.13") else None
+    assert traces[0] == traces[1] == [1, {"original": 1}, 12, expected_returns]
 
 
 @pytest.mark.parametrize("workers", [1, 2])
