@@ -572,10 +572,17 @@ class VfyCovPlugin:
         # configuration is being assembled. Start before any worker
         # configuration hooks so import discovery sees those modules too.
         self._is_worker = hasattr(config, "workerinput")
-        if self._is_worker and not self._disabled:
+        if not self._disabled and (self._is_worker or not self._is_distributed):
             self._start()
-        if not self._disabled and not self._is_distributed:
+        elif (
+            not self._disabled and not self._native_bridge and not os.getenv("PYTEST_XDIST_WORKER")
+        ):
+            # Stock xdist parses initial conftests before assigning workerinput.
+            # Its worker environment marker lets the controller trace those imports
+            # without having the worker erase or append to the shared data file.
             self._start()
+            if not self._automatic:
+                config.add_cleanup(self._abort_collection)
         _profile_end("plugin_initialization", initialization_started)
 
     def _start(self) -> None:
@@ -630,7 +637,9 @@ class VfyCovPlugin:
         )
         # pytest-cov silences these warnings where the measured modules are expected
         # to be absent: a worker sees part of the suite and the controller runs none.
-        controller = is_xdist_controller(self.config)
+        controller = is_xdist_controller(self.config) or (
+            not self._native_bridge and self._is_distributed and not self._is_worker
+        )
         self.coverage._warn_unimported_source = not (controller or is_xdist_worker(self.config))
         self.coverage._warn_no_data = not controller
         if self._native_bridge:
@@ -762,7 +771,7 @@ class VfyCovPlugin:
 
     def pytest_unconfigure(self, config: pytest.Config) -> None:
         if self._native_bridge and not self._finished and not self._disabled:
-            self._abort_native_collection()
+            self._abort_collection()
 
     def _install_subprocess_environment(self) -> None:
         assert self.coverage is not None
@@ -808,8 +817,7 @@ class VfyCovPlugin:
     def pytest_configure(self, config: pytest.Config) -> None:
         self.config = config
         self._is_worker = hasattr(config, "workerinput")
-        # Start before xdist workers import conftests and test modules during
-        # configuration. The controller waits for sessionstart and does not trace tests.
+        # Stock workers only acquire workerinput after initial conftest parsing.
         if (
             not self._disabled
             and not self._started
@@ -1110,7 +1118,7 @@ class VfyCovPlugin:
 
     def pytest_sessionfinish(self, session: pytest.Session, exitstatus: int) -> None:
         if self._native_bridge and not self._native_accepted and not self._disabled:
-            self._abort_native_collection()
+            self._abort_collection()
             return
         if self._finished or self._disabled or self.coverage is None:
             return
@@ -1179,8 +1187,8 @@ class VfyCovPlugin:
                         f"actual {actual:.2f}%\n"
                     )
 
-    def _abort_native_collection(self) -> None:
-        """Release preflight-only collection without replacing existing data."""
+    def _abort_collection(self) -> None:
+        """Release a started collector without publishing incomplete data."""
         if self.coverage is None or not self._started:
             return
         self.coverage.stop()

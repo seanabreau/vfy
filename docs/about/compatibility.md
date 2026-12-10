@@ -265,7 +265,8 @@ commands. `check` and `mutate` are vfy extensions.
 vfy's own plug-in implements the pytest-cov 7.1.0 options, default terminal
 report, report destinations, `cov` and `no_cover` fixtures and marker, per-test
 phase contexts, append and erase, threshold exit status, Python subprocesses, and
-xdist data handoff.
+xdist data handoff. With stock pytest-xdist, coverage includes initial conftest
+imports on the controller.
 
 `vfy test` loads this plug-in only in its child run, and disables competing
 coverage plug-ins there. Ordinary pytest keeps normal entry-point discovery, so
