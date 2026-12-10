@@ -1033,11 +1033,11 @@ def test_auto_workers_run_a_single_affected_test_without_xdist(tmp_path: Path) -
         "from src.second import value\n\ndef test_second():\n    assert value() == 2\n",
     )
     project.git_init()
-    baseline = project.run_vfy("test", "--engine=pytest", "--all", "-q")
+    baseline = project.run_vfy("test", "--engine=pytest", "--workers=auto", "--all", "-q")
     baseline.expect(0)
     project.write("src/first.py", "def value():\n    return int('1')\n")
 
-    completed = project.run_vfy("test", "--engine=pytest", "-q")
+    completed = project.run_vfy("test", "--engine=pytest", "--workers=auto", "-q")
 
     completed.expect(0)
     assert "1 passed" in completed.stdout
@@ -1053,12 +1053,12 @@ def test_auto_workers_preserve_a_selected_failure_status(tmp_path: Path) -> None
         "from src.value import value\n\ndef test_value():\n    assert value() == 1\n",
     )
     project.git_init()
-    baseline = project.run_vfy("test", "--engine=pytest", "--all", "-q")
+    baseline = project.run_vfy("test", "--engine=pytest", "--workers=auto", "--all", "-q")
     baseline.expect(0)
     # Change the size so stock Python invalidates bytecode within the same second.
     project.write("src/value.py", "def value():\n    return 20\n")
 
-    completed = project.run_vfy("test", "--engine=pytest", "-q")
+    completed = project.run_vfy("test", "--engine=pytest", "--workers=auto", "-q")
 
     assert completed.returncode == 1
     assert "1 failed" in completed.stdout
@@ -1133,7 +1133,7 @@ def test_selection_uses_final_node_ids_with_each_worker_configuration(
     if width == "configured":
         project.write("pytest.ini", "[pytest]\naddopts = -n 0\n")
     if width == "grouped-configured":
-        project.write("pytest.ini", "[pytest]\naddopts = --dist=loadgroup\n")
+        project.write("pytest.ini", "[pytest]\naddopts = -n auto --dist=loadgroup\n")
     project.write("src/value.py", "def value():\n    return 1\n")
     project.write(
         "tests/test_value.py",
@@ -1147,6 +1147,8 @@ def test_selection_uses_final_node_ids_with_each_worker_configuration(
     project.write("tests/test_other.py", "def test_other():\n    pass\n")
     project.git_init()
     workers = ("-j", "2") if width in {"explicit", "grouped"} else ()
+    if width in {"auto", "grouped-auto"}:
+        workers = ("--workers=auto",)
     if width in {"grouped", "grouped-auto"}:
         workers += ("--dist=loadgroup",)
     baseline = project.run_vfy("test", "--engine=pytest", "--all", *workers, "-q")
