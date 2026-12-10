@@ -103,3 +103,50 @@ def test_failed_refresh_never_tests_mutations_using_stale_coverage(tmp_path: Pat
     assert report["mutations"][0]["killer"] == "test_app.py::test_boundary"
     assert report["metrics"]["executed"] == 0
     assert (tmp_path / "runs").read_text().splitlines() == ["run"]
+
+
+@requires_native_pytest
+def test_abrupt_refresh_exit_cannot_use_earlier_result(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write("app.py", "def value():\n    return 1\n")
+    project.write(
+        "test_app.py", "from app import value\ndef test_value():\n    assert value() == 1\n"
+    )
+    arguments = (
+        "mutate",
+        "--engine=pytest-native",
+        "--all",
+        "--source=app.py",
+        "--operator=integer_plus_one",
+        "--test-isolation=serial",
+        "--format=json",
+        "--output=mutations.json",
+    )
+    project.run_vfy(*arguments).expect(0)
+    previous_result = tmp_path / "previous.json"
+    environment = {"PYTEST_NATIVE_RESULT": str(previous_result)}
+    project.write("test_previous.py", "def test_old_failure():\n    assert False\n")
+    project.run_vfy(
+        "test", "--engine=pytest-native", "--no-cov", "test_previous.py", env=environment
+    ).expect(1)
+    (tmp_path / "test_previous.py").unlink()
+    project.write(
+        "test_app.py",
+        "import os\nfrom app import value\ndef test_value():\n"
+        "    if 'VFY_MUTATION_BASELINE_COVERAGE' in os.environ:\n"
+        "        os._exit(1)\n"
+        "    assert value() == 1\n",
+    )
+    paths = (
+        previous_result,
+        tmp_path / "mutations.json",
+        tmp_path / ".vfy" / "mutations.json",
+        tmp_path / ".vfy" / "mutation-baseline.json",
+    )
+    previous = [path.read_bytes() for path in paths]
+
+    completed = project.run_vfy(*arguments, env=environment).expect(1)
+
+    assert "automatic mutation baseline collection failed" in completed.stderr
+    assert completed.stdout == ""
+    assert [path.read_bytes() for path in paths] == previous

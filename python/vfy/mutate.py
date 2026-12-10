@@ -1004,18 +1004,27 @@ class _MutationBaselineTestError(NoDataError):
         self.outcome = outcome
 
 
+def _result_file_identity(path: Path) -> tuple[int, int, int] | None:
+    with suppress(OSError):
+        stat = path.stat()
+        return stat.st_dev, stat.st_ino, stat.st_mtime_ns
+    return None
+
+
 def _context_baseline_error(
     completed: subprocess.CompletedProcess[str],
     environment: Mapping[str, str],
     result_path: Path,
     started: float,
+    previous_result: tuple[int, int, int] | None,
 ) -> NoDataError:
     streams = (completed.stderr.strip(), completed.stdout.strip())
     detail = "\n".join(stream[-1000:] for stream in streams if stream)
     message = "automatic mutation baseline collection failed"
     if detail:
         message = f"{message}\n{detail}"
-    if completed.returncode == 1:
+    # An interrupted child can leave a previous record at a supplied path.
+    if completed.returncode == 1 and _result_file_identity(result_path) != previous_result:
         with suppress(OSError, ValueError):
             outcome = _pytest_outcome(completed, environment, result_path, started)
             if outcome.status == "killed":
@@ -1062,9 +1071,9 @@ def _refresh_context_baseline(
     ):
         environment.pop(name, None)
     with TemporaryDirectory(prefix="vfy-mutation-baseline-result-") as directory:
-        result_path = Path(
-            environment.get("PYTEST_NATIVE_RESULT") or str(Path(directory) / "result.json")
-        )
+        supplied_result = environment.get("PYTEST_NATIVE_RESULT")
+        result_path = Path(supplied_result) if supplied_result else Path(directory) / "result.json"
+        previous_result = _result_file_identity(result_path) if supplied_result else None
         environment["PYTEST_NATIVE_RESULT"] = str(result_path)
         baseline_timeout = mutation_baseline_timeout(args.timeout)
         started = time.monotonic()
@@ -1075,7 +1084,9 @@ def _refresh_context_baseline(
                 f"automatic mutation baseline collection exceeded {baseline_timeout:g} seconds"
             ) from error
         if completed.returncode != 0:
-            raise _context_baseline_error(completed, environment, result_path, started)
+            raise _context_baseline_error(
+                completed, environment, result_path, started, previous_result
+            )
         try:
             from .native import _pytest  # noqa: PLC0415 - selected native baseline result
 
