@@ -56,12 +56,11 @@ equivalent. For example, annotate capture fixtures with `pytest.CaptureFixture`.
 When collection needs a private import, try `--engine=pytest-native` and
 compare the full run with pytest.
 
-A plug-in that replaces pytest's terminal reporter can stop native startup
-with an `INTERNALERROR` from its `pytest_configure` hook. pytest-pretty 1.3.0
-does this with `TerminalReporter.__init__() missing 2 required keyword-only
-arguments`. Add `-p no:pretty` to both comparison commands to use vfy's
-reporter; other plug-ins use their own `-p no:NAME`. If the workflow requires
-the plug-in's reporter, keep pytest as the runner, as shown below.
+The default native engine uses the replacement terminal reporter from
+pytest-pretty 1.3.0 when the plug-in is installed and enabled. If another
+reporter plug-in fails during `pytest_configure`, try `--engine=pytest` with
+the plug-in enabled. To compare the built-in reporters, add `-p no:NAME`
+to both commands.
 
 Check plug-in behavior with a test that needs it. The `native` and `pytest-native` engines admit different plug-ins, so run `vfy diagnostics --collect` and the
 comparison with the **same** engine. Pass `--engine=pytest-native` to check pytest collection with vfy execution.
