@@ -1049,9 +1049,10 @@ def _refresh_context_baseline(
                 f"automatic mutation baseline collection exceeded {baseline_timeout:g} seconds"
             ) from error
         if completed.returncode != 0:
-            detail = completed.stderr.strip() or completed.stdout.strip()
+            streams = (completed.stderr.strip(), completed.stdout.strip())
+            detail = "\n".join(stream[-1000:] for stream in streams if stream)
             if detail:
-                detail = f": {detail[-1000:]}"
+                detail = f"\n{detail}"
             raise NoDataError(f"automatic mutation baseline collection failed{detail}")
         try:
             from .native import _pytest  # noqa: PLC0415 - selected native baseline result
