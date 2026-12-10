@@ -167,8 +167,10 @@ can differ from pytest-cov in the ways listed in
 ### Workers
 
 `-n`, `-j`, and `--workers` set the number of test workers. Each accepts an
-integer from 1 to 256, `auto`, or `logical`. Execution defaults to one worker,
-except with `--engine=pytest`, which uses automatic parallelism when pytest-xdist is installed.
+integer from 1 to 256, `auto`, or `logical`. The native and pytest-native engines
+default to one worker. With `--engine=pytest`, pytest's configuration controls
+parallelism unless you configure vfy's worker count. Use `--workers=auto` to
+choose the worker count automatically when pytest-xdist is installed.
 `-n 0` runs serially. The native engine requires pytest-xdist for this mode;
 the independent engine accepts it without pytest-xdist. These aliases also work
 after pytest targets and flags.

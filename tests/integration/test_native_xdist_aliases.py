@@ -144,18 +144,39 @@ def test_stock_route_honors_explicit_xdist_block(tmp_path: Path, blocked: str) -
         assert "unrecognized arguments: --numprocesses=2" in result.stdout + result.stderr
 
 
-def test_stock_route_loads_xdist_for_worker_options_without_explicit_plugin(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "source", ["pytest-argument", "pytest-configuration", "environment", "vfy-option", "vfy-config"]
+)
+def test_stock_route_loads_xdist_for_worker_options_without_explicit_plugin(
+    tmp_path: Path, source: str
+) -> None:
     project = VfyProject(tmp_path)
-    project.write("pytest.ini", "[pytest]\nfilterwarnings = error\n")
     project.write("test_workers.py", WORKER_TESTS)
+    arguments = ()
+    ini = "[pytest]\nfilterwarnings = error\n"
+    environment = {
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        "PYTEST_XDIST_AUTO_NUM_WORKERS": "2",
+    }
+    if source == "pytest-argument":
+        arguments = ("--numprocesses=2",)
+    elif source == "pytest-configuration":
+        ini += "addopts = -n2\n"
+    elif source == "environment":
+        environment["PYTEST_ADDOPTS"] = "-n2"
+    elif source == "vfy-option":
+        arguments = ("--workers=auto",)
+    else:
+        project.write("pyproject.toml", '[tool.vfy.test]\nworkers = "auto"\n')
+    project.write("pytest.ini", ini)
     result = project.run_vfy(
         "test",
         "--engine=pytest",
         "--no-replay",
         "--no-cov",
-        "--numprocesses=2",
+        *arguments,
         "-q",
-        env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
+        env=environment,
     )
     result.expect(0)
     observed = [json.loads(path.read_text()) for path in sorted(project.root.glob("case-*.json"))]

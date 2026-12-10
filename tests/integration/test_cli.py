@@ -1507,6 +1507,30 @@ def test_vfy_test_one_worker_forces_serial_execution(tmp_path: Path) -> None:
     assert "2 passed" in completed.stdout
 
 
+@pytest.mark.skipif(importlib.util.find_spec("xdist") is None, reason="requires pytest-xdist")
+def test_stock_route_leaves_installed_xdist_serial_by_default(tmp_path: Path) -> None:
+    for route in ("upstream", "vfy"):
+        project = VfyProject(tmp_path / route)
+        project.write(
+            "test_serial.py",
+            "def test_serial(worker_id, pytestconfig):\n"
+            "    assert worker_id == 'master'\n"
+            "    assert pytestconfig.getoption('numprocesses') is None\n",
+        )
+        environment = {
+            "PYTEST_DISABLE_PLUGIN_AUTOLOAD": None,
+            "PYTEST_XDIST_AUTO_NUM_WORKERS": "2",
+        }
+        if route == "upstream":
+            result = project.run_pytest("-q", env=environment, load_xdist=False)
+        else:
+            result = project.run_vfy(
+                "test", "--engine=pytest", "--no-replay", "--no-cov", "-q", env=environment
+            )
+        result.expect(0)
+        assert "1 passed" in result.stdout
+
+
 @pytest.mark.parametrize(
     "distribution", ["loadscope", "loadfile", "loadgroup", "worksteal", "each"]
 )
