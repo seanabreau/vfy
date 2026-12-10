@@ -37,6 +37,13 @@ archive links and checksums. Compare the same workload and stage. See
 [measurement requirements](../docs/about/benchmarks.md#how-to-read-benchmark-evidence)
 and [publication guidance](#publish-a-result).
 
+The [README chart recipes](../docs/about/benchmarks.md#readme-chart) define the
+three workflow comparisons. The [chart evidence](results/workflow-evidence.json)
+records the published wheel identity, workload revisions, warmups, measured
+pairs, and intervals. Render both SVG themes from
+[`workflow-summary.json`](results/workflow-summary.json) with
+[`render_workflow_benchmarks.py`](../scripts/render_workflow_benchmarks.py).
+
 Build a compact index and paired confidence intervals from completed
 resource-sampled mutation results with the recorded benchmark interpreter:
 
