@@ -27,6 +27,62 @@ Route = Literal["upstream", "native"]
 JunitElement = tuple[str, tuple[tuple[str, str], ...], str]
 JunitCase = tuple[str, str, tuple[JunitElement, ...]]
 
+
+@pytest.mark.parametrize("report_source", ["cli", "config", "env"])
+def test_xdist_junit_output_does_not_invalidate_selection(
+    tmp_path: Path, report_source: str
+) -> None:
+    project = VfyProject(tmp_path)
+    project.write(".gitignore", ".vfy/\n.coverage*\n.pytest_cache/\n__pycache__/\n")
+    project.write("app.py", "def value():\n    return 1\n")
+    tests = """
+        import os
+
+        def test_worker():
+            assert os.environ["PYTEST_XDIST_WORKER_COUNT"] == "2"
+    """
+    project.write(
+        "tests/test_affected.py",
+        "from app import value\n" + dedent(tests) + "\n"
+        "def test_value():\n"
+        "    assert value() == 1\n",
+    )
+    project.write("tests/test_other.py", dedent(tests))
+    environment = {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PYTEST_ADDOPTS": None}
+    arguments = (
+        "test",
+        "--engine=pytest-native",
+        "--numprocesses=2",
+        "--dist=loadfile",
+        "--cov=app",
+        "--cov-report=",
+        "-q",
+    )
+    if report_source == "config":
+        project.write("pytest.ini", "[pytest]\naddopts = --junit-xml results.xml\n")
+    elif report_source == "env":
+        environment["PYTEST_ADDOPTS"] = "--junit-xml results.xml"
+    else:
+        arguments += ("--junitxml=results.xml",)
+    project.git_init()
+
+    baseline = project.run_vfy(*arguments, "--all", env=environment).expect(0)
+    assert "Saved passing baseline" in baseline.stderr
+    report = tmp_path / "results.xml"
+    assert sorted(case.attrib["name"] for case in ET.parse(report).iterfind(".//testcase")) == [
+        "test_value",
+        "test_worker",
+        "test_worker",
+    ]
+
+    project.write("app.py", "def value():\n    return 0 + 1\n")
+    selected = project.run_vfy(*arguments, env=environment).expect(0)
+    assert "Reused 2 tests" in selected.stderr
+    assert [case.attrib["name"] for case in ET.parse(report).iterfind(".//testcase")] == [
+        "test_value"
+    ]
+
+
 _PROBE_CONFTEST = dedent("""\
     import json
     import os

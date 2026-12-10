@@ -9,7 +9,30 @@ use pyo3::{PyTraverseError, PyVisit};
 
 use crate::analysis::python_semantics;
 use crate::data::CoverageData;
-use vfy_core::selection::{SelectionInput, SelectionMode, SelectionPlan, TestAttempt};
+use vfy_core::selection::{
+    GitIgnoredPath, SelectionInput, SelectionMode, SelectionPlan, TestAttempt,
+};
+
+#[derive(FromPyObject)]
+pub(crate) enum PyGitIgnoredPath {
+    #[pyo3(transparent)]
+    Generated(String),
+    UntrackedFile {
+        #[pyo3(item)]
+        untracked_file: String,
+    },
+}
+
+impl From<PyGitIgnoredPath> for GitIgnoredPath {
+    fn from(value: PyGitIgnoredPath) -> Self {
+        match value {
+            PyGitIgnoredPath::Generated(path) => Self::Generated(path),
+            PyGitIgnoredPath::UntrackedFile { untracked_file } => {
+                Self::UntrackedFile { untracked_file }
+            }
+        }
+    }
+}
 
 #[expect(
     clippy::needless_pass_by_value,
@@ -378,7 +401,11 @@ pub(crate) fn rank_test_contexts(
 
 #[pyfunction]
 #[pyo3(signature = (ignored=Vec::new()))]
-pub(crate) fn git_replay_state(py: Python<'_>, ignored: Vec<String>) -> PyResult<Py<PyAny>> {
+pub(crate) fn git_replay_state(
+    py: Python<'_>,
+    ignored: Vec<PyGitIgnoredPath>,
+) -> PyResult<Py<PyAny>> {
+    let ignored: Vec<GitIgnoredPath> = ignored.into_iter().map(Into::into).collect();
     let state = py
         .detach(move || vfy_core::selection::read_git_replay_state(&ignored))
         .map_err(PyRuntimeError::new_err)?;
@@ -397,7 +424,11 @@ pub(crate) fn git_replay_state(py: Python<'_>, ignored: Vec<String>) -> PyResult
 }
 
 #[pyfunction]
-pub(crate) fn green_git_head(py: Python<'_>, ignored: Vec<String>) -> PyResult<Option<String>> {
+pub(crate) fn green_git_head(
+    py: Python<'_>,
+    ignored: Vec<PyGitIgnoredPath>,
+) -> PyResult<Option<String>> {
+    let ignored: Vec<GitIgnoredPath> = ignored.into_iter().map(Into::into).collect();
     py.detach(move || vfy_core::selection::read_green_git_head(&ignored))
         .map_err(PyRuntimeError::new_err)
 }
@@ -435,8 +466,9 @@ fn export_ci_baseline(
     collection_path: &str,
     fingerprint: &str,
     source_roots: Vec<String>,
-    ignored: Vec<String>,
+    ignored: Vec<PyGitIgnoredPath>,
 ) -> PyResult<()> {
+    let ignored: Vec<GitIgnoredPath> = ignored.into_iter().map(Into::into).collect();
     py.detach(|| {
         vfy_core::selection::ci::export_baseline(vfy_core::selection::ci::BaselineExport {
             destination: Path::new(destination),
@@ -452,17 +484,14 @@ fn export_ci_baseline(
 }
 
 #[pyfunction]
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "PyO3 extracts the owned list at this batch boundary"
-)]
 fn import_ci_baseline(
     py: Python<'_>,
     path: &str,
     fingerprint: &str,
-    ignored: Vec<String>,
+    ignored: Vec<PyGitIgnoredPath>,
     request_path: &str,
 ) -> PyResult<Option<CoverageData>> {
+    let ignored: Vec<GitIgnoredPath> = ignored.into_iter().map(Into::into).collect();
     let imported = py
         .detach(|| vfy_core::selection::ci::import_baseline(Path::new(path), fingerprint, &ignored))
         .map_err(ci_error)?;
@@ -513,11 +542,8 @@ fn read_ci_plan(py: Python<'_>, path: &str) -> PyResult<Py<PyAny>> {
 
 #[pyfunction]
 #[pyo3(signature = (path, ignored=Vec::new()))]
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "PyO3 extracts ignored output paths as one owned batch"
-)]
-fn ci_plan_source_current(path: &str, ignored: Vec<String>) -> PyResult<bool> {
+fn ci_plan_source_current(path: &str, ignored: Vec<PyGitIgnoredPath>) -> PyResult<bool> {
+    let ignored: Vec<GitIgnoredPath> = ignored.into_iter().map(Into::into).collect();
     vfy_core::selection::ci::plan_source_current(Path::new(path), &ignored).map_err(ci_error)
 }
 

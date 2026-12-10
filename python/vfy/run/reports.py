@@ -53,6 +53,13 @@ def _pytest_reports(pytest_args: Sequence[str]) -> dict[str, str | None]:
     return {} if set(reports) == {""} else reports
 
 
+def _junit_report_output(pytest_args: Sequence[str]) -> Path | None:
+    value = _pytest_option(pytest_args, "--junitxml", "--junit-xml")
+    if not value:
+        return None
+    return Path(os.path.abspath(os.path.expanduser(os.path.expandvars(value))))
+
+
 def _pytest_report_outputs(
     pytest_args: list[str],
     config: Config,

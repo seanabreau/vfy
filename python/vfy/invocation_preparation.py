@@ -44,13 +44,15 @@ def start(args: argparse.Namespace) -> NativeTestInvocation:
     )
 
 
-def pytest_option(arguments: Sequence[str], name: str) -> str | None:
+def pytest_option(arguments: Sequence[str], name: str, *aliases: str) -> str | None:
     """Find the last explicit value of a pytest option."""
+    names = (name, *aliases)
+    prefixes = tuple(f"{option}=" for option in names)
     for index in range(len(arguments) - 1, -1, -1):
         argument = arguments[index]
-        if argument.startswith(f"{name}="):
+        if argument.startswith(prefixes):
             return argument.partition("=")[2]
-        if argument == name and index + 1 < len(arguments):
+        if argument in names and index + 1 < len(arguments):
             return arguments[index + 1]
     return None
 

@@ -79,6 +79,24 @@ def test_export_shares_dependency_snapshot_with_local_evidence(tmp_path: Path) -
     assert (tmp_path / "scans.txt").read_text() == "1"
 
 
+def test_ci_baseline_with_untracked_junit_output(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    options = ("--engine=pytest", "--cov=pkg", "--junit-xml=results.xml")
+    baseline = ".vfy/baseline.json"
+    _run(project, *options, "--all", "--export-baseline", baseline).expect(0)
+    assert (tmp_path / baseline).is_file()
+    assert project.run("git", "status", "--porcelain").expect(0).stdout == "?? results.xml\n"
+
+    project.write("pkg/a.py", "def value():\n    return 0 + 1\n")
+    project.run("git", "commit", "-qm", "edit a", "--", "pkg/a.py").expect(0)
+    selected = _run(
+        project, *options, "--baseline", baseline, "--plan-output", ".vfy/plan.json"
+    ).expect(0)
+    plan = json.loads((tmp_path / ".vfy/plan.json").read_text())
+    assert plan["selection"]["selected"] == ["tests/test_a.py::test_a"]
+    assert "Reused 1 tests" in selected.stderr
+
+
 @pytest.mark.parametrize("workers", ["1", "2"])
 @pytest.mark.parametrize("branch", [False, True])
 def test_ancestor_selection_plan_and_complete_coverage(

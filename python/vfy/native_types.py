@@ -6,6 +6,13 @@ from collections.abc import Sequence
 from typing import Literal, NotRequired, TypedDict
 
 
+class UntrackedGitOutput(TypedDict):
+    untracked_file: str
+
+
+type GitIgnoredPath = str | UntrackedGitOutput
+
+
 class TestInvocationFacts(TypedDict):
     engine: str
     mode: str
