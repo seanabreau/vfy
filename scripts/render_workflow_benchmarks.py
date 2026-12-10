@@ -1,5 +1,7 @@
 """Render the README's time and memory comparison from paired benchmark medians."""
 
+from __future__ import annotations
+
 import argparse
 import html
 import json
@@ -45,6 +47,30 @@ DARK = Palette(
     reference_bar="#778391",
     divider="#30363d",
 )
+
+
+def comparison_labels(
+    vfy_seconds: float,
+    reference_seconds: float,
+    vfy_memory_mib: float,
+    reference_memory_mib: float,
+) -> list[str]:
+    """Describe the direction and displayed size of the median differences."""
+    ratio = max(vfy_seconds, reference_seconds) / min(vfy_seconds, reference_seconds)
+    displayed_ratio = f"{ratio:.1f}"
+    time_direction = "faster" if vfy_seconds < reference_seconds else "slower"
+    time_label = (
+        "Similar time" if displayed_ratio == "1.0" else f"{displayed_ratio}\u00d7 {time_direction}"
+    )
+
+    memory_percent = round(100 * (vfy_memory_mib / reference_memory_mib - 1))
+    memory_direction = "less" if memory_percent < 0 else "more"
+    memory_label = (
+        "Similar memory"
+        if memory_percent == 0
+        else f"{abs(memory_percent)}% {memory_direction} memory"
+    )
+    return [time_label, memory_label]
 
 
 def render(rows: list[Comparison], palette: Palette = LIGHT) -> str:

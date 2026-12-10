@@ -78,6 +78,7 @@ jobs:
           tests/repository/test_ci_results.py
           tests/repository/test_ci_metrics.py
           tests/repository/test_layout.py
+          tests/repository/test_readme_workflow_chart.py
           tests/repository/test_release_artifacts.py
           tests/repository/test_workflows.py
 
