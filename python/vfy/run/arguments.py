@@ -87,7 +87,14 @@ def _selected_pytest_arguments(
     if not plan.fallback_full and collection_scope == "selected":
         # Final node IDs can be rewritten by collection hooks. Limit discovery
         # to the selected files, then let the plug-in match final identities.
-        pytest_args.extend(dict.fromkeys(nodeid.split("::", 1)[0] for nodeid in selected))
+        modules = dict.fromkeys(nodeid.split("::", 1)[0] for nodeid in selected)
+        # Pytest prefixes node IDs with the path from its root to the working
+        # directory. Outside that root it can use the initial collection paths.
+        root = Path(invocation.configuration.projection["rootdir"])
+        if root in Path.cwd().parents:
+            pytest_args.extend(str(root / module) for module in modules)
+        else:
+            pytest_args.extend(modules)
 
     configured_arguments = invocation.configuration.effective_args
     has_cov = any(
