@@ -52,7 +52,9 @@ results apply only to their stated wheel and revision.
 With plug-in autoload enabled, the independent engine supplies built-in
 asyncio, mock, unmeasured benchmark, signal timeout, and serial xdist support
 when the corresponding plug-in is unregistered. Explicit plug-in blocks
-also apply to these fallbacks.
+also apply to these fallbacks. Use `--disable-plugin-autoload` or
+`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` to skip entry points and those fallbacks.
+Explicit `-p` and `PYTEST_PLUGINS` requests still load.
 
 ## Native pytest limits
 

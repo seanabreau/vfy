@@ -154,11 +154,6 @@ pub(super) fn exclude_cli_plugins(
     Ok(())
 }
 
-/// pytest and this engine both skip plug-in autoloading when this variable is set.
-fn autoload_disabled() -> bool {
-    std::env::var_os("PYTEST_DISABLE_PLUGIN_AUTOLOAD").is_some_and(|value| !value.is_empty())
-}
-
 fn installed_distribution<'py>(py: Python<'py>, name: &str) -> PyResult<Option<Bound<'py, PyAny>>> {
     let metadata = py.import("importlib.metadata")?;
     match metadata.call_method1("distribution", (name,)) {
@@ -633,8 +628,24 @@ impl<'py> Collector<'py> {
         Ok(())
     }
 
+    fn autoload_disabled(&self) -> PyResult<bool> {
+        if std::env::var_os("PYTEST_DISABLE_PLUGIN_AUTOLOAD").is_some_and(|value| !value.is_empty())
+        {
+            return Ok(true);
+        }
+        let Some(context) = &self.context else {
+            return Ok(false);
+        };
+        context
+            .config
+            .bind(self.py)
+            .getattr("known_args_namespace")?
+            .getattr("disable_plugin_autoload")?
+            .is_truthy()
+    }
+
     pub(super) fn autoload_plugins(&mut self) -> PyResult<()> {
-        if autoload_disabled() {
+        if self.autoload_disabled()? {
             return Ok(());
         }
         let distributions = self
@@ -669,7 +680,7 @@ impl<'py> Collector<'py> {
     /// Fill in missing providers after explicit and automatic plug-in loading.
     pub(super) fn load_replacements(&mut self) -> PyResult<()> {
         // pytest would not autoload the replaced distributions either.
-        if autoload_disabled() {
+        if self.autoload_disabled()? {
             return Ok(());
         }
         let Some(config) = self

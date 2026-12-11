@@ -325,3 +325,44 @@ def test_absent_asyncio_distribution_uses_owned_non_autouse_policy(tmp_path: Pat
         result.expect(0)
         names = json.loads((project.root / "fixtures.json").read_text())
         assert ("event_loop_policy" in names) is expected
+
+
+@requires_native_pytest
+@pytest.mark.parametrize("source", ["cli", "ini", "environment"])
+def test_disable_plugin_autoload_keeps_explicit_plugins(tmp_path: Path, source: str) -> None:
+    for engine in ("stock", "independent"):
+        project = VfyProject(tmp_path / engine)
+        project.write("probe-1.0.dist-info/METADATA", "Name: probe\nVersion: 1.0\n")
+        project.write("probe-1.0.dist-info/entry_points.txt", "[pytest11]\nprobe = probe\n")
+        project.write("probe.py", "from pathlib import Path\nPath('autoloaded').touch()\n")
+        for name in ("requested", "from_env"):
+            project.write(
+                f"{name}.py", f"import pytest\n@pytest.fixture\ndef {name}(): return True\n"
+            )
+        project.write(
+            "test_plugins.py",
+            "def test_plugins(pytestconfig, requested, from_env):\n"
+            "    assert requested and from_env\n"
+            "    assert pytestconfig.getoption('disable_plugin_autoload')\n"
+            "    assert not pytestconfig.pluginmanager.hasplugin('probe')\n"
+            "    assert not pytestconfig.pluginmanager.hasplugin('xdist')\n",
+        )
+        flag = "--disable-plugin-autoload"
+        arguments = ["-q", "-p", "requested"]
+        env: dict[str, str | None] = {
+            "PYTEST_DISABLE_PLUGIN_AUTOLOAD": None,
+            "PYTEST_PLUGINS": "from_env",
+        }
+        if source == "cli":
+            arguments.append(flag)
+        elif source == "ini":
+            project.write("pytest.ini", f"[pytest]\naddopts = {flag}\n")
+        else:
+            env["PYTEST_ADDOPTS"] = flag
+        if engine == "stock":
+            result = project.run_pytest(*arguments, env=env, load_xdist=False)
+        else:
+            result = project.run_vfy("test", "--engine=native", "--no-cov", *arguments, env=env)
+        assert not (project.root / "autoloaded").exists()
+        result.expect(0)
+        assert "1 passed" in result.stdout
