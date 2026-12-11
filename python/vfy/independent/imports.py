@@ -694,7 +694,19 @@ def _cache_path(source: str) -> Path:
     return Path(importlib.util.cache_from_source(source)).with_name(Path(source).stem + _CACHE_TAIL)
 
 
-def _write_cached_code(cache: Path, key: tuple[bytes, str, int, int], code: CodeType) -> None:
+type _CacheKey = tuple[bytes, str, bytes, int]
+
+
+def _cache_key(source: str, contents: bytes) -> _CacheKey:
+    return (
+        importlib.util.MAGIC_NUMBER,
+        source,
+        importlib.util.source_hash(contents),
+        sys.flags.optimize,
+    )
+
+
+def _write_cached_code(cache: Path, key: _CacheKey, code: CodeType) -> None:
     # Publish atomically so a concurrent reader never sees a partial entry.
     import tempfile  # noqa: PLC0415 - only a cache miss writes bytecode
 
@@ -714,7 +726,7 @@ def _write_cached_code(cache: Path, key: tuple[bytes, str, int, int], code: Code
                 temporary.unlink()
 
 
-def _read_cached_code(cache: Path, key: tuple[bytes, str, int, int]) -> CodeType | None:
+def _read_cached_code(cache: Path, key: _CacheKey) -> CodeType | None:
     with contextlib.suppress(OSError, EOFError, ValueError, TypeError):
         with cache.open("rb") as file:
             entry = marshal.load(file)
@@ -733,16 +745,15 @@ def _read_pyc(
 ) -> CodeType | None:
     """Read independent assertion bytecode through pytest's cache reader interface."""
     try:
-        stat = source.stat()
+        contents = source.read_bytes()
     except OSError as error:
         if trace is not None:
             trace(f"_read_pyc({source}): OSError {error}")
         return None
-    key = (importlib.util.MAGIC_NUMBER, str(source), stat.st_mtime_ns, stat.st_size)
-    return _read_cached_code(pyc, key)
+    return _read_cached_code(pyc, _cache_key(str(source), contents))
 
 
-def _read_configured_cache(cache: Path, key: tuple[bytes, str, int, int]) -> CodeType | None:
+def _read_configured_cache(cache: Path, key: _CacheKey) -> CodeType | None:
     rewrite = sys.modules.get("_pytest.assertion.rewrite")
     if (
         rewrite is not None
@@ -755,15 +766,15 @@ def _read_configured_cache(cache: Path, key: tuple[bytes, str, int, int]) -> Cod
 
 
 def _assertion_code(source: str) -> CodeType:
-    """Return rewritten code, reusing the cached entry while the source stat matches."""
+    """Hash the same bytes we compile, even when a checkout preserves file timestamps."""
     if (mutated := read_mutation_source(source)) is not None:
         return compile_assertions(mutated, source)
+    contents = Path(source).read_bytes()
     if _assertion_rewrite_disabled():
         # Plain and rewritten code share no cache entries, so plain mode bypasses the cache.
-        return compile_assertions(Path(source).read_bytes(), source)
-    stat = os.stat(source)
+        return compile_assertions(contents, source)
     cache = _cache_path(source)
-    key = (importlib.util.MAGIC_NUMBER, source, stat.st_mtime_ns, stat.st_size)
+    key = _cache_key(source, contents)
     if (code := _read_configured_cache(cache, key)) is not None:
         return code
     from vfy import native  # noqa: PLC0415 - only a cache miss acquires population ownership
@@ -776,7 +787,7 @@ def _assertion_code(source: str) -> CodeType:
     with lease:
         if (code := _read_configured_cache(cache, key)) is not None:
             return code
-        code = compile_assertions(Path(source).read_bytes(), source)
+        code = compile_assertions(contents, source)
         if not sys.dont_write_bytecode:
             _write_cached_code(cache, key, code)
         return code
