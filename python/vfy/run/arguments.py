@@ -157,7 +157,10 @@ def _execution_plugin_arguments(
     elif "no:vfy._pytest.native_pytest" not in plugin_names:
         # Keep implicit plug-in discovery on the selected stock route.
         plugins.extend(("-p", "no:vfy._pytest.native_pytest"))
-    if plugins and not native_pytest and os.environ.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD"):
+    if not native_pytest and (
+        os.environ.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD")
+        or "--disable-plugin-autoload" in configuration.effective_args
+    ):
         configured = [*configuration.effective_args, *pytest_args]
         if not _xdist_plugin_specified(configuration, plugin_names) and (
             _explicit_numprocesses(configured)
