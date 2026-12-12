@@ -52,6 +52,7 @@ if TYPE_CHECKING:
     from ._pytest_native import NativeRunResult
     from .api import Coverage
     from .config_types import ResolvedCommand
+    from .native_types import GitIgnoredPath
     from .pytest_reporting import _VfyHtmlReporter
 
 
@@ -204,7 +205,7 @@ class _VfyCiCollection:
         final_path: str,
         collection_path: str,
         audit: bool,
-        ignored: list[str],
+        ignored: list[GitIgnoredPath],
     ) -> None:
         self.request_path = request_path
         self.final_path = final_path

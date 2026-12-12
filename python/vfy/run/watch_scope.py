@@ -11,8 +11,8 @@ from vfy.independent.configuration import PytestConfiguration as _PytestConfigur
 
 from .engine import _resolve_pytest_configuration
 from .reports import (
+    _junit_report_output,
     _pytest_generated_directories,
-    _pytest_option,
     _pytest_report_outputs,
     _replay_cache,
 )
@@ -82,10 +82,8 @@ def _watch_ignored_paths(
     ignored.update(_pytest_generated_directories(pytest_args, root, configuration))
     for output in _pytest_report_outputs(pytest_args, config, configuration):
         ignored.add(Path(output).resolve())
-    for option in ("--junitxml", "--junit-xml"):
-        value = _pytest_option(configuration.effective_args, option)
-        if value:
-            ignored.add(Path(value).resolve())
+    if junit := _junit_report_output(configuration.effective_args):
+        ignored.add(junit)
     return sorted(ignored, key=str)
 
 
