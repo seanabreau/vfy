@@ -15,11 +15,12 @@ vfy is **Alpha**. [Documentation](https://vfy.neocline.com/) · [Compatibility](
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/workflow-benchmarks-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/workflow-benchmarks.svg">
-    <img alt="Median time and peak memory for Packaging parallel tests, Rich affected-test selection, and flake8-simplify mutation testing." src="docs/assets/workflow-benchmarks.png">
+    <img alt="vfy 0.0.4 median time and peak memory for Packaging parallel tests, Rich affected-test selection, and flake8-simplify mutation testing." src="docs/assets/workflow-benchmarks.png">
   </picture>
 </a>
 
-See the [workloads and methodology](docs/about/benchmarks.md#readme-chart).
+These measurements use vfy 0.0.4 with `--engine=pytest-native` on Linux x86-64.
+See the [workloads, settings, and paired samples](docs/about/benchmarks.md#readme-chart).
 
 ## Get started
 

@@ -25,24 +25,26 @@ The chart compares each tool with vfy on the same workload. Time is median elaps
 
 | Package | Workload | Comparison |
 | --- | --- | --- |
-| Packaging | Full suite of 62,435 tests across four workers | vfy with file scheduling and pytest-xdist |
+| Packaging | 62,435 configured tests across four workers, with coverage and capture disabled | vfy file scheduling and pytest-xdist `--dist=load` |
 | Rich | Both tools select the same 1 of 981 tests after an edit to `Emoji.__repr__` | vfy and pytest-testmon |
 | flake8-simplify | 69 shared mutations against 226 tests with one mutation worker | vfy and mutmut |
 
-The Linux ARM64 runs used CPython 3.12.14 and the vfy 0.0.1 release wheel. The Linux container shared its host with the local test suite during sampling. All three vfy commands use `--engine=pytest-native`: pytest collects the tests and vfy executes them. Packaging checks JUnit outcomes before timing and again for each measured run. The mutation comparison checks the shared mutation outcomes before timing and throughout sampling.
+The runs used CPython 3.12.14 and the published vfy 0.0.4 wheel on Linux x86-64. The host reported an Intel Xeon Platinum 8573C, and the commands ran on four logical CPUs with a four-CPU cgroup allowance. The harness sampled process-tree memory every 20 ms.
 
-For Rich, each pair starts from fresh full-suite histories and the same edit to `rich/emoji.py`. The timer covers the affected rerun, including JUnit output from both tools and vfy’s reconstructed coverage report. Full-suite baseline creation is outside the timer. The harness compares selected test outcomes with a full pytest-cov run and checks vfy’s JSON report and aggregate coverage database after the edit. Per-test context attribution differs from the full run. The Rich lock pins pytest-testmon 2.2.0, pytest-cov 7.1.0 and Coverage.py 7.16.2.
+All three vfy commands use `--engine=pytest-native`. Pytest collects the tests and vfy executes them. Packaging checks the complete configured JUnit case inventory and outcomes before timing and in every measured run. The mutation comparison checks the shared mutation outcomes before timing and throughout sampling. These workloads exercise specific engine, worker, and coverage settings.
+
+For Rich, each pair starts from fresh full-suite histories and the same edit to `rich/emoji.py`. Both tools use the same deterministic test adaptations for logging, terminal output, pipe handling, and recursion. The timer covers the affected rerun, including JUnit output from both tools and vfy’s reconstructed coverage report. Full-suite baseline creation is outside the timer. The harness compares selected test outcomes with a full pytest-cov run and checks vfy’s JSON report and aggregate coverage database after the edit. Per-test context attribution differs from the full run. The Rich lock pins pytest-testmon 2.2.0, pytest-cov 7.1.0 and Coverage.py 7.16.2.
 
 ### Measured medians
 
 | Package | Tool | Time (s) | Peak tree PSS (MiB) |
 | --- | --- | ---: | ---: |
-| Packaging | vfy | 12.05 | 583 |
-| Packaging | pytest-xdist | 22.69 | 1641 |
-| Rich | vfy | 0.39 | 60 |
-| Rich | pytest-testmon | 0.73 | 45 |
-| flake8-simplify | vfy | 1.59 | 69 |
-| flake8-simplify | mutmut | 28.49 | 138 |
+| Packaging | vfy | 17.85 | 585 |
+| Packaging | pytest-xdist | 49.18 | 1642 |
+| Rich | vfy | 0.85 | 54 |
+| Rich | pytest-testmon | 1.12 | 43 |
+| flake8-simplify | vfy | 2.91 | 63 |
+| flake8-simplify | mutmut | 32.88 | 136 |
 
 Each tool ran three warmups. Packaging and Rich contributed 15 measured pairs each and flake8-simplify contributed 30. The order alternated within each workload. The [paired samples, confidence intervals, build identity and upstream revisions](https://github.com/seanabreau/vfy/blob/main/benchmarks/results/workflow-evidence.json) accompany the chart.
 
