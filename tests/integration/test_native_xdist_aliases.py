@@ -144,23 +144,35 @@ def test_stock_route_honors_explicit_xdist_block(tmp_path: Path, blocked: str) -
         assert "unrecognized arguments: --numprocesses=2" in result.stdout + result.stderr
 
 
-def test_stock_route_loads_xdist_for_worker_options_without_explicit_plugin(tmp_path: Path) -> None:
-    project = VfyProject(tmp_path)
-    project.write("pytest.ini", "[pytest]\nfilterwarnings = error\n")
-    project.write("test_workers.py", WORKER_TESTS)
-    result = project.run_vfy(
-        "test",
-        "--engine=pytest",
-        "--no-replay",
-        "--no-cov",
-        "--numprocesses=2",
-        "-q",
-        env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
-    )
-    result.expect(0)
-    observed = [json.loads(path.read_text()) for path in sorted(project.root.glob("case-*.json"))]
-    assert [row[0] for row in observed] == list(range(8))
-    assert {row[1] for row in observed} == {"gw0", "gw1"}
+@pytest.mark.parametrize("source", ["environment", "argument", "configuration"])
+def test_stock_route_loads_xdist_for_worker_options_without_explicit_plugin(
+    tmp_path: Path, source: str
+) -> None:
+    for route in ("upstream", "vfy"):
+        project = VfyProject(tmp_path / route)
+        project.write("test_workers.py", WORKER_TESTS)
+        environment = {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1" if source == "environment" else None}
+        arguments = ["--numprocesses=2", "-q"]
+        ini = "[pytest]\nfilterwarnings = error\n"
+        if source == "configuration":
+            ini += "addopts = --disable-plugin-autoload\n"
+        elif source == "argument":
+            arguments.append("--disable-plugin-autoload")
+        project.write("pytest.ini", ini)
+        if route == "upstream":
+            result = project.run_pytest(
+                "-p", "xdist.plugin", *arguments, env=environment, load_xdist=False
+            )
+        else:
+            result = project.run_vfy(
+                "test", "--engine=pytest", "--no-replay", "--no-cov", *arguments, env=environment
+            )
+        result.expect(0)
+        observed = [
+            json.loads(path.read_text()) for path in sorted(project.root.glob("case-*.json"))
+        ]
+        assert [row[0] for row in observed] == list(range(8))
+        assert {row[1] for row in observed} == {"gw0", "gw1"}
 
 
 @pytest.mark.parametrize("workers", [None, "0", "2"])
