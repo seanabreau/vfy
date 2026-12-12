@@ -679,13 +679,22 @@ def compile_assertions(source: bytes, filename: str) -> CodeType:
                 position = index + 1
             else:
                 break
-        tree.body.insert(
-            position,
-            ast.fix_missing_locations(ast.Import([ast.alias("vfy.independent.imports", _ADAPTER)])),
+        first = tree.body[position]
+        # As in pytest, synthetic imports share the first executed source line.
+        # A decorated function starts executing at its first decorator.
+        lineno = (
+            first.decorator_list[0].lineno
+            if isinstance(first, ast.FunctionDef) and first.decorator_list
+            else first.lineno
         )
-        tree.body.insert(
-            position, ast.fix_missing_locations(ast.Import([ast.alias("builtins", _BUILTINS)]))
-        )
+        tree.body[position:position] = [
+            ast.Import(
+                [ast.alias(name, alias, lineno=lineno, col_offset=0)],
+                lineno=lineno,
+                col_offset=0,
+            )
+            for name, alias in (("builtins", _BUILTINS), ("vfy.independent.imports", _ADAPTER))
+        ]
     return compile(tree, filename, "exec", dont_inherit=True)
 
 
