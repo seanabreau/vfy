@@ -93,11 +93,10 @@ fn resolve_tests(args: &mut Value, config: &Value, command: &str) -> Result<(), 
         } else {
             fallback(&[&settings["selection"], &json!("safe")])
         };
-        let default_workers = if matches!(args["engine"].as_str(), Some("pytest-native" | "native"))
-        {
-            json!(1)
-        } else {
-            json!("auto")
+        let default_workers = match args["engine"].as_str() {
+            Some("pytest-native" | "native") => json!(1),
+            Some("pytest") => Value::Null,
+            _ => json!("auto"),
         };
         workers(args, settings, default_workers)?;
         fallback(&[&settings["source"], &config["run"]["source"], &json!([])])

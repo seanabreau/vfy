@@ -165,7 +165,7 @@ precedence. Baseline, plan, and audit options have no configuration keys; see
 | `history` | path | Timing and bounded outcome history; default `.vfy/test-history.sqlite3` |
 | `selection` | `safe` (default), `balanced`, or `aggressive` | `balanced` and `aggressive` can skip affected tests. `vfy test --all` uses `safe` regardless of this setting. See [selection policies](../guides/test-selection.md#selection-policies). |
 | `source` | list of paths | Source roots used for affected-test analysis |
-| `workers` | integer from 1 to 256, `"auto"`, or `"logical"` | Defaults to `1`, or `"auto"` with `--engine=pytest`. Capacity and scheduling limits are in the [CLI reference](cli.md#workers) |
+| `workers` | integer from 1 to 256, `"auto"`, or `"logical"` | Defaults to `1` for `native` and `pytest-native`. `--engine=pytest` follows pytest's worker configuration when this setting is absent. See [worker limits](cli.md#workers) |
 
 <a id="test-history"></a>
 

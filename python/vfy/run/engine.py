@@ -47,6 +47,7 @@ from vfy._pytest.trio_support import (
     pytest_trio_entrypoint_installed,
 )
 from vfy._pytest.xdist_support import (
+    NATIVE_XDIST_WORKER_CONFLICT,
     XDIST_PLUGIN_NAMES,
     XDIST_VERSION_RANGE,
     xdist_requested,
@@ -341,6 +342,14 @@ def _xdist_plugin_specified(
     )
 
 
+def _plugin_autoload_disabled(configuration: _PytestConfiguration) -> bool:
+    """Return whether pytest skips entry-point plug-ins for this invocation."""
+    return bool(
+        os.environ.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD")
+        or "--disable-plugin-autoload" in configuration.effective_args
+    )
+
+
 def _native_mock_plugin_args(
     configuration: _PytestConfiguration, plugin_names: Sequence[str]
 ) -> tuple[str, ...]:
@@ -348,8 +357,7 @@ def _native_mock_plugin_args(
     if PYTEST_MOCK_PLUGIN_NAMES.intersection(requested) or "no:pytest_mock" in requested:
         return ()
     if (
-        os.environ.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD")
-        or "--disable-plugin-autoload" in configuration.effective_args
+        _plugin_autoload_disabled(configuration)
         or installed_plugin_distribution("pytest-mock") is None
     ):
         return ()
@@ -362,11 +370,7 @@ def _native_timeout_plugin_args(
     requested = {*configuration.plugins, *plugin_names}
     if PYTEST_TIMEOUT_PLUGIN_NAMES.intersection(requested) or "no:timeout" in requested:
         return ()
-    if (
-        os.environ.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD")
-        or "--disable-plugin-autoload" in configuration.effective_args
-        or not pytest_timeout_installed()
-    ):
+    if _plugin_autoload_disabled(configuration) or not pytest_timeout_installed():
         return ()
     return ("-p", "timeout")
 
@@ -377,9 +381,7 @@ def _native_compatible_plugin_args(
     admitted: frozenset[tuple[str, str]],
 ) -> tuple[str, ...]:
     """Load installed plug-ins whose hooks all run unchanged under native execution."""
-    if os.environ.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD") or (
-        "--disable-plugin-autoload" in configuration.effective_args
-    ):
+    if _plugin_autoload_disabled(configuration):
         return ()
     requested = {*configuration.plugins, *plugin_names}
     arguments: list[str] = []
@@ -399,11 +401,7 @@ def _native_benchmark_plugin_args(
     requested = {*configuration.plugins, *plugin_names}
     if PYTEST_BENCHMARK_PLUGIN_NAMES.intersection(requested) or "no:benchmark" in requested:
         return ()
-    if (
-        os.environ.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD")
-        or "--disable-plugin-autoload" in configuration.effective_args
-        or not pytest_benchmark_supported_version()
-    ):
+    if _plugin_autoload_disabled(configuration) or not pytest_benchmark_supported_version():
         return ()
     return ("-p", "benchmark")
 
@@ -414,11 +412,7 @@ def _native_platformdirs_plugin_args(
     requested = {*configuration.plugins, *plugin_names}
     if PLATFORMDIRS_PLUGIN_NAMES.intersection(requested) or "no:platformdirs" in requested:
         return ()
-    if (
-        os.environ.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD")
-        or "--disable-plugin-autoload" in configuration.effective_args
-        or not platformdirs_entrypoint_installed()
-    ):
+    if _plugin_autoload_disabled(configuration) or not platformdirs_entrypoint_installed():
         return ()
     return ("-p", "platformdirs")
 
@@ -443,10 +437,7 @@ def native_plugin_plan(
     inventory: Literal["all", "omissions", "none"],
 ) -> tuple[tuple[str, ...], list[NativePluginRecord]]:
     """Resolve the arguments and diagnostic inventory from one discovery pass."""
-    autoload = not (
-        os.environ.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD")
-        or "--disable-plugin-autoload" in configuration.effective_args
-    )
+    autoload = not _plugin_autoload_disabled(configuration)
     installed = installed_pytest_plugins() if autoload or inventory == "all" else []
     admitted = native_compatible_entry_points(installed)
     adapter_args = (
@@ -605,10 +596,7 @@ def _select_test_engine(
         if reason is not None:
             raise VfyError(f"native pytest cannot run this workflow: {reason}")
         if _xdist_requested(configuration) and getattr(args, "workers", None) not in (None, 1, "1"):
-            raise VfyError(
-                "native pytest cannot combine vfy's --workers/-j/-n with pytest-xdist; "
-                "remove pytest-xdist options or plug-in requests"
-            )
+            raise VfyError(NATIVE_XDIST_WORKER_CONFLICT)
     # Watch copies the argparse namespace and revalidates config each iteration.
     args._test_engine = requested.value
     return requested

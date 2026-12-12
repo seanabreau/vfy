@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -33,6 +32,7 @@ from .engine import (
     TestEngine,
     _configured_pytest_cov_override,
     _explicit_numprocesses,
+    _plugin_autoload_disabled,
     _pytest_plugin_names,
     _report_native_plugin_omissions,
     _select_test_engine,
@@ -87,7 +87,14 @@ def _selected_pytest_arguments(
     if not plan.fallback_full and collection_scope == "selected":
         # Final node IDs can be rewritten by collection hooks. Limit discovery
         # to the selected files, then let the plug-in match final identities.
-        pytest_args.extend(dict.fromkeys(nodeid.split("::", 1)[0] for nodeid in selected))
+        modules = dict.fromkeys(nodeid.split("::", 1)[0] for nodeid in selected)
+        # Pytest prefixes node IDs with the path from its root to the working
+        # directory. Outside that root it can use the initial collection paths.
+        root = Path(invocation.configuration.projection["rootdir"]).resolve()
+        if root in Path.cwd().resolve().parents:
+            pytest_args.extend(str(root / module) for module in modules)
+        else:
+            pytest_args.extend(modules)
 
     configured_arguments = invocation.configuration.effective_args
     has_cov = any(
@@ -157,7 +164,7 @@ def _execution_plugin_arguments(
     elif "no:vfy._pytest.native_pytest" not in plugin_names:
         # Keep implicit plug-in discovery on the selected stock route.
         plugins.extend(("-p", "no:vfy._pytest.native_pytest"))
-    if plugins and not native_pytest and os.environ.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD"):
+    if not native_pytest and _plugin_autoload_disabled(configuration):
         configured = [*configuration.effective_args, *pytest_args]
         if not _xdist_plugin_specified(configuration, plugin_names) and (
             _explicit_numprocesses(configured)
@@ -177,11 +184,7 @@ def _asyncio_plugin_args(
         return ("-p", "no:asyncio")
     requested = set(configuration.plugins)
     upstream_enabled = (
-        not (
-            os.environ.get("PYTEST_DISABLE_PLUGIN_AUTOLOAD")
-            or "--disable-plugin-autoload" in configuration.effective_args
-            or "no:asyncio" in requested
-        )
+        not (_plugin_autoload_disabled(configuration) or "no:asyncio" in requested)
         and installed_plugin_distribution("pytest-asyncio") is not None
     )
     plugin = (

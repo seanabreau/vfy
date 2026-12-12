@@ -122,6 +122,7 @@ from .vfy_bridge import (
 from .xdist_cache import XdistCacheReporter
 from .xdist_junit import atomic_junit_report
 from .xdist_support import (
+    NATIVE_XDIST_WORKER_CONFLICT,
     is_native_xdist,
     is_xdist_controller,
     is_xdist_worker,
@@ -284,10 +285,7 @@ def pytest_configure(config: Config) -> None:
     if xdist:
         _validate_xdist_protocol_hooks(config)
     if xdist and parallel.is_parallel():
-        raise UnsupportedExtensionError(
-            "native pytest cannot combine vfy's --workers/-j/-n with pytest-xdist; "
-            "remove pytest-xdist options or plug-in requests"
-        )
+        raise UnsupportedExtensionError(NATIVE_XDIST_WORKER_CONFLICT)
     parallel.prepare_worker(config)
     config.stash[_native_collection_key] = not parallel.is_parallel() and not xdist
     compact_collection.native_mutation_controller(config)

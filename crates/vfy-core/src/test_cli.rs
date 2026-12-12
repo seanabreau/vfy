@@ -130,7 +130,7 @@ const TEST_OPTIONS: &[OptionSpec] = &[
         names: &["-j", "-n", "--workers"],
         dest: "workers",
         kind: Kind::Workers,
-        help: "set the number of test workers (default: 1)",
+        help: "set the number of test workers (one by default for native engines, uses pytest configuration with --engine=pytest)",
         metavar: Some("N|auto|logical"),
     },
     OptionSpec {

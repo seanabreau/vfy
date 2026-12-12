@@ -152,13 +152,17 @@ impl CoverageData {
                 .map_err(|source| DataError::database("write coverage database", source))?;
             file_ids.insert(path, transaction.last_insert_rowid());
         }
-        let contexts = self.context_names();
         let mut context_ids = BTreeMap::new();
-        for context in contexts {
-            transaction
-                .execute("INSERT INTO context (context) VALUES (?)", [context])
+        {
+            let mut insert = transaction
+                .prepare("INSERT INTO context (context) VALUES (?)")
                 .map_err(|source| DataError::database("write coverage database", source))?;
-            context_ids.insert(context, transaction.last_insert_rowid());
+            for context in self.context_names() {
+                let id = insert
+                    .insert([context])
+                    .map_err(|source| DataError::database("write coverage database", source))?;
+                context_ids.insert(context, id);
+            }
         }
 
         self.write_measurements(&transaction, &file_ids, &context_ids)?;

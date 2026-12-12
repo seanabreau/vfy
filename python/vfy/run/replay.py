@@ -51,7 +51,12 @@ from .engine import (
 from .plan import GitReplayState, SelectionPlan
 from .profiling import _profile_begin, _profile_end
 from .pytest_controller import TestController, _controller_for_engine
-from .reports import _controller_message, _pytest_report_outputs, _replay_cache
+from .reports import (
+    _controller_message,
+    _junit_report_output,
+    _pytest_report_outputs,
+    _replay_cache,
+)
 from .watch_scope import _WATCH_INPUT_IDENTITY, _watch_ignored_paths, _watch_project_roots
 
 _REPLAY_COMMIT_KEY = "vfy_replay_commit"
@@ -324,6 +329,8 @@ def _replay_evidence(
         ),
         *_pytest_report_outputs(pytest_args, config, invocation.configuration),
     ]
+    if junit := _junit_report_output(invocation.configuration.effective_args):
+        ignored_outputs.append(str(junit))
     ignored_outputs.extend(
         str(Path(path).resolve())
         for name in ("baseline", "export_baseline", "plan_output")

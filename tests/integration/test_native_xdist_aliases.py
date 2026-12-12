@@ -144,18 +144,68 @@ def test_stock_route_honors_explicit_xdist_block(tmp_path: Path, blocked: str) -
         assert "unrecognized arguments: --numprocesses=2" in result.stdout + result.stderr
 
 
-def test_stock_route_loads_xdist_for_worker_options_without_explicit_plugin(tmp_path: Path) -> None:
+@pytest.mark.parametrize("source", ["environment", "argument", "configuration"])
+def test_stock_route_loads_xdist_for_worker_options_without_explicit_plugin(
+    tmp_path: Path, source: str
+) -> None:
+    for route in ("upstream", "vfy"):
+        project = VfyProject(tmp_path / route)
+        project.write("test_workers.py", WORKER_TESTS)
+        environment = {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1" if source == "environment" else None}
+        arguments = ["--numprocesses=2", "-q"]
+        ini = "[pytest]\nfilterwarnings = error\n"
+        if source == "configuration":
+            ini += "addopts = --disable-plugin-autoload\n"
+        elif source == "argument":
+            arguments.append("--disable-plugin-autoload")
+        project.write("pytest.ini", ini)
+        if route == "upstream":
+            result = project.run_pytest(
+                "-p", "xdist.plugin", *arguments, env=environment, load_xdist=False
+            )
+        else:
+            result = project.run_vfy(
+                "test", "--engine=pytest", "--no-replay", "--no-cov", *arguments, env=environment
+            )
+        result.expect(0)
+        observed = [
+            json.loads(path.read_text()) for path in sorted(project.root.glob("case-*.json"))
+        ]
+        assert [row[0] for row in observed] == list(range(8))
+        assert {row[1] for row in observed} == {"gw0", "gw1"}
+
+
+@pytest.mark.parametrize(
+    "source", ["pytest-argument", "pytest-configuration", "environment", "vfy-option", "vfy-config"]
+)
+def test_stock_route_loads_xdist_for_each_worker_count_source(tmp_path: Path, source: str) -> None:
     project = VfyProject(tmp_path)
-    project.write("pytest.ini", "[pytest]\nfilterwarnings = error\n")
     project.write("test_workers.py", WORKER_TESTS)
+    arguments = ()
+    ini = "[pytest]\nfilterwarnings = error\n"
+    environment = {
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        "PYTEST_XDIST_AUTO_NUM_WORKERS": "2",
+    }
+    if source == "pytest-argument":
+        arguments = ("--numprocesses=2",)
+    elif source == "pytest-configuration":
+        ini += "addopts = -n2\n"
+    elif source == "environment":
+        environment["PYTEST_ADDOPTS"] = "-n2"
+    elif source == "vfy-option":
+        arguments = ("--workers=auto",)
+    else:
+        project.write("pyproject.toml", '[tool.vfy.test]\nworkers = "auto"\n')
+    project.write("pytest.ini", ini)
     result = project.run_vfy(
         "test",
         "--engine=pytest",
         "--no-replay",
         "--no-cov",
-        "--numprocesses=2",
+        *arguments,
         "-q",
-        env={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"},
+        env=environment,
     )
     result.expect(0)
     observed = [json.loads(path.read_text()) for path in sorted(project.root.glob("case-*.json"))]
@@ -292,6 +342,24 @@ def test_native_xdist_rejects_combining_vfy_workers_with_auto_workers(tmp_path: 
     assert not (project.root / "ran").exists()
 
 
+def test_native_xdist_migrates_a_copied_worker_flag(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write("test_workers.py", WORKER_TESTS)
+    args = ("-p", "xdist", "--dist=load", "-q")
+
+    _run(project, "upstream", "-n", "2", *args).expect(0)
+    for receipt in project.root.glob("case-*.json"):
+        receipt.unlink()
+    conflict = _run(project, "native", "-n", "2", *args)
+    conflict.expect(1)
+    assert "set the count with --numprocesses" in conflict.stderr
+    assert not list(project.root.glob("case-*.json"))
+
+    _run(project, "native", "--numprocesses=2", *args).expect(0)
+    workers = {json.loads(path.read_text())[1] for path in project.root.glob("case-*.json")}
+    assert workers == {"gw0", "gw1"}
+
+
 @pytest.mark.parametrize("workers", ["2", "auto"])
 def test_native_xdist_declared_plugin_rejects_vfy_workers(tmp_path: Path, workers: str) -> None:
     project = VfyProject(tmp_path)
@@ -306,6 +374,7 @@ def test_native_xdist_declared_plugin_rejects_vfy_workers(tmp_path: Path, worker
 
     assert result.returncode == pytest.ExitCode.USAGE_ERROR, result.stdout + result.stderr
     assert "cannot combine vfy's --workers/-j/-n with pytest-xdist" in result.stderr
+    assert "To use vfy workers, remove pytest-xdist options and plug-in requests" in result.stderr
     assert not (project.root / "ran").exists()
 
 

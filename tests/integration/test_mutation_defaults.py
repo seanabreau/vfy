@@ -115,10 +115,16 @@ def test_explicit_serial_preserves_shared_state_across_files(tmp_path: Path) -> 
 
 def test_native_clean_file_failure_cannot_be_reported_as_protection(tmp_path: Path) -> None:
     project = _shared_session_project(tmp_path)
+    stock = project.run_python("-m", "pytest", "-q", "tests/test_b_consumer.py").expect(1)
+    failure = "FAILED tests/test_b_consumer.py::test_consumer"
+    assert failure in stock.stdout
+
     completed = project.run_vfy(*_NATIVE_FILE_OPTIONS)
     assert (tmp_path / "missing-seed").exists(), completed
-    assert completed.returncode == 1, completed
+    completed.expect(1)
     assert "automatic mutation baseline collection failed" in completed.stderr
+    assert "Running the full suite" in completed.stderr
+    assert failure in completed.stderr
     assert completed.stdout == "", completed
     assert not (tmp_path / ".vfy/mutation-baseline.json").exists()
 

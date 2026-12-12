@@ -207,7 +207,10 @@ def test_staged_adoption_preserves_coverage_artifacts(project: VfyProject) -> No
         "tests/test_formatting.py::test_format_count",
     }
 
-    for result in commands(project, ADOPTION, "compare-runners", env=env):
+    for result in (
+        *commands(project, ADOPTION, "compare-runners", env=env),
+        *commands(project, ADOPTION, "compare-native-runner", env=env),
+    ):
         assert passed_nodes(result) == expected_nodes
     assert sorted(project.root.glob(".coverage*")) == [project.root / ".coverage"]
 
