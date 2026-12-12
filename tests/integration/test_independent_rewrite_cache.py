@@ -1,7 +1,8 @@
-"""Rewritten test modules reuse a vfy-tagged bytecode cache keyed by the source stat."""
+"""Rewritten test modules reuse a vfy-tagged bytecode cache for unchanged code."""
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -84,7 +85,7 @@ def test_module_filename():
 
 def test_cache_entry_is_written_once_and_reused_until_the_source_changes(tmp_path: Path) -> None:
     project = VfyProject(tmp_path)
-    project.write("test_cache.py", _module(5))
+    source = project.write("test_cache.py", _module(5))
     cache_dir = project.root / "__pycache__"
 
     first = _run(project, "test_cache.py")
@@ -93,6 +94,9 @@ def test_cache_entry_is_written_once_and_reused_until_the_source_changes(tmp_pat
     (cache,) = cache_dir.glob("test_cache.*-vfy-*.pyc")
     entry = cache.stat().st_ino
 
+    # A checkout can refresh timestamps without changing the source.
+    stat = source.stat()
+    os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
     second = _run(project, "test_cache.py")
     assert second.returncode == 1, _output(second)
     # Every write replaces the entry with a new inode, so an unchanged inode means a hit.
@@ -103,6 +107,34 @@ def test_cache_entry_is_written_once_and_reused_until_the_source_changes(tmp_pat
     assert third.returncode == 1, _output(third)
     assert "assert 4 == 6" in _output(third)
     assert cache.stat().st_ino != entry
+
+
+def test_same_size_edit_with_preserved_timestamp_runs_the_new_test(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    source = project.write("test_cache.py", _module(4))
+    before = source.stat()
+    _run(project, source.name).expect(0)
+
+    project.write(source.name, _module(5))
+    os.utime(source, ns=(before.st_atime_ns, before.st_mtime_ns))
+    oracle = project.run_pytest("-q", source.name, load_xdist=False).expect(1)
+    result = _run(project, source.name).expect(oracle.returncode)
+    assert "assert 4 == 5" in oracle.stdout
+    assert "assert 4 == 5" in result.stdout
+
+
+def test_rewritten_module_uses_the_current_optimization_level(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write(
+        "test_debug.py",
+        "def test_debug():\n    assert __debug__\n",
+    )
+    _run(project, "test_debug.py", env={"PYTHONOPTIMIZE": "0"}).expect(0)
+    env = {"PYTHONOPTIMIZE": "1"}
+    oracle = project.run_pytest("-q", "test_debug.py", env=env, load_xdist=False).expect(1)
+    result = _run(project, "test_debug.py", env=env).expect(oracle.returncode)
+    assert "assert False" in oracle.stdout
+    assert "assert False" in result.stdout
 
 
 def test_plain_assertion_mode_does_not_reuse_rewritten_entries(tmp_path: Path) -> None:

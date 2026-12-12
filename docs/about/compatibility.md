@@ -76,7 +76,8 @@ pytest routes. See
 [selection rules and external inputs](../guides/test-selection.md).
 
 Independent assertion rewriting generates vfy-specific bytecode and temporary
-names. Tools that identify pytest rewriting by inspecting its private bytecode
+names. Before reusing rewritten bytecode, vfy checks the source hash and Python
+optimization level. Tools that identify pytest rewriting by inspecting its private bytecode
 names may not recognize it. The independent `pytest` module has a public package
 file and standard import metadata for consumers that inspect its origin.
 
