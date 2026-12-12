@@ -175,6 +175,46 @@ def test_stock_route_loads_xdist_for_worker_options_without_explicit_plugin(
         assert {row[1] for row in observed} == {"gw0", "gw1"}
 
 
+@pytest.mark.parametrize(
+    "source", ["pytest-argument", "pytest-configuration", "environment", "vfy-option", "vfy-config"]
+)
+def test_stock_route_loads_xdist_for_each_worker_count_source(
+    tmp_path: Path, source: str
+) -> None:
+    project = VfyProject(tmp_path)
+    project.write("test_workers.py", WORKER_TESTS)
+    arguments = ()
+    ini = "[pytest]\nfilterwarnings = error\n"
+    environment = {
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        "PYTEST_XDIST_AUTO_NUM_WORKERS": "2",
+    }
+    if source == "pytest-argument":
+        arguments = ("--numprocesses=2",)
+    elif source == "pytest-configuration":
+        ini += "addopts = -n2\n"
+    elif source == "environment":
+        environment["PYTEST_ADDOPTS"] = "-n2"
+    elif source == "vfy-option":
+        arguments = ("--workers=auto",)
+    else:
+        project.write("pyproject.toml", '[tool.vfy.test]\nworkers = "auto"\n')
+    project.write("pytest.ini", ini)
+    result = project.run_vfy(
+        "test",
+        "--engine=pytest",
+        "--no-replay",
+        "--no-cov",
+        *arguments,
+        "-q",
+        env=environment,
+    )
+    result.expect(0)
+    observed = [json.loads(path.read_text()) for path in sorted(project.root.glob("case-*.json"))]
+    assert [row[0] for row in observed] == list(range(8))
+    assert {row[1] for row in observed} == {"gw0", "gw1"}
+
+
 @pytest.mark.parametrize("workers", [None, "0", "2"])
 def test_native_xdist_declared_plugin_accepts_report_hooks(
     tmp_path: Path, workers: str | None

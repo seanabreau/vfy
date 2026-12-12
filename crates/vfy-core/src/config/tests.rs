@@ -106,7 +106,7 @@ fn test_mode_is_safe_selection_unless_configured_and_all_forces_safe() {
 }
 
 #[test]
-fn stock_pytest_test_keeps_auto_worker_default() {
+fn stock_pytest_leaves_unconfigured_worker_count_to_pytest() {
     let arguments = json!({
         "command": "test",
         "engine": "pytest",
@@ -122,7 +122,7 @@ fn stock_pytest_test_keeps_auto_worker_default() {
         None,
     )
     .expect("valid stock pytest options");
-    assert_eq!(resolved["workers"], "auto");
+    assert!(resolved["workers"].is_null());
 }
 
 #[test]
