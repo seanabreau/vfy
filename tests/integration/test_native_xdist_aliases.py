@@ -178,9 +178,7 @@ def test_stock_route_loads_xdist_for_worker_options_without_explicit_plugin(
 @pytest.mark.parametrize(
     "source", ["pytest-argument", "pytest-configuration", "environment", "vfy-option", "vfy-config"]
 )
-def test_stock_route_loads_xdist_for_each_worker_count_source(
-    tmp_path: Path, source: str
-) -> None:
+def test_stock_route_loads_xdist_for_each_worker_count_source(tmp_path: Path, source: str) -> None:
     project = VfyProject(tmp_path)
     project.write("test_workers.py", WORKER_TESTS)
     arguments = ()

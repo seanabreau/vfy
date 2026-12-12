@@ -111,14 +111,6 @@ PYTEST_ADDOPTS= COVERAGE_FILE=.vfy-adoption/pytest-cov-contexts.data uv run --py
 PYTEST_ADDOPTS= COVERAGE_FILE=.vfy-adoption/vfy-contexts.data uv run --python 3.12 vfy test --engine=pytest-native --no-replay --history=.vfy-adoption/vfy-history.sqlite3 -o addopts= -p xdist --numprocesses=2 --dist=load --cov --cov-branch --cov-context=test --cov-report=json:.vfy-adoption/vfy-contexts.json tests -v
 ```
 
-With xdist in vfy 0.0.4, coverage from `--engine=pytest` or the vfy plug-in
-under direct pytest can miss lines executed during initial imports of measured
-`conftest.py` files. On a 408-case SQLparse 0.6.1 run with two xdist workers,
-both routes missed 11 lines in `tests/conftest.py`. The displayed total went
-from 89% with pytest-cov to 88%. The `pytest-native` route above matched
-pytest-cov on that selection. Compare your own measured `conftest.py` files
-and threshold before switching CI. [Check the coverage gate](#check-the-coverage-gate).
-
 The schema-7 SQLite database stores lines or arcs by file and context. A line
 or arc reached by many tests can contribute data to many contexts, so the
 database can grow even when overall coverage agrees. To compare overall

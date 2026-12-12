@@ -2,19 +2,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use serde::Deserialize;
-
 use crate::{absolute_path, generated_path, glob_path};
-
-#[derive(Clone, Debug, Deserialize)]
-#[serde(untagged)]
-pub enum GitIgnoredPath {
-    Generated(String),
-    /// Ignore one generated file without hiding changes to a tracked input.
-    UntrackedFile {
-        untracked_file: String,
-    },
-}
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct GitReplayState {
@@ -150,7 +138,7 @@ fn git_outputs_at(directory: &Path) -> Result<GitOutputs, String> {
 ///
 /// # Errors
 /// Returns an error when Git cannot be launched or any command fails.
-pub fn read_git_replay_state(ignored: &[GitIgnoredPath]) -> Result<GitReplayState, String> {
+pub fn read_git_replay_state(ignored: &[String]) -> Result<GitReplayState, String> {
     let directory = std::env::current_dir()
         .map_err(|error| format!("failed to read current directory: {error}"))?;
     read_git_replay_state_at(&directory, ignored)
@@ -162,7 +150,7 @@ pub fn read_git_replay_state(ignored: &[GitIgnoredPath]) -> Result<GitReplayStat
 /// Returns an error when Git cannot be launched or any command fails.
 pub fn read_git_replay_state_at(
     directory: &Path,
-    ignored: &[GitIgnoredPath],
+    ignored: &[String],
 ) -> Result<GitReplayState, String> {
     let GitOutputs {
         root,
@@ -180,7 +168,7 @@ pub fn read_git_replay_state_at(
 ///
 /// # Errors
 /// Returns an error when Git cannot be launched or either command fails.
-pub fn read_green_git_head(ignored: &[GitIgnoredPath]) -> Result<Option<String>, String> {
+pub fn read_green_git_head(ignored: &[String]) -> Result<Option<String>, String> {
     read_green_git_head_at(Path::new("."), ignored)
 }
 
@@ -190,7 +178,7 @@ pub fn read_green_git_head(ignored: &[GitIgnoredPath]) -> Result<Option<String>,
 /// Returns an error when Git cannot be launched or either command fails.
 pub fn read_green_git_head_at(
     directory: &Path,
-    ignored: &[GitIgnoredPath],
+    ignored: &[String],
 ) -> Result<Option<String>, String> {
     let root = repository_root(directory)?;
     let (head, status) = std::thread::scope(|scope| {
@@ -223,7 +211,7 @@ fn replay_state_from_outputs(
     head: &Output,
     status: &Output,
     patch: &Output,
-    ignored: &[GitIgnoredPath],
+    ignored: &[String],
 ) -> Result<GitReplayState, String> {
     for (operation, result) in [
         ("read Git HEAD", head),
@@ -249,18 +237,12 @@ fn status_changes(
     directory: &Path,
     root: &Path,
     status: &[u8],
-    ignored: &[GitIgnoredPath],
+    ignored: &[String],
 ) -> StatusChanges {
-    let mut generated = Vec::new();
-    let mut untracked_files = Vec::new();
-    for ignored in ignored {
-        match ignored {
-            GitIgnoredPath::Generated(path) => generated.push(normal_path_at(directory, path)),
-            GitIgnoredPath::UntrackedFile { untracked_file } => {
-                untracked_files.push(normal_path_at(directory, untracked_file));
-            }
-        }
-    }
+    let normalized_ignored: Vec<String> = ignored
+        .iter()
+        .map(|path| normal_path_at(directory, path))
+        .collect();
     let mut changed = Vec::new();
     let mut untracked = false;
     let mut deleted = false;
@@ -280,12 +262,9 @@ fn status_changes(
         // absolute path would hide every change in a checkout that lives below
         // a directory such as `target` or `.cache`.
         if generated_path(Path::new(relative.as_ref()))
-            || generated
+            || normalized_ignored
                 .iter()
                 .any(|ignored| ignored_path(&normalized, ignored))
-            || (code == b"??"
-                && !untracked_files.is_empty()
-                && untracked_files.contains(&glob_path(&root.join(relative.as_ref()))))
         {
             index += if two_paths { 2 } else { 1 };
             continue;

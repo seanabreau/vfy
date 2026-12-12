@@ -2,9 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::prelude::*;
 
-use super::git::{
-    GitIgnoredPath, IndexEntry, parse_index, submodule_change, submodule_status_change,
-};
+use super::git::{IndexEntry, parse_index, submodule_change, submodule_status_change};
 use super::{
     ArcSelectionRecord, FileSelectionEvidence, LineSelectionRecord, SelectionEvidence,
     SelectionInput, SelectionMode, SelectionRequest, TestAttempt, TestObservation, TestOutcome,
@@ -502,28 +500,19 @@ fn git_replay_state_filters_ignored_changes_without_leaking_status_flags() {
             .success()
     );
     std::fs::write(root.join("ignored.tmp"), "temporary\n").expect("ignored source");
-    let ignored = [GitIgnoredPath::UntrackedFile {
-        untracked_file: crate::glob_path(&root.join("ignored.tmp")),
-    }];
-    let state = read_git_replay_state_at(root, &ignored).expect("Git replay state");
+    let state = read_git_replay_state_at(
+        root,
+        &[root.join("ignored.tmp").to_string_lossy().into_owned()],
+    )
+    .expect("Git replay state");
     assert!(state.changed.is_empty());
     assert!(!state.untracked);
     assert!(!state.deleted);
+    let ignored = [root.join("ignored.tmp").to_string_lossy().into_owned()];
     assert_eq!(
         read_green_git_head_at(root, &ignored).expect("clean green identity"),
         Some(state.head)
     );
-    #[cfg(unix)]
-    {
-        let other = root.join("user-input.tmp");
-        std::os::unix::fs::symlink("ignored.tmp", &other).expect("untracked input alias");
-        assert!(
-            read_git_replay_state_at(root, &ignored)
-                .expect("untracked input alias remains visible")
-                .untracked
-        );
-        std::fs::remove_file(other).expect("remove input alias");
-    }
 
     std::fs::write(root.join("tracked.py"), "value = 2\n").expect("changed source");
     let nested = root.join("nested");
@@ -543,7 +532,7 @@ fn git_replay_state_filters_ignored_changes_without_leaking_status_flags() {
     );
     let ignored_all = [
         ignored[0].clone(),
-        GitIgnoredPath::Generated(crate::glob_path(&root.join("tracked.py"))),
+        crate::glob_path(&root.join("tracked.py")),
     ];
     assert!(
         read_git_replay_state_at(&nested, &ignored_all)
@@ -558,13 +547,6 @@ fn git_replay_state_filters_ignored_changes_without_leaking_status_flags() {
 
     assert_eq!(
         read_green_git_head_at(root, &ignored).expect("changed green identity"),
-        None
-    );
-    let report = [GitIgnoredPath::UntrackedFile {
-        untracked_file: crate::glob_path(&root.join("tracked.py")),
-    }];
-    assert_eq!(
-        read_green_git_head_at(root, &report).expect("tracked output remains dirty"),
         None
     );
     std::fs::write(root.join("tracked.py"), "value = 1\n").expect("restored source");

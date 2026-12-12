@@ -107,7 +107,7 @@ pub(super) fn bind(py: Python<'_>, context: &Context, items: &Bound<'_, PyList>)
     let final_path = value("VFY_CI_FINAL")?.ok_or_else(|| {
         crate::IndependentUsageError::new_err("vfy CI selection requires a final plan destination")
     })?;
-    let ignored = serde_json::from_str::<Vec<vfy_core::selection::GitIgnoredPath>>(
+    let ignored = serde_json::from_str::<Vec<String>>(
         &value("VFY_CI_IGNORED")?.unwrap_or_else(|| "[]".to_owned()),
     )
     .map_err(|error| {

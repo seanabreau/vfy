@@ -38,7 +38,6 @@ if TYPE_CHECKING:
     from vfy.dependency_fingerprint import PendingDependencyFingerprint
     from vfy.invocation_preparation import PreparedInvocation
     from vfy.native_types import (
-        GitIgnoredPath,
         PytestConfigRecord,
     )
 
@@ -212,7 +211,7 @@ class _ReplayEvidence:
     fingerprint: str
     baseline: CoverageStore | None
     baseline_reason: str | None
-    ignored_outputs: list[GitIgnoredPath]
+    ignored_outputs: list[str]
     green_fingerprint: str
     source_identity: str = ""
     identity_roots: tuple[str, ...] = ()
@@ -310,7 +309,7 @@ def _replay_evidence(
     controller = invocation.controller
     pytest_args = invocation.pytest_args
     cache_path = invocation.cache_path
-    ignored_outputs: list[GitIgnoredPath] = [
+    ignored_outputs = [
         str(cache_path.parent),
         str(Path(args.data_file).resolve()),
         f"{Path(args.data_file).resolve()}.",
@@ -331,7 +330,7 @@ def _replay_evidence(
         *_pytest_report_outputs(pytest_args, config, invocation.configuration),
     ]
     if junit := _junit_report_output(invocation.configuration.effective_args):
-        ignored_outputs.append({"untracked_file": str(junit)})
+        ignored_outputs.append(str(junit))
     ignored_outputs.extend(
         str(Path(path).resolve())
         for name in ("baseline", "export_baseline", "plan_output")

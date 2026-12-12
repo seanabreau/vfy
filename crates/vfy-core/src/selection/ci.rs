@@ -13,9 +13,7 @@ use tempfile::NamedTempFile;
 use super::git::{IndexEntry, parse_index};
 use super::graph::PortableGraph;
 use super::plan::node_file;
-use super::{
-    GitIgnoredPath, SelectionMode, SelectionPlan, read_git_replay_state, sort_tests, test_context,
-};
+use super::{SelectionMode, SelectionPlan, read_git_replay_state, sort_tests, test_context};
 use crate::data::CoverageData;
 use crate::{CoreError, absolute_path, atomic_write, file_digest, glob_path, replay_fingerprint};
 
@@ -284,7 +282,7 @@ pub struct BaselineExport<'a> {
     pub collection_path: &'a Path,
     pub fingerprint: &'a str,
     pub source_roots: &'a [String],
-    pub ignored: &'a [GitIgnoredPath],
+    pub ignored: &'a [String],
 }
 
 fn export_digests(
@@ -308,7 +306,7 @@ fn validate_export_source(
     index: &BTreeMap<String, IndexEntry>,
     digests: &BTreeMap<String, String>,
     head: &str,
-    ignored: &[GitIgnoredPath],
+    ignored: &[String],
 ) -> Result<(), CoreError> {
     let current = source_inputs(root)?;
     if &current != index {
@@ -723,7 +721,7 @@ fn empty_import(target_commit: String) -> ImportedBaseline {
 pub fn import_baseline(
     path: &Path,
     fingerprint: &str,
-    ignored: &[GitIgnoredPath],
+    ignored: &[String],
 ) -> Result<ImportedBaseline, CoreError> {
     let state = read_git_replay_state(ignored).ok();
     let mut result = empty_import(
@@ -1030,7 +1028,7 @@ pub fn read_plan(path: &Path) -> Result<CiPlan, CoreError> {
 ///
 /// # Errors
 /// Returns an error for invalid evidence or failed filesystem operations.
-pub fn plan_source_current(path: &Path, ignored: &[GitIgnoredPath]) -> Result<bool, CoreError> {
+pub fn plan_source_current(path: &Path, ignored: &[String]) -> Result<bool, CoreError> {
     let plan = read_plan(path)?;
     if plan.source_identity.is_empty()
         || plan.source_identity.starts_with("git:")

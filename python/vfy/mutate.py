@@ -1060,8 +1060,13 @@ def _refresh_context_baseline(
         values[0:0] = ("-p", "vfy.mutation_parallel")
     if values:
         command.extend(values)
+    baseline_timeout = mutation_baseline_timeout(args.timeout)
     environment = os.environ.copy()
     environment["VFY_MUTATION_BASELINE_COVERAGE"] = coverage_policy
+    if "VFY_MUTATION_TEST_TIMEOUT" in environment:
+        # File groups in the clean baseline get the baseline budget, not the
+        # per-mutation timeout.
+        environment["VFY_MUTATION_TEST_TIMEOUT"] = str(baseline_timeout)
     for name in (
         "VFY_CLI_ACTIVE",
         "VFY_MUTATION",
@@ -1075,7 +1080,6 @@ def _refresh_context_baseline(
         result_path = Path(supplied_result) if supplied_result else Path(directory) / "result.json"
         previous_result = _result_file_identity(result_path) if supplied_result else None
         environment["PYTEST_NATIVE_RESULT"] = str(result_path)
-        baseline_timeout = mutation_baseline_timeout(args.timeout)
         started = time.monotonic()
         try:
             completed = _run_pytest_process(command, environment, baseline_timeout)
