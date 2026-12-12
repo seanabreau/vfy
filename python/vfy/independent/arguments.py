@@ -72,6 +72,7 @@ def argument_parser() -> argparse.ArgumentParser:
         "cli-date-format",
     ):
         parser.add_argument(f"--log-{name}")
+    parser.add_argument("--disable-plugin-autoload", action="store_true")
     parser.add_argument("-p", dest="plugins", action="append", default=[])
     parser.add_argument("-c", "--config-file")
     parser.add_argument("--rootdir")

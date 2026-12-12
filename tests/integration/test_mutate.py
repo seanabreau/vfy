@@ -24,6 +24,38 @@ requires_native_execution = pytest.mark.skipif(
 
 
 @requires_independent_mutation
+def test_mutation_detected_only_by_a_unittest_subtest(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    source = "def accepted(value):\n    return value >= 0\n"
+    project.write("app.py", source.replace(">=", ">"))
+    project.write(
+        "test_app.py",
+        "from unittest import TestCase\nfrom app import accepted\n\n"
+        "class TestBoundary(TestCase):\n"
+        "    def test_accepted(self):\n"
+        "        for value in [1, 0]:\n"
+        "            with self.subTest(value=value):\n"
+        "                self.assertTrue(accepted(value))\n",
+    )
+    nodeid = "test_app.py::TestBoundary::test_accepted"
+    stock = project.run_engine("stock", "-q").expect(1)
+    assert nodeid in stock.stdout
+    project.write("app.py", source)
+    project.run_engine("stock", "-q").expect(0)
+
+    completed = project.run_vfy(
+        "mutate",
+        "--engine=native",
+        "--all",
+        "--source=app.py",
+        "--operator=comparison_boundary",
+        "--format=json",
+    ).expect(0)
+    result = json.loads(completed.stdout)["mutations"][0]
+    assert (result["status"], result["killer"], result["phase"]) == ("protected", nodeid, "call")
+
+
+@requires_independent_mutation
 @pytest.mark.parametrize("namespace", [False, True])
 def test_dotted_mutation_source_resolves_without_importing_parent(
     tmp_path: Path, *, namespace: bool

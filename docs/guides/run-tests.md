@@ -42,7 +42,9 @@ checks those arguments the same way as command-line arguments.
 
 ## Workers
 
-`vfy test` uses one worker by default. Set the count with `-n`, `-j`, or
+The default native engine uses one worker. With `--engine=pytest`, pytest's
+configuration controls parallelism unless you configure vfy's worker count.
+Set the count with `-n`, `-j`, or
 `--workers` and a positive number, `auto`, or `logical`. These aliases work
 before or after pytest targets and flags. `-n 1` uses one worker. `-n 0` runs
 serially; the native engine requires pytest-xdist for this mode, while the

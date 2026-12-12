@@ -10,7 +10,7 @@ from vfy.native import pytest_plugin_version_supported
 from .plugin_support import installed_plugin_distribution
 
 PYTEST_MOCK_PLUGIN_NAMES = frozenset({"pytest_mock", "pytest_mock.plugin"})
-PYTEST_MOCK_VERSION_RANGE = ">=3.13,<4"
+PYTEST_MOCK_VERSION_RANGE = ">=3.12,<4"
 
 
 def _supported_version(version: str) -> bool:

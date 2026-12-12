@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
+from coverage import CoverageData
 
 from tests.support import VfyProject
 from tests.support.platforms import requires_native_pytest
@@ -38,6 +39,51 @@ def test_comparison():
         output = tmp_path / "rewritten.txt"
         assert output.read_text() == str(assert_mode == "rewrite")
         output.unlink()
+
+
+@requires_native_pytest
+def test_assertion_rewrite_imports_match_pytest_branch_coverage(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    header = '#!/usr/bin/env python\n\n"""Example tests."""\nfrom __future__ import annotations\n\n'
+    paths = [
+        project.write(
+            "test_statement.py",
+            header + "VALUE = 1\n\ndef test_value():\n    assert VALUE == 1\n",
+        ),
+        project.write(
+            "test_decorated.py",
+            header + "@(lambda test: test)\ndef test_value():\n    assert True\n",
+        ),
+    ]
+    coverage = ("--cov=.", "--cov-branch", "--cov-context=test", "--cov-report=")
+    project.run_python(
+        "-m",
+        "pytest",
+        "-p",
+        "pytest_cov.plugin",
+        "-q",
+        *coverage,
+        env={"COVERAGE_FILE": ".coverage.stock", "COVERAGE_CORE": "ctrace"},
+    ).expect(0)
+    project.run_vfy(
+        "test",
+        "--engine=native",
+        "--all",
+        "--workers=1",
+        "-q",
+        *coverage,
+        # Compare the same tracer: Python 3.14 defaults to sys.monitoring.
+        env={"COVERAGE_CORE": "ctrace"},
+    ).expect(0)
+
+    expected = CoverageData(basename=str(tmp_path / ".coverage.stock"))
+    expected.read()
+    actual = project.data()
+    for path in paths:
+        filename = str(path)
+        assert actual.lines(filename) == expected.lines(filename)
+        assert actual.arcs(filename) == expected.arcs(filename)
+        assert actual.contexts_by_lineno(filename) == expected.contexts_by_lineno(filename)
 
 
 def _assert_adapter_matches_pytest(tmp_path: Path, source: str) -> dict[str, object]:

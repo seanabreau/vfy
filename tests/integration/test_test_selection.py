@@ -301,6 +301,38 @@ def test_safe_selection_follows_relative_imports_in_package_initializers(tmp_pat
     assert "1 failed, 2 passed" in oracle.stdout, oracle.stdout + oracle.stderr
 
 
+@pytest.mark.parametrize(
+    "engine",
+    ["pytest", pytest.param("pytest-native", marks=requires_native_pytest)],
+)
+def test_selected_files_resolve_from_pytest_root_under_xdist(tmp_path: Path, engine: str) -> None:
+    repository = VfyProject(tmp_path)
+    repository.write("pytest.ini", "[pytest]\n")
+    repository.write("suite/app.py", "def value():\n    return 1\n")
+    repository.write(
+        "suite/test_app.py",
+        "from app import value\n"
+        "def test_value():\n    assert value() == 1\n"
+        "def test_other():\n    pass\n",
+    )
+    repository.git_init()
+    project = VfyProject(tmp_path / "suite")
+    arguments = ("test", f"--engine={engine}", "--numprocesses=2", "--cov-report=", "-q")
+    project.run_vfy(*arguments, "--all").expect(0)
+    project.write("app.py", "def value():\n    return 222\n")
+
+    selected = project.run_vfy(*arguments)
+    oracle = project.run_python("-m", "pytest", "-p", "xdist.plugin", "-n2", "-q")
+
+    oracle.expect(1)
+    selected.expect(1)
+    assert "Selected 1 / 2 tests" in selected.stderr
+    assert "FAILED test_app.py::test_value" in oracle.stdout
+    assert "FAILED test_app.py::test_value" in selected.stdout
+    assert "1 failed, 1 passed" in oracle.stdout
+    assert "1 passed" not in selected.stdout
+
+
 def test_green_replay_runs_only_affected_tests_and_reconstructs_complete_coverage(
     tmp_path: Path,
 ) -> None:

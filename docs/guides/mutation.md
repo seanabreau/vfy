@@ -348,7 +348,7 @@ The text report prints a summary and lists every result that needs review:
 
 | Result | Meaning |
 | --- | --- |
-| `protected` | A selected test failed after the source was changed. |
+| `protected` | A selected test or subtest failed after the source was changed. For a subtest, `killer` names the enclosing test. |
 | `survived` | The selected tests passed with the change in place. Read the replacement. If the behavior matters, add a test that tells the two apart. |
 | `unreached` | No recorded test context reaches the operation, or no test imports its module. Add a test that does. |
 | `invalid` | The replacement failed validation. |

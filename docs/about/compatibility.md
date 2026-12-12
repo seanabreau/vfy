@@ -26,7 +26,7 @@ older, and PyPy, are unsupported.
 | pytest-html | `4.2.0` (integration) | 4.2.0 |
 | pytest-metadata | `3.1.1` (integration) | 3.1.1 |
 | pytest-asyncio | Built into the native engine; installation is optional | 1.4.0, 1.4.1.post1, and 1.5.0 differentials |
-| pytest-mock | Optional, `>=3.13,<4` for native execution | Scoped fixtures, patch cleanup, and assertion diagnostics compared with stock pytest |
+| pytest-mock | Optional, `>=3.12,<4` for native execution | Scoped fixtures, patch cleanup, and assertion diagnostics compared with stock pytest |
 | pytest-env | Optional. `pytest-native` admits the installed upstream 1.8.8 entry point. | INI and TOML settings before conftest imports, including two xdist workers, compared with stock pytest. |
 | pytest-examples | Optional. `pytest-native` admits final `>=0.0.18,<0.1` releases from the installed upstream distribution. | Markdown example checks, edits, and update summaries compared with stock pytest on 0.0.18. With xdist, schedule tests that edit the same file on one worker. |
 | pytest-randomly | Optional. `pytest-native` admits final `>=5,<6` releases from the installed upstream distribution. The independent engine loads its ordinary pytest entry point. | Test order, setup, call and teardown reseeding, and worker seeds compared with stock pytest on 5.0.0 and 5.1.0 |
@@ -52,7 +52,9 @@ results apply only to their stated wheel and revision.
 With plug-in autoload enabled, the independent engine supplies built-in
 asyncio, mock, unmeasured benchmark, signal timeout, and serial xdist support
 when the corresponding plug-in is unregistered. Explicit plug-in blocks
-also apply to these fallbacks.
+also apply to these fallbacks. Use `--disable-plugin-autoload` or
+`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` to skip entry points and those fallbacks.
+Explicit `-p` and `PYTEST_PLUGINS` requests still load.
 
 ## Native pytest limits
 
@@ -74,7 +76,8 @@ pytest routes. See
 [selection rules and external inputs](../guides/test-selection.md).
 
 Independent assertion rewriting generates vfy-specific bytecode and temporary
-names. Tools that identify pytest rewriting by inspecting its private bytecode
+names. Before reusing rewritten bytecode, vfy checks the source hash and Python
+optimization level. Tools that identify pytest rewriting by inspecting its private bytecode
 names may not recognize it. The independent `pytest` module has a public package
 file and standard import metadata for consumers that inspect its origin.
 
@@ -188,8 +191,8 @@ The supported runtime plug-ins are listed below.
 
 The optional pytest-mock adapter supports the upstream fixture and configuration
 hooks. See [loading instructions](../guides/native-adoption.md#use-pytest-mock-fixtures).
-The compatibility script runs pytest-mock 3.13.0, 3.14.0, 3.15.0, 3.16.0, and 3.15.1
-against stock pytest. The main differential oracle is 3.15.1.
+The compatibility script runs pytest-mock 3.12.0, 3.13.0, 3.14.0, 3.15.0, 3.15.1,
+and 3.16.0 against stock pytest. The main differential oracle is 3.15.1.
 
 vfy does not automatically fall back to pytest execution. See the
 [adoption guide](../guides/native-adoption.md) for supported projects and the
@@ -265,7 +268,8 @@ commands. `check` and `mutate` are vfy extensions.
 vfy's own plug-in implements the pytest-cov 7.1.0 options, default terminal
 report, report destinations, `cov` and `no_cover` fixtures and marker, per-test
 phase contexts, append and erase, threshold exit status, Python subprocesses, and
-xdist data handoff.
+xdist data handoff. With stock pytest-xdist, coverage includes initial conftest
+imports on the controller.
 
 `vfy test` loads this plug-in only in its child run, and disables competing
 coverage plug-ins there. Ordinary pytest keeps normal entry-point discovery, so

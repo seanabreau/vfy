@@ -649,8 +649,9 @@ def test_bytecode_rewritten_during_collection_is_not_a_source_change(tmp_path: P
     project.git_commit("Track bytecode")
     tracked = project.run("git", "ls-files", "*.pyc").expect(0).stdout.split()
     assert any("-vfy-" in path for path in tracked), tracked
-    # A fresh checkout gives sources new modification times, so CPython and
-    # vfy's assertion rewriting both rewrite the tracked bytecode on import.
+    # A fresh checkout gives sources new modification times, so CPython
+    # rewrites the tracked bytecode on import. vfy's rewrite cache is keyed by
+    # source contents and keeps its entries.
     for source in (*tmp_path.glob("pkg/*.py"), *tmp_path.glob("tests/*.py")):
         os.utime(source, (source.stat().st_atime, source.stat().st_mtime + 60))
 
@@ -659,7 +660,8 @@ def test_bytecode_rewritten_during_collection_is_not_a_source_change(tmp_path: P
     rerun.expect(0)
     assert "2 passed" in rerun.stdout
     rewritten = project.run("git", "diff", "--name-only", "--", "*.pyc").expect(0).stdout
-    assert "-vfy-" in rewritten, "the run must rewrite vfy's tracked bytecode"
+    assert "pkg/__pycache__/" in rewritten, "the run must rewrite tracked bytecode"
+    assert "-vfy-" not in rewritten, rewritten
 
 
 def test_ci_plan_cannot_overwrite_tracked_bytecode(tmp_path: Path) -> None:

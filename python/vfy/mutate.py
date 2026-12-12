@@ -998,6 +998,40 @@ def _baseline_result(
     return "clean pytest baseline was not runnable"
 
 
+class _MutationBaselineTestError(NoDataError):
+    def __init__(self, message: str, outcome: RunnerOutcome) -> None:
+        super().__init__(message)
+        self.outcome = outcome
+
+
+def _result_file_identity(path: Path) -> tuple[int, int, int] | None:
+    with suppress(OSError):
+        stat = path.stat()
+        return stat.st_dev, stat.st_ino, stat.st_mtime_ns
+    return None
+
+
+def _context_baseline_error(
+    completed: subprocess.CompletedProcess[str],
+    environment: Mapping[str, str],
+    result_path: Path,
+    started: float,
+    previous_result: tuple[int, int, int] | None,
+) -> NoDataError:
+    streams = (completed.stderr.strip(), completed.stdout.strip())
+    detail = "\n".join(stream[-1000:] for stream in streams if stream)
+    message = "automatic mutation baseline collection failed"
+    if detail:
+        message = f"{message}\n{detail}"
+    # An interrupted child can leave a previous record at a supplied path.
+    if completed.returncode == 1 and _result_file_identity(result_path) != previous_result:
+        with suppress(OSError, ValueError):
+            outcome = _pytest_outcome(completed, environment, result_path, started)
+            if outcome.status == "killed":
+                return _MutationBaselineTestError(message, outcome)
+    return NoDataError(message)
+
+
 def _refresh_context_baseline(
     args: argparse.Namespace,
     pytest_args: Sequence[str],
@@ -1026,8 +1060,13 @@ def _refresh_context_baseline(
         values[0:0] = ("-p", "vfy.mutation_parallel")
     if values:
         command.extend(values)
+    baseline_timeout = mutation_baseline_timeout(args.timeout)
     environment = os.environ.copy()
     environment["VFY_MUTATION_BASELINE_COVERAGE"] = coverage_policy
+    if "VFY_MUTATION_TEST_TIMEOUT" in environment:
+        # File groups in the clean baseline get the baseline budget, not the
+        # per-mutation timeout.
+        environment["VFY_MUTATION_TEST_TIMEOUT"] = str(baseline_timeout)
     for name in (
         "VFY_CLI_ACTIVE",
         "VFY_MUTATION",
@@ -1037,11 +1076,11 @@ def _refresh_context_baseline(
     ):
         environment.pop(name, None)
     with TemporaryDirectory(prefix="vfy-mutation-baseline-result-") as directory:
-        result_path = Path(
-            environment.get("PYTEST_NATIVE_RESULT") or str(Path(directory) / "result.json")
-        )
+        supplied_result = environment.get("PYTEST_NATIVE_RESULT")
+        result_path = Path(supplied_result) if supplied_result else Path(directory) / "result.json"
+        previous_result = _result_file_identity(result_path) if supplied_result else None
         environment["PYTEST_NATIVE_RESULT"] = str(result_path)
-        baseline_timeout = mutation_baseline_timeout(args.timeout)
+        started = time.monotonic()
         try:
             completed = _run_pytest_process(command, environment, baseline_timeout)
         except subprocess.TimeoutExpired as error:
@@ -1049,10 +1088,9 @@ def _refresh_context_baseline(
                 f"automatic mutation baseline collection exceeded {baseline_timeout:g} seconds"
             ) from error
         if completed.returncode != 0:
-            detail = completed.stderr.strip() or completed.stdout.strip()
-            if detail:
-                detail = f": {detail[-1000:]}"
-            raise NoDataError(f"automatic mutation baseline collection failed{detail}")
+            raise _context_baseline_error(
+                completed, environment, result_path, started, previous_result
+            )
         try:
             from .native import _pytest  # noqa: PLC0415 - selected native baseline result
 
@@ -1073,6 +1111,7 @@ class _MutationBaseline:
     suite_state: tuple[tuple[str, str], ...]
     verified: bool
     elapsed_ms: float
+    failure: RunnerOutcome | None
 
 
 def _baseline_inventory(result: NativeRunResult) -> set[str]:
@@ -1217,17 +1256,14 @@ def _prepare_mutation_baseline(
             manifest_path=manifest_path,
             publication=outputs,
         )
+    failure = None
     if not baseline_verified:
-        previous_store = store
         try:
             store = refresh_baseline()
-        except NoDataError:
-            if independent:
-                raise
-            # Keep a failing suite's context file so clean verification reports
-            # "unstable", not a mutation kill. Missing or corrupt files still raise.
-            store = previous_store
-            baseline_verified = False
+        except _MutationBaselineTestError as error:
+            # A failed current baseline is sufficient to mark every mutation
+            # unstable. Earlier coverage cannot select the current suite.
+            failure = error.outcome
         else:
             by_location, all_tests = _baseline_contexts(store, collected_tests)
             if not all_tests:
@@ -1259,6 +1295,7 @@ def _prepare_mutation_baseline(
         suite_state,
         baseline_verified,
         baseline_ms,
+        failure,
     )
 
 
@@ -1628,15 +1665,21 @@ def _run_mutation(
     by_location, all_tests = baseline.locations, baseline.tests
     suite_state, baseline_verified = baseline.suite_state, baseline.verified
     baseline_ms = baseline.elapsed_ms
+    baseline_failure = baseline.failure
     selected = [Mutation.from_rust(record) for record in records]
-    ranked_tests = _rank_mutation_tests(
-        selected,
-        by_location,
-        baseline.executed_paths,
-        history_path,
-        config.get("run", {}).get("omit", []),
-        collection_data=baseline.store.to_rust(),
-    )
+    if baseline_failure is None:
+        ranked_tests = _rank_mutation_tests(
+            selected,
+            by_location,
+            baseline.executed_paths,
+            history_path,
+            config.get("run", {}).get("omit", []),
+            collection_data=baseline.store.to_rust(),
+        )
+    else:
+        ranked_tests = {
+            mutation.key: MutationTestPlan(MutationTestScope.FULL_SUITE) for mutation in selected
+        }
     preferences = (
         mutation_test_preferences(
             [
@@ -1647,7 +1690,7 @@ def _run_mutation(
             by_location,
             history_path,
         )
-        if os.environ.get("VFY_MUTATION_TEST_ISOLATION") == "file"
+        if baseline_failure is None and os.environ.get("VFY_MUTATION_TEST_ISOLATION") == "file"
         else {}
     )
     fingerprint_request = _fingerprint_request(
@@ -1665,7 +1708,7 @@ def _run_mutation(
             execution_args,
             args.timeout,
             independent=independent,
-            enabled=not args.no_cache,
+            enabled=not args.no_cache and baseline_failure is None,
             pending=[(mutation, ranked_tests[mutation.key]) for mutation in selected],
             context_data=str(outputs.data_file) if outputs is not None else None,
             resources=resources,
@@ -1735,7 +1778,7 @@ def _run_mutation(
         progress.record_runner_result(key, outcome, plan, cacheable=key not in runner.plans)
 
     runner.on_result = record_runner_result
-    if pending:
+    if pending and baseline_failure is None:
         execution_started = time.monotonic()
         try:
             runner.run(pending)
@@ -1748,7 +1791,7 @@ def _run_mutation(
         _note_uncollected_tests(runner.uncollected)
     else:
         # Cached mutations still need a valid clean-baseline manifest.
-        baseline = (
+        baseline = baseline_failure or (
             RunnerOutcome("survived", returncode=0, detail="all mutations were cached")
             if baseline_verified
             else None
@@ -1806,13 +1849,14 @@ def _run_mutation(
             raise
         progress.flush_cache(force=True)
         execution_ms += (time.monotonic() - execution_started) * 1000.0
+    results_in_order = tuple(results[mutation.key] for mutation in selected)
     report = MutationReport(
         fingerprint,
-        tuple(results[mutation.key] for mutation in selected),
+        results_in_order,
         {
             "elapsed_ms": round((time.monotonic() - started) * 1000.0, 3),
             "mutations": len(selected),
-            "executed": len(pending),
+            "executed": 0 if baseline_failure is not None else len(pending),
             "cache_hits": cache_hits,
             "portable_fallbacks": len(runner.fallback) - collected_results,
             "fast_results": len(runner.outcomes) + collected_results,
@@ -1823,9 +1867,6 @@ def _run_mutation(
         },
         scope=scope,
     )
-    if isinstance(report.metrics, dict):
-        report.metrics["persistence_ms"] = round(progress.persistence_ms, 3)
-        report.metrics["elapsed_ms"] = round((time.monotonic() - started) * 1000.0, 3)
     content, status = render_mutation_report(
         report._as_json(),
         args.format,
