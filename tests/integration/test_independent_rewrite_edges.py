@@ -72,6 +72,8 @@ def test_assertion_rewrite_imports_match_pytest_branch_coverage(tmp_path: Path) 
         "--workers=1",
         "-q",
         *coverage,
+        # Compare the same tracer: Python 3.14 defaults to sys.monitoring.
+        env={"COVERAGE_CORE": "ctrace"},
     ).expect(0)
 
     expected = CoverageData(basename=str(tmp_path / ".coverage.stock"))
