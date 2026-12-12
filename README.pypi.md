@@ -6,7 +6,9 @@ vfy collects and runs pytest-style tests with its own engine by default, without
 installing pytest. It measures line and branch coverage, reruns affected tests,
 and provides mutation testing and decision coverage.
 
-For optional execution with pytest 9.1 or newer, install `vfy[pytest]` and use `vfy test --engine=pytest`.
+If you already use pytest, compare with your current test and coverage jobs.
+You can keep pytest and your installed execution plug-ins while trying vfy coverage.
+[Adopt vfy in an existing project](https://vfy.neocline.com/getting-started/adopt-vfy/).
 
 vfy is **Alpha**. The test runner requires Linux or macOS and CPython 3.12 or
 newer. Check the [supported pytest features and plug-ins](https://vfy.neocline.com/about/compatibility/)

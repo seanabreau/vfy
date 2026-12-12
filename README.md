@@ -30,6 +30,9 @@ uv add --dev vfy
 uv run vfy test
 ```
 
+If you already run pytest, compare vfy with your current test and coverage jobs.
+[Adopt vfy in an existing project](docs/getting-started/adopt-vfy.md).
+
 To measure lines and branches:
 
 ```console
@@ -68,9 +71,13 @@ Say “verify.” Write it **vfy**, in lowercase.
 
 ### Can I use my existing pytest suite?
 
-Yes. The default native engine supports pytest-style tests, fixtures, parametrization, and assertions. Install `vfy[pytest]` to run with pytest 9.1 or newer using `vfy test --engine=pytest`.
-[Check plug-in and hook compatibility](https://github.com/seanabreau/vfy/blob/main/docs/about/compatibility.md)
-for the features your suite uses.
+Use `vfy test --engine=pytest` to keep installed pytest 9.1 or newer as the
+runner. Install `vfy[pytest]` if you need to add pytest to the environment.
+To keep your installed pytest execution plug-ins, use pytest with vfy coverage.
+[Compare coverage under pytest](docs/getting-started/adopt-vfy.md#compare-coverage-under-pytest).
+
+Check your suite's hooks and plug-ins before switching to the native engine.
+[Compatibility](https://github.com/seanabreau/vfy/blob/main/docs/about/compatibility.md).
 
 ### Does test selection replace full-suite CI?
 

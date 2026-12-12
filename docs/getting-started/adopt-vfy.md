@@ -27,9 +27,11 @@ job.
 
 ## Compare test execution
 
-Check [suite compatibility](../guides/native-adoption.md) before trying the
-native engine. Keep pytest and all test dependencies installed while you compare
-the two runners with coverage disabled.
+Start by keeping pytest 9.1 or newer and your test plug-ins in the environment.
+Both commands below use installed pytest for collection and execution.
+`vfy test` uses vfy's asyncio, HTML, and metadata adapters on this route.
+If your workflow requires those installed plug-ins, start with the
+[coverage comparison under pytest](#compare-coverage-under-pytest).
 
 The examples clear inherited pytest arguments with `PYTEST_ADDOPTS=` and
 `-o addopts=`. Copy the test selectors, plug-in options, and other settings
@@ -40,12 +42,29 @@ XML, give each command its own output paths.
 <!-- doc-test: compare-runners -->
 ```console
 PYTEST_ADDOPTS= uv run --python 3.12 pytest -o addopts= tests -v
-PYTEST_ADDOPTS= uv run --python 3.12 vfy test --engine=native -o addopts= --no-cov tests -v
+PYTEST_ADDOPTS= uv run --python 3.12 vfy test --engine=pytest --workers=1 --no-cov --no-replay --history=.vfy-adoption/pytest-history.sqlite3 -o addopts= tests -v
 ```
 
 Compare collected test IDs, outcomes, exit statuses, and the behavior your
-fixtures and plug-ins provide. A runner comparison can stay in its own job
-alongside the existing coverage job.
+fixtures and plug-ins provide. The example compares serial runs. For
+pytest-xdist, replace `--workers=1` with `--numprocesses=N` and use the same
+worker count and scheduler in both runs. Keep the runner comparison alongside
+your existing coverage job.
+
+### Try the native engine
+
+Check your suite's hooks and plug-ins before trying vfy's default engine.
+[Suite compatibility](../guides/native-adoption.md#check-your-suite).
+
+<!-- doc-test: compare-native-runner -->
+```console
+PYTEST_ADDOPTS= uv run --python 3.12 vfy test --engine=native --workers=1 --no-cov --no-replay --history=.vfy-adoption/native-history.sqlite3 -o addopts= tests -v
+```
+
+Use the same selectors and check native outcomes against the pytest baseline.
+To keep installed pytest for collection and try vfy's execution, use
+`--engine=pytest-native`. Check the plug-in and hook scope for that route.
+[Execution engines](../about/pytest.md#select-an-execution-engine).
 
 ## Compare coverage under pytest
 
@@ -91,6 +110,14 @@ Keep the source filters and other coverage settings the same. See
 PYTEST_ADDOPTS= COVERAGE_FILE=.vfy-adoption/pytest-cov-contexts.data uv run --python 3.12 pytest -o addopts= -p pytest_cov -p xdist -n 2 --dist=load --cov --cov-branch --cov-context=test --cov-report=json:.vfy-adoption/pytest-cov-contexts.json tests -v
 PYTEST_ADDOPTS= COVERAGE_FILE=.vfy-adoption/vfy-contexts.data uv run --python 3.12 vfy test --engine=pytest-native --no-replay --history=.vfy-adoption/vfy-history.sqlite3 -o addopts= -p xdist --numprocesses=2 --dist=load --cov --cov-branch --cov-context=test --cov-report=json:.vfy-adoption/vfy-contexts.json tests -v
 ```
+
+With xdist in vfy 0.0.4, coverage from `--engine=pytest` or the vfy plug-in
+under direct pytest can miss lines executed during initial imports of measured
+`conftest.py` files. On a 408-case SQLparse 0.6.1 run with two xdist workers,
+both routes missed 11 lines in `tests/conftest.py`. The displayed total went
+from 89% with pytest-cov to 88%. The `pytest-native` route above matched
+pytest-cov on that selection. Compare your own measured `conftest.py` files
+and threshold before switching CI. [Check the coverage gate](#check-the-coverage-gate).
 
 The schema-7 SQLite database stores lines or arcs by file and context. A line
 or arc reached by many tests can contribute data to many contexts, so the
