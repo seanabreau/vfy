@@ -321,6 +321,7 @@ fn idle_metadata_reconciliation_recovers_a_missed_filesystem_event() {
     let source = root.path().join("app.py");
     std::fs::write(&source, "value = 1\n").expect("source");
     let mut session = session(root.path());
+    let _events = isolate_events(&mut session);
     session.begin_run().expect("begin baseline run");
     session
         .finish_run(RunOutcome::PassedFull)
