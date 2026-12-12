@@ -1,6 +1,6 @@
 //! Builtin subreports preserve one indexed history and parent status boundaries.
 
-use super::{CaseResult, ExecutionOutcome, valid_case_events, valid_case_phases};
+use super::{CaseResult, ExecutionOutcome, ExecutionPhase, valid_case_events, valid_case_phases};
 use serde_json::{Value, json};
 
 fn document() -> Value {
@@ -65,6 +65,7 @@ fn malformed_report_histories_reject_duplicates_omissions_and_bad_indices() {
     let mut case: CaseResult = serde_json::from_value(document()).expect("valid history");
     case.set_report_events(vec![super::CaseReportEvent::Subtest(99)].into_boxed_slice());
     assert!(!valid_case_events(&case));
+    assert_eq!(case.first_failure_phase(), None);
 }
 
 #[test]
@@ -121,6 +122,18 @@ fn ordinary_and_legacy_subtest_records_roundtrip_without_event_indices() {
             );
         }
     }
+}
+
+#[test]
+fn first_failure_follows_subtest_reports_before_a_teardown_error() {
+    let mut source = document();
+    source["phases"][2]["outcome"] = json!("error");
+    let case: CaseResult = serde_json::from_value(source.clone()).expect("failed subtest");
+    assert_eq!(case.first_failure_phase(), Some(ExecutionPhase::Call));
+
+    source["subtests"][0]["outcome"] = json!("xfailed");
+    let case: CaseResult = serde_json::from_value(source).expect("expected subtest failure");
+    assert_eq!(case.first_failure_phase(), Some(ExecutionPhase::Teardown));
 }
 
 #[test]

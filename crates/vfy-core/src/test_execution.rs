@@ -765,6 +765,34 @@ impl CaseResult {
                 .count()
     }
 
+    fn first_failure_phase(&self) -> Option<ExecutionPhase> {
+        let failed =
+            |outcome| matches!(outcome, ExecutionOutcome::Failed | ExecutionOutcome::Error);
+        let CaseEventStorage::Explicit(events) = &self.report_events else {
+            return self
+                .phases
+                .iter()
+                .find(|phase| failed(self.report_phase_outcome(phase)))
+                .map(|phase| phase.phase);
+        };
+        for &event in events {
+            let (phase, outcome) = match event {
+                CaseReportEvent::Phase(index) => {
+                    let phase = self.phases.get(index)?;
+                    (phase.phase, phase.outcome)
+                }
+                // pytest reports each subtest as a call even when its parent passes.
+                CaseReportEvent::Subtest(index) => {
+                    (ExecutionPhase::Call, self.subtests().get(index)?.outcome)
+                }
+            };
+            if failed(outcome) {
+                return Some(phase);
+            }
+        }
+        None
+    }
+
     /// Include failing subtests when projecting a call to one report outcome.
     #[must_use]
     pub fn report_phase_outcome(&self, phase: &PhaseResult) -> ExecutionOutcome {
@@ -1123,20 +1151,12 @@ impl fmt::Display for RunRecordMergeError {
 impl std::error::Error for RunRecordMergeError {}
 
 impl RunRecord {
-    /// Return the first failure in case and phase order, ignoring expected failures.
+    /// Return the first failure in case and report order, ignoring expected failures.
     #[must_use]
     pub fn first_failure(&self) -> Option<(&str, ExecutionPhase)> {
         self.cases.iter().find_map(|case| {
-            case.phases.iter().find_map(|phase| {
-                let actual_failure = matches!(
-                    case.report_phase_outcome(phase),
-                    ExecutionOutcome::Failed | ExecutionOutcome::Error
-                );
-                if actual_failure {
-                    return Some((case.nodeid.as_str(), phase.phase));
-                }
-                None
-            })
+            case.first_failure_phase()
+                .map(|phase| (case.nodeid.as_str(), phase))
         })
     }
 }
