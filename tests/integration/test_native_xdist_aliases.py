@@ -304,6 +304,24 @@ def test_native_xdist_rejects_combining_vfy_workers_with_auto_workers(tmp_path: 
     assert not (project.root / "ran").exists()
 
 
+def test_native_xdist_migrates_a_copied_worker_flag(tmp_path: Path) -> None:
+    project = VfyProject(tmp_path)
+    project.write("test_workers.py", WORKER_TESTS)
+    args = ("-p", "xdist", "--dist=load", "-q")
+
+    _run(project, "upstream", "-n", "2", *args).expect(0)
+    for receipt in project.root.glob("case-*.json"):
+        receipt.unlink()
+    conflict = _run(project, "native", "-n", "2", *args)
+    conflict.expect(1)
+    assert "set the count with --numprocesses" in conflict.stderr
+    assert not list(project.root.glob("case-*.json"))
+
+    _run(project, "native", "--numprocesses=2", *args).expect(0)
+    workers = {json.loads(path.read_text())[1] for path in project.root.glob("case-*.json")}
+    assert workers == {"gw0", "gw1"}
+
+
 @pytest.mark.parametrize("workers", ["2", "auto"])
 def test_native_xdist_declared_plugin_rejects_vfy_workers(tmp_path: Path, workers: str) -> None:
     project = VfyProject(tmp_path)
@@ -318,6 +336,7 @@ def test_native_xdist_declared_plugin_rejects_vfy_workers(tmp_path: Path, worker
 
     assert result.returncode == pytest.ExitCode.USAGE_ERROR, result.stdout + result.stderr
     assert "cannot combine vfy's --workers/-j/-n with pytest-xdist" in result.stderr
+    assert "To use vfy workers, remove pytest-xdist options and plug-in requests" in result.stderr
     assert not (project.root / "ran").exists()
 
 

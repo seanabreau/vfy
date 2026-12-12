@@ -19,6 +19,11 @@ if TYPE_CHECKING:
     from _pytest.config import Config, PytestPluginManager
 
 XDIST_VERSION_RANGE = ">=3.6.1,<3.9"
+NATIVE_XDIST_WORKER_CONFLICT = (
+    "native pytest cannot combine vfy's --workers/-j/-n with pytest-xdist. "
+    "To keep pytest-xdist, remove --workers/-j/-n and set the count with --numprocesses. "
+    "To use vfy workers, remove pytest-xdist options and plug-in requests."
+)
 XDIST_CONFTEST_HOOKS = frozenset(
     {
         "pytest_xdist_setupnodes",

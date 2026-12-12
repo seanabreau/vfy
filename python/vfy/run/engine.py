@@ -47,6 +47,7 @@ from vfy._pytest.trio_support import (
     pytest_trio_entrypoint_installed,
 )
 from vfy._pytest.xdist_support import (
+    NATIVE_XDIST_WORKER_CONFLICT,
     XDIST_PLUGIN_NAMES,
     XDIST_VERSION_RANGE,
     xdist_requested,
@@ -605,10 +606,7 @@ def _select_test_engine(
         if reason is not None:
             raise VfyError(f"native pytest cannot run this workflow: {reason}")
         if _xdist_requested(configuration) and getattr(args, "workers", None) not in (None, 1, "1"):
-            raise VfyError(
-                "native pytest cannot combine vfy's --workers/-j/-n with pytest-xdist; "
-                "remove pytest-xdist options or plug-in requests"
-            )
+            raise VfyError(NATIVE_XDIST_WORKER_CONFLICT)
     # Watch copies the argparse namespace and revalidates config each iteration.
     args._test_engine = requested.value
     return requested
